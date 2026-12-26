@@ -4,21 +4,31 @@ Finds build folders you can rebuild, shows how much space they take and how long
 
 ![leech draining build folders](docs/leech.gif)
 
-## Build
+## Install
 
-Needs [Blood](https://github.com/anomalyco/blood) 0.0.23.
+On an Apple silicon Mac with macOS 15 or later, using the [GitHub CLI](https://cli.github.com):
 
 ```sh
-blood build -o leech
+mkdir -p ~/.local/bin
+gh release download -R mineiro/leech -p '*.tar.gz' -O - | tar -xz -C ~/.local/bin leech
+```
+
+`~/.local/bin` has to be on your `PATH`.
+
+Or build it with [Blood](https://github.com/anomalyco/blood) 0.0.23:
+
+```sh
+blood pkg fetch
+blood build -o ~/.local/bin/leech
 ```
 
 ## Use
 
 ```sh
-./leech ~/Code          # plain report
-./leech --tui ~/Code    # interactive
-./leech --xcode ~/Code  # also look in Xcode's DerivedData
-./leech --caches ~/Code # also list package caches
+leech ~/Code          # plain report
+leech --tui ~/Code    # interactive
+leech --xcode ~/Code  # also look in Xcode's DerivedData
+leech --caches ~/Code # also list package caches
 ```
 
 | Key | Does |
@@ -42,7 +52,7 @@ The filter matches words in each row, plus `safe`, `review` and `latched`. `!` e
 
 Folders hidden by the filter stay latched, and the filter line says how many there are.
 
-`./leech --help` lists every option. `--still` turns off the animation, and `--xcode` and `--caches` work with `--tui` too.
+`leech --help` lists every option. `--still` turns off the animation, and `--xcode` and `--caches` work with `--tui` too.
 
 ### Protect folders
 
@@ -61,10 +71,10 @@ This also covers everything inside them, and any folder that contains one. Start
 On a Mac, `leech` can also list simulator runtimes:
 
 ```sh
-xcrun simctl runtime list -j | ./leech --sim -
+xcrun simctl runtime list -j | leech --sim -
 
 xcrun simctl runtime list -j > runtimes.json
-./leech --tui ~/Code --sim runtimes.json
+leech --tui ~/Code --sim runtimes.json
 ```
 
 ## What it finds
@@ -125,8 +135,24 @@ Age is the time since the newest file in the folder, or the folder itself, was m
 | `tui.blood` | terminal loop |
 | `tui/` | state, layout, drawing and the leech |
 
+## Develop
+
+Checks run on your machine before anything reaches GitHub. Turn the hooks on once per clone; they need [mise](https://mise.jdx.dev):
+
 ```sh
-blood test
-blood check
-blood lint
+mise install
+git config core.hooksPath .githooks
 ```
+
+| Script | Does |
+|---|---|
+| `scripts/check.sh` | checks, tests and lints the code; runs before each push |
+| `scripts/audit.sh` | looks for secrets and workflow mistakes; runs before each push |
+| `scripts/package.sh` | builds the release archive in `build/` |
+| `scripts/release.sh` | runs all of these, then pushes the version's tag |
+
+To release, raise the version in `package.blood` and `main.blood`, push, and run `scripts/release.sh`. GitHub then checks the tag again, builds it and publishes the release. Otherwise GitHub only checks pull requests.
+
+## License
+
+[MIT](LICENSE). The program also contains parts of Blood, under the licenses in [`licenses/blood`](licenses/blood).

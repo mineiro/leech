@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Runs what GitHub would, before it costs any minutes.
+set -euo pipefail
+if [ -n "$(git status --porcelain)" ]; then
+    echo "note: checking your files as they are, including uncommitted changes" >&2
+fi
+scripts/check.sh
+scripts/audit.sh

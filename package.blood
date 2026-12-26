@@ -2,6 +2,7 @@ Package {
     name: "leech"
     version: "0.1.0"
     entry: "leech.main"
+    toolchain: "0.0.23"
     // No `.Process` or `.Net`. `.Fs` is for `Disk.Live`, which only reads. `.Scheduler` is
     // for reading folders on several threads.
     caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio, .Tty]

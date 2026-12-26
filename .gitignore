@@ -8,3 +8,4 @@
 *.obj
 /leech
 .remember/
+/build/
