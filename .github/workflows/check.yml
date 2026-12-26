@@ -1,6 +1,10 @@
-# Only for pull requests: pushes to main are checked by .githooks/pre-push.
+# Checks each push to main and each pull request on a clean Linux checkout. The pre-push
+# hook checks the files on disk instead, which may hold uncommitted changes, and also audits.
 name: Check
 on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
   pull_request:
     paths-ignore: ["**.md", "docs/**"]
 permissions: {}

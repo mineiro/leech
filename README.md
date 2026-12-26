@@ -151,7 +151,7 @@ git config core.hooksPath .githooks
 | `scripts/package.sh` | builds the release archive in `build/` |
 | `scripts/release.sh` | runs all of these, then pushes the version's tag |
 
-To release, raise the version in `package.blood` and `main.blood`, push, and run `scripts/release.sh`. GitHub then checks the tag again, builds it and publishes the release. Otherwise GitHub only checks pull requests.
+To release, raise the version in `package.blood` and `main.blood`, push, and run `scripts/release.sh`. GitHub then checks the tag again, builds it and publishes the release. GitHub also checks each push to `main` and each pull request on Linux; the audit runs only on your machine.
 
 ## Contribute
 
