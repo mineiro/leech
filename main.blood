@@ -16,5 +16,5 @@ pub fn main() needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Poll, std.
     }
     let root = if args.len() > 0 { args[0].clone() } else { "." }
     let report = scan(root)
-    std.sys.Stdio.write_out(render(report))?
+    std.sys.Stdio.write_out(render(report, std.sys.Clock.wall().ns))?
 }

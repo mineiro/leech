@@ -8,6 +8,8 @@ pub struct Host {
     pub label: str,
     pub tail: str,
     pub bytes: u64,
+    /// When it last changed, in Unix nanoseconds, or 0 if unknown.
+    pub built: i64,
     pub risk: Risk,
     pub revive: str,
     pub command: str,
@@ -16,26 +18,31 @@ pub struct Host {
     pub level: motion.Value,
 }
 
+/// Largest first, or longest untouched first.
+@derive(Copy, Eq)
+pub enum Order { Size, Age }
+
 pub struct Lair {
     pub hosts: Vec<Host>,
+    pub order: Order,
     pub cursor: u64,
     /// The cursor row is `review` and is waiting for `y`.
     pub warded: bool,
-    /// Set by the first keypress. Until then the cursor stays on the largest host.
+    /// Set by the first keypress. Until then the cursor stays on the first host.
     pub touched: bool,
     pub unreadable: u64,
     pub note: str,
 }
 
 pub fn Lair.new() -> Lair {
-    Lair { hosts: [], cursor: 0, warded: false, touched: false, unreadable: 0, note: "" }
+    Lair { hosts: [], order: Order.Size, cursor: 0, warded: false, touched: false, unreadable: 0, note: "" }
 }
 
 @derive(Copy)
 pub enum Deed { Stay, Copy, Leave }
 
 @derive(Copy)
-pub enum Key { Up, Down, Latch, Confirm, Copy, Quit, Other }
+pub enum Key { Up, Down, Latch, Confirm, Sort, Copy, Quit, Other }
 
 /// Applies one key. A `review` host is latched only by `Latch` then `Confirm`.
 pub fn press(mut lair: Lair, key: Key) -> Deed {
@@ -58,6 +65,7 @@ pub fn press(mut lair: Lair, key: Key) -> Deed {
             }
         },
         Key.Confirm => if warded { lair.hosts[lair.cursor].latched = true },
+        Key.Sort => resort(mut lair),
         Key.Copy => return Deed.Copy,
         Key.Quit => return Deed.Leave,
         Key.Other => {},
@@ -86,6 +94,8 @@ pub fn keys(input: [u8]) -> Vec<Key> {
             Key.Latch
         } else if b == 'y' {
             Key.Confirm
+        } else if b == 's' {
+            Key.Sort
         } else if b == 'c' {
             Key.Copy
         } else if b == 'q' || b == 3 || b == 4 {
@@ -141,6 +151,7 @@ pub fn folder_host(f: Finding, root: str) -> Host {
         label: if parent.starts_with(below) { parent[below.len()..parent.len()].clone() } else { "." },
         tail: f.path[parent.len()..f.path.len()].clone(),
         bytes: f.bytes,
+        built: f.built,
         risk: risk(f.kind),
         revive: restore_hint(f.kind).clone(),
         command: rite("rm -rf --", f.path),
@@ -149,22 +160,54 @@ pub fn folder_host(f: Finding, root: str) -> Host {
     }
 }
 
-/// Sets the size of host `i` and moves it up to its place, largest first. The cursor
-/// stays on the host the person chose. Returns where the host ended up.
-pub fn grow(mut lair: Lair, i: u64, bytes: u64) -> u64 {
-    lair.hosts[i].bytes = bytes
+/// Whether `a` belongs above `b`. Hosts of unknown age go last when sorting by age.
+fn outranks(a: Host, b: Host, order: Order) -> bool {
+    match order {
+        Order.Size => a.bytes > b.bytes,
+        Order.Age => a.built > 0 && (b.built <= 0 || a.built < b.built),
+    }
+}
+
+/// Switches the order and starts again from the top.
+fn resort(mut lair: Lair) {
+    lair.order = if lair.order == Order.Size { Order.Age } else { Order.Size }
+    for i in 1..lair.hosts.len() {
+        let _ = rise(mut lair, i)
+    }
+    lair.cursor = 0
+    lair.note = if lair.order == Order.Age { "oldest first." } else { "largest first." }
+}
+
+/// Moves host `i` to its place among the others and returns where that is. The cursor
+/// stays on the host the person chose.
+pub fn settle_host(mut lair: Lair, i: u64) -> u64 {
+    let at = rise(mut lair, i)
+    loop {
+        if at + 1 >= lair.hosts.len() { break }
+        if !outranks(lair.hosts[at + 1], lair.hosts[at], lair.order) { break }
+        swap_hosts(mut lair, at)
+        at += 1
+    }
+    at
+}
+
+fn rise(mut lair: Lair, i: u64) -> u64 {
     let at = i
     loop {
-        if at == 0 || lair.hosts[at - 1].bytes >= bytes { break }
-        lair.hosts.swap(at - 1, at)
-        if lair.touched {
-            if lair.cursor == at {
-                lair.cursor = at - 1
-            } else if lair.cursor == at - 1 {
-                lair.cursor = at
-            }
-        }
+        if at == 0 || !outranks(lair.hosts[at], lair.hosts[at - 1], lair.order) { break }
+        swap_hosts(mut lair, at - 1)
         at -= 1
     }
     at
+}
+
+/// Swaps host `i` with the one below it.
+fn swap_hosts(mut lair: Lair, i: u64) {
+    lair.hosts.swap(i, i + 1)
+    if !lair.touched { return }
+    if lair.cursor == i {
+        lair.cursor = i + 1
+    } else if lair.cursor == i + 1 {
+        lair.cursor = i
+    }
 }

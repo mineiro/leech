@@ -1,6 +1,6 @@
 # leech
 
-Finds build folders you can rebuild, shows how much space they take, and gives you the commands to delete them. It never deletes anything itself.
+Finds build folders you can rebuild, shows how much space they take and how long ago they changed, and gives you the commands to delete them. It never deletes anything itself.
 
 ![leech draining build folders](docs/leech.gif)
 
@@ -24,6 +24,7 @@ blood build -o leech
 | `↑` `↓` `j` `k` | move |
 | `space` | latch or release a folder |
 | `y` | confirm a `review` folder |
+| `s` | sort by size or age |
 | `c` | copy the delete commands |
 | `q` | quit and print the delete commands |
 
@@ -49,6 +50,8 @@ xcrun simctl runtime list -j > runtimes.json
 `safe` folders rebuild from sources cached on your machine. `review` ones may need the network or come back with different versions.
 
 Sizes are file lengths. Hard links are counted once, but sparse files and APFS clones are overcounted, so deleting can free less than shown.
+
+Age is the time since the newest file in the folder, or the folder itself, was modified. Simulator runtimes have no age.
 
 ## Code
 

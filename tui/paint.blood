@@ -9,6 +9,8 @@ pub struct Stage {
     pub sniffing: str,
     /// The swallowed total as shown, which rolls towards the real one.
     pub meter: motion.Value,
+    /// The wall clock, in Unix nanoseconds.
+    pub now: i64,
 }
 
 const LEVEL: motion.Spring = motion.Spring { duration: 0.8, bounce: 0.0 }
@@ -160,21 +162,23 @@ fn put_bar(mut c: Canvas, x: u64, y: u64, width: u64, h: Host, share: f32, here:
 @derive(Copy, Eq)
 enum Focus { Away, Here, Warded }
 
-fn put_host(mut c: Canvas, x: u64, y: u64, right: u64, h: Host, share: f32, focus: Focus) {
+fn put_host(mut c: Canvas, x: u64, y: u64, right: u64, s: Stage, h: Host, share: f32, focus: Focus) {
     let here = focus != Focus.Away
     let warded = focus == Focus.Warded
-    let bar = std.num.clamp((right - x) / 5, 8, 18)
+    let bar = std.num.clamp((right - x) / 6, 7, 16)
     put_bar(mut c, x, y, bar, h, share, here)
 
     let mark = if h.latched { "●" } else { "○" }
     let mark_x = x + bar + 1
     let _ = put(mut c, mark_x, y, right, mark, if h.latched { BLOOD } else { DIM })
 
-    // Right to left: risk, size, and the name takes what is left.
-    let size = measure(h.bytes)
-    let size_x = right - 8 - size.len()
+    // Right to left: risk, age, size, and the name takes what is left. Without room
+    // for both numbers, only the one being sorted by shows.
+    let roomy = right - x >= 62
+    let by_age = s.lair.order == Order.Age
+    let size_end = if roomy { right - 15 } else { right - 8 }
     let name_x = mark_x + 3
-    let room = right - 18 - name_x
+    let room = size_end - 10 - name_x
     // When space is short the project keeps most of it, not `node_modules`.
     let label_width = std.text.str_width(printable(h.label))
     let spare = std.num.max(room - std.num.min(room, label_width), std.num.min(room / 2, 13))
@@ -191,7 +195,16 @@ fn put_host(mut c: Canvas, x: u64, y: u64, right: u64, h: Host, share: f32, focu
         let end = put(mut c, name_x, y, right, label, color)
         let _ = put(mut c, end, y, right, tail, MUTE)
     }
-    let _ = put(mut c, size_x, y, right, size, if here { CREAM } else { MUTE })
+    if roomy || !by_age {
+        let size = measure(h.bytes)
+        let _ = put(mut c, size_end - size.len(), y, right, size, if here { CREAM } else { MUTE })
+    }
+    if roomy || by_age {
+        let when = age(h.built, s.now)
+        let old = (days_since(h.built, s.now) ?? 0) >= 30
+        let color = if here { CREAM } else if old { MUTE } else { DIM }
+        let _ = put(mut c, right - 8 - when.len(), y, right, when, color)
+    }
     let safe = h.risk == Risk.Safe
     let _ = put(mut c, right - 6, y, right, if safe { "safe" } else { "review" }, if safe { DIM } else { MUTE })
 }
@@ -254,7 +267,7 @@ pub fn paint(s: Stage, cols: u64, rows: u64) -> Canvas {
             Focus.Here
         }
         let share = s.lair.hosts[i].bytes.to_f32() / widest.to_f32()
-        put_host(mut c, list, TOP + row, right, s.lair.hosts[i], share, focus)
+        put_host(mut c, list, TOP + row, right, s, s.lair.hosts[i], share, focus)
     }
     draw_beast(mut c, s.beast, 1, TOP - HEADROOM, tank - 1, height + HEADROOM)
 
@@ -281,7 +294,7 @@ pub fn paint(s: Stage, cols: u64, rows: u64) -> Canvas {
     }
 
     let pen: u64 = 3
-    for hint in [("↑↓", "move"), ("space", "latch"), ("c", "copy commands"), ("q", "leave")] {
+    for hint in [("↑↓", "move"), ("space", "latch"), ("s", "sort"), ("c", "copy commands"), ("q", "leave")] {
         pen = put(mut c, pen, rows - 1, right, hint.0, MUTE) + 1
         pen = put(mut c, pen, rows - 1, right, hint.1, DIM) + 3
     }

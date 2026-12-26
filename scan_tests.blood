@@ -18,3 +18,13 @@ test "only a cargo target is safe to rebuild offline" {
     assert risk(Kind.NodeModules) == Risk.Review
     assert risk(Kind.SwiftBuild) == Risk.Review
 }
+
+test "ages read naturally" {
+    let day = DAY_NS
+    assert age(0, day) == "-"
+    assert age(day, day) == "today"
+    assert age(2 * day, day) == "today"
+    assert age(day, 13 * day) == "12d"
+    assert age(day, 101 * day) == "3mo"
+    assert age(day, 1001 * day) == "2y"
+}

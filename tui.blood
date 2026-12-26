@@ -35,7 +35,7 @@ pub fn haunt(args: [str])
     if !sim.is_empty() {
         for h in runtime_hosts(std.sys.Fs.read_text(sim)?)? {
             lair.hosts.push(h.clone())
-            let _ = grow(mut lair, lair.hosts.len() - 1, h.bytes)
+            let _ = settle_host(mut lair, lair.hosts.len() - 1)
         }
     }
     let depth = std.sys.Env.var("COLORTERM") ?? ""
@@ -46,6 +46,7 @@ pub fn haunt(args: [str])
         root: root.clone(),
         sniffing: root.clone(),
         meter: motion.rest(0.0),
+        now: std.sys.Clock.wall().ns,
     }
     dwell(mut stage, Look { still, truecolor })?
 
@@ -56,9 +57,17 @@ pub fn haunt(args: [str])
 }
 
 /// Reads folders until the frame's share of time is spent. Returns false when done.
-fn sniff(mut stage: Stage, mut s: Scan, mut growing: u64) -> bool needs { std.sys.Clock, std.sys.Fs } {
+fn sniff(mut stage: Stage, mut s: Scan) -> bool needs { std.sys.Clock, std.sys.Fs } {
     let until = std.sys.Clock.now() + SCAN_NS
     let more = true
+    // Sorting may have moved the host being measured since the last frame.
+    let growing: u64 = 0
+    if s.report.found.len() > 0 {
+        let path = s.report.found[s.report.found.len() - 1].path.clone()
+        for i in 0..stage.lair.hosts.len() {
+            if stage.lair.hosts[i].name == path { growing = i }
+        }
+    }
     loop {
         let known = s.report.found.len()
         more = step(mut s)
@@ -67,8 +76,10 @@ fn sniff(mut stage: Stage, mut s: Scan, mut growing: u64) -> bool needs { std.sy
             growing = stage.lair.hosts.len() - 1
         }
         if s.report.found.len() > 0 {
-            let bytes = s.report.found[s.report.found.len() - 1].bytes
-            growing = grow(mut stage.lair, growing, bytes)
+            let last = s.report.found.len() - 1
+            stage.lair.hosts[growing].bytes = s.report.found[last].bytes
+            stage.lair.hosts[growing].built = s.report.found[last].built
+            growing = settle_host(mut stage.lair, growing)
         }
         if !more || std.sys.Clock.now() >= until { break }
     }
@@ -105,13 +116,12 @@ fn dwell(mut stage: Stage, look: Look)
 
     let search = Scan.new(stage.root)
     let searching = true
-    let growing: u64 = 0
     let shown = Canvas.new(0, 0)
     let events: Vec<std.sys.PollEvent> = []
     let input = std.bytes.Bytes.new()
     let last = std.sys.Clock.now()
     loop {
-        if searching { searching = sniff(mut stage, mut search, mut growing) }
+        if searching { searching = sniff(mut stage, mut search) }
 
         let now = std.sys.Clock.now()
         // A long pause, such as a suspended laptop, must not fling the springs.
@@ -120,6 +130,7 @@ fn dwell(mut stage: Stage, look: Look)
         let size = std.sys.Tty.winsize(stdout)?
         let cols = size.cols.to_u64()
         let rows = size.rows.to_u64()
+        stage.now = std.sys.Clock.wall().ns
         animate(mut stage, cols, rows, dt, look.still)
         let next = paint(stage, cols, rows)
         std.sys.Stdio.write_out(encode(shown, next, look.truecolor))?

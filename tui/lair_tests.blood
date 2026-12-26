@@ -7,6 +7,7 @@ fn specimen(risk: Risk) -> Lair {
         label: "x",
         tail: "",
         bytes: 5,
+        built: 100,
         risk,
         revive: "reinstall",
         command: rite("rm -rf --", "/w/x"),
@@ -63,7 +64,40 @@ test "a growing host rises past the cursor without stealing it" {
     small.bytes = 1
     lair.hosts.push(move small)
     let _ = press(mut lair, Key.Other)
-    assert grow(mut lair, 1, 9) == 0
+    lair.hosts[1].bytes = 9
+    assert settle_host(mut lair, 1) == 0
     assert lair.hosts[0].name == "/w/small"
     assert lair.hosts[lair.cursor].name == "/w/x"
+}
+
+test "s puts the oldest first and unknown ages last" {
+    let lair = specimen(Risk.Safe)
+    for (name, bytes, built) in [("/w/old", 1u64, 10i64), ("/w/unknown", 9, 0), ("/w/new", 7, 900)] {
+        let h = lair.hosts[0].clone()
+        h.name = name.clone()
+        h.bytes = bytes
+        h.built = built
+        lair.hosts.push(move h)
+        let _ = settle_host(mut lair, lair.hosts.len() - 1)
+    }
+    assert lair.hosts[0].name == "/w/unknown"
+    let _ = press(mut lair, Key.Sort)
+    assert lair.hosts[0].name == "/w/old"
+    assert lair.hosts[1].name == "/w/x"
+    assert lair.hosts[2].name == "/w/new"
+    assert lair.hosts[3].name == "/w/unknown"
+    let _ = press(mut lair, Key.Sort)
+    assert lair.hosts[0].name == "/w/unknown"
+    assert lair.hosts[3].name == "/w/old"
+}
+
+test "a host that turns out newer sinks when sorting by age" {
+    let lair = specimen(Risk.Safe)
+    lair.hosts.push(lair.hosts[0].clone())
+    lair.hosts[1].name = "/w/y"
+    lair.hosts[1].built = 200
+    let _ = press(mut lair, Key.Sort)
+    lair.hosts[0].built = 300
+    assert settle_host(mut lair, 0) == 1
+    assert lair.hosts[0].name == "/w/y"
 }

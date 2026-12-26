@@ -7,6 +7,7 @@ fn staged(lair: Lair) -> Stage {
         root: "/w",
         sniffing: "",
         meter: motion.rest(0.0),
+        now: 100,
     }
 }
 
