@@ -1,0 +1,64 @@
+namespace leech
+
+/// A version 2 index, as `git add` writes it.
+fn index_of(files: Vec<str>) -> Vec<u8> {
+    let d = std.bytes.of_str("DIRC")
+    d.push_u32_be(2)
+    d.push_u32_be(files.len().to_u32())
+    for f in files {
+        let entry = d.len()
+        for _ in 0..60 { d.push(1) }
+        d.push_u16_be(f.len().to_u16())
+        for b in std.bytes.of_str(f) { d.push(b) }
+        d.push(0)
+        loop {
+            if (d.len() - entry) % 8 == 0 { break }
+            d.push(0)
+        }
+    }
+    for _ in 0..20 { d.push(9) }
+    d
+}
+
+test "an index reads back, and a damaged one is refused" {
+    let files: Vec<str> = ["a", "app/target/keep.rs", "b/1234567"]
+    let d = index_of(files)
+    assert parse_index(d, 20) == .Some(files)
+    assert parse_index(d, 32).is_none()
+    assert parse_index(d[0..d.len() - 30], 20).is_none()
+    assert parse_index(std.bytes.of_str("not an index at all, but long enough"), 20).is_none()
+}
+
+test "only folders git may track are held back" {
+    let repo = Repo { root: "/w", tracked: .Some(["app/target/keep.rs", "sub/target", "sparse/", "x/target-notes"]) }
+    assert may_track(repo, "/w/app/target")
+    assert may_track(repo, "/w/sub/target")
+    assert may_track(repo, "/w/sparse/target")
+    assert !may_track(repo, "/w/x/target")
+    assert may_track(Repo { root: "/w", tracked: .None }, "/w/x/target")
+}
+
+test "tracked folders, unreadable repos and nested repos are left out" {
+    provide { std.sys.MemFs, Disk.Live, std.tasks.PoolTasks } {
+        for p in ["repo/a", "repo/b", "lost", "plain", "swift"] {
+            std.sys.Fs.make_dir_all("/w/$p/node_modules/x")?
+            std.sys.write_text("/w/$p/package.json", "")?
+        }
+        std.sys.Fs.make_dir_all("/w/repo/.git")?
+        std.sys.Fs.write_atomic("/w/repo/.git/index", index_of(["a/node_modules/x/f"]))?
+        std.sys.write_text("/w/lost/.git", "gitdir: /gone")?
+        std.sys.Fs.make_dir_all("/w/plain/node_modules/x/.git")?
+        std.sys.Fs.make_dir_all("/w/swift/.build/checkouts/dep/.git")?
+        std.sys.write_text("/w/swift/Package.swift", "")?
+        // Looking up from a folder inside the repo finds it too.
+        let inner = scan(Places { root: "/w/repo/a", derived: "", xcode: false, stores: nowhere(), caches: false })
+        assert inner.found.is_empty() && inner.kept.len() == 1
+        let report = scan(Places { root: "/w", derived: "", xcode: false, stores: nowhere(), caches: false })
+        report.kept.sort()
+        assert report.kept == ["/w/lost/node_modules", "/w/plain/node_modules", "/w/repo/a/node_modules"]
+        let paths: Vec<str> = []
+        for f in report.found { paths.push(f.path.clone()) }
+        paths.sort()
+        assert paths == ["/w/repo/b/node_modules", "/w/swift/.build", "/w/swift/node_modules"]
+    }
+}

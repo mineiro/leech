@@ -33,11 +33,13 @@ pub struct Lair {
     /// Set by the first keypress. Until then the cursor stays on the first host.
     pub touched: bool,
     pub unreadable: u64,
+    /// How many folders were left out because of git.
+    pub kept: u64,
     pub note: str,
 }
 
 pub fn Lair.new() -> Lair {
-    Lair { hosts: [], order: Order.Size, cursor: 0, warded: false, touched: false, unreadable: 0, note: "" }
+    Lair { hosts: [], order: Order.Size, cursor: 0, warded: false, touched: false, unreadable: 0, kept: 0, note: "" }
 }
 
 @derive(Copy)
@@ -253,6 +255,13 @@ fn swap_hosts(mut lair: Lair, i: u64) {
     } else if lair.cursor == i + 1 {
         lair.cursor = i
     }
+}
+
+/// Removes host `i`. The cursor stays on its host, or moves to a neighbour if that was it.
+pub fn drop_host(mut lair: Lair, i: u64) {
+    let _ = lair.hosts.remove(i) catch { NotFound => return }
+    if lair.cursor == i { lair.warded = false }
+    if lair.cursor > i || lair.cursor == lair.hosts.len() { lair.cursor -= std.num.min(lair.cursor, 1) }
 }
 
 /// Whether a rescan can find `h` again. Folders are named by absolute path, unlike

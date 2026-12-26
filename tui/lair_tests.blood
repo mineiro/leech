@@ -160,3 +160,18 @@ test "a cargo target needs y once the cargo cache is latched" {
     let _ = press(mut lair, Key.Confirm)
     assert lair.hosts[0].latched
 }
+
+test "dropping a host keeps the cursor on its own and cancels a ward" {
+    let lair = Lair.new()
+    for h in [named("/w/a", 9), named("/w/b", 7), named("/w/c", 3)] {
+        place(mut lair, h.clone())
+    }
+    lair.cursor = 2
+    drop_host(mut lair, 0)
+    assert lair.hosts[lair.cursor].name == "/w/c"
+    lair.warded = true
+    drop_host(mut lair, 1)
+    assert lair.cursor == 0 && !lair.warded
+    drop_host(mut lair, 0)
+    assert lair.cursor == 0 && lair.hosts.is_empty()
+}

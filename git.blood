@@ -1,0 +1,121 @@
+namespace leech
+
+/// A git working copy and the files it tracks, relative to `root`. `tracked` is `None`
+/// when that could not be worked out.
+pub struct Repo { pub root: str, tracked: Option<Vec<str>> }
+
+/// The repo `dir` is in, or `None`. `known` holds the ones read before.
+pub fn repo_of(mut known: Vec<Repo>, dir: str) -> Option<u64> needs { Disk } {
+    let at = dir.clone()
+    loop {
+        for i in 0..known.len() {
+            if known[i].root == at { return .Some(i) }
+        }
+        // Not being able to look counts as a repo that can't be read.
+        if Disk.exists(std.path.join(at, ".git")) ?? true {
+            known.push(Repo { root: at.clone(), tracked: read_index(at) })
+            return .Some(known.len() - 1)
+        }
+        if at == "/" || at.is_empty() { return .None }
+        at = (std.path.parent(at) ?? "").clone()
+    }
+}
+
+/// Whether deleting the folder `path` could lose a file git tracks. True if unsure.
+pub fn may_track(repo: Repo, path: str) -> bool {
+    let .Some(files) = repo.tracked else { return true }
+    let from = if repo.root == "/" { 1 } else { repo.root.len() + 1 }
+    let below = path[from..path.len()].clone()
+    let inside = "$below/"
+    for f in files {
+        // A submodule is one entry with no slash. A sparse checkout ends whole folders in one.
+        if f == below || f.starts_with(inside) || (f.ends_with("/") && inside.starts_with(f)) { return true }
+    }
+    false
+}
+
+fn read_index(root: str) -> Option<Vec<str>> needs { Disk } {
+    try {
+        let git = std.path.join(root, ".git")
+        // Worktrees and submodules have a file that names the real folder.
+        if Disk.lstat(git)?.kind == std.sys.FileKind.File {
+            let line = Disk.read_text(git)?.trim()
+            if !line.starts_with("gitdir: ") { return .None }
+            let to = line[8..line.len()].clone()
+            git = if to.starts_with("/") { move to } else { std.path.join(root, to) }
+            if !Disk.exists(git)? { return .None }
+        }
+        let index = std.path.join(git, "index")
+        // Nothing has been added yet.
+        if !Disk.exists(index)? { return .Some([]) }
+        let data = Disk.read_bytes(index)?
+        let files = parse_index(data, 20)
+        if files.is_some() { files } else { parse_index(data, 32) }
+    } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None,
+    }
+}
+
+fn be(d: [u8], at: u64, size: u64) -> u64 {
+    let n: u64 = 0
+    for i in at..at + size {
+        n = n * 256 + d[i].to_u64()
+    }
+    n
+}
+
+/// The paths in a git index whose hashes are `hash` bytes long, or `None` if it doesn't
+/// read as one. The format is described in git's `gitformat-index`.
+pub fn parse_index(d: [u8], hash: u64) -> Option<Vec<str>> {
+    // "DIRC"
+    if d.len() < 12 + hash || be(d, 0, 4) != 0x44495243 { return .None }
+    let end = d.len() - hash
+    let version = be(d, 4, 4)
+    if version < 2 || version > 4 { return .None }
+    let files: Vec<str> = []
+    let name: Vec<u8> = []
+    let at: u64 = 12
+    for _ in 0..be(d, 8, 4) {
+        let start = at + 42 + hash
+        if start + 2 > end { return .None }
+        let flags = be(d, start - 2, 2)
+        if flags & 0x4000 != 0 { start += 2 }
+        let kept: u64 = 0
+        if version == 4 {
+            // The name shares its start with the one before, less this many bytes.
+            let cut: u64 = 0
+            loop {
+                if start >= end || cut > 0xffffff { return .None }
+                let b = d[start].to_u64()
+                start += 1
+                cut = cut * 128 + (b & 127)
+                if b < 128 { break }
+                cut += 1
+            }
+            if cut > name.len() { return .None }
+            kept = name.len() - cut
+        }
+        let stop = start
+        loop {
+            if stop >= end { return .None }
+            if d[stop] == 0 { break }
+            stop += 1
+        }
+        let next: Vec<u8> = []
+        for i in 0..kept { next.push(name[i]) }
+        for i in start..stop { next.push(d[i]) }
+        name = move next
+        // The stored length catches a file read with the wrong hash size.
+        if flags & 0xfff != std.num.min(name.len(), 0xfff) { return .None }
+        files.push(std.text.from_utf8_lossy(name))
+        at = if version == 4 { stop + 1 } else { at + (stop - at + 8) / 8 * 8 }
+    }
+    loop {
+        if at == end { return .Some(files) }
+        if at + 8 > end { return .None }
+        // "link": the rest of the entries are in another file.
+        if be(d, at, 4) == 0x6c696e6b { return .None }
+        at += 8 + be(d, at + 4, 4)
+    }
+}

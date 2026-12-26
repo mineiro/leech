@@ -11,7 +11,12 @@ pub struct Finding {
     pub source: str,
 }
 
-pub struct Report { pub found: Vec<Finding>, pub unreadable: u64 }
+pub struct Report {
+    pub found: Vec<Finding>,
+    /// Folders left out because git tracks files in them, or might.
+    pub kept: Vec<str>,
+    pub unreadable: u64,
+}
 
 /// A scan that can stop between folders. While `sizing` or `queue` holds anything,
 /// the last entry of `report.found` is still being measured.
@@ -29,6 +34,7 @@ pub struct Scan {
     next: u64,
     sizing: Vec<str>,
     seen: Set<str>,
+    repos: Vec<Repo>,
 }
 
 /// What the search has left to do, in order from the top of the stack.
@@ -68,7 +74,7 @@ pub fn Scan.new(places: Places) -> Scan needs { Disk } {
         }
     }
     Scan {
-        report: Report { found: [], unreadable: 0 },
+        report: Report { found: [], kept: [], unreadable: 0 },
         at: root.clone(),
         derived: places.derived.clone(),
         caches,
@@ -78,6 +84,7 @@ pub fn Scan.new(places: Places) -> Scan needs { Disk } {
         next: 0,
         sizing: [],
         seen: Set.new(),
+        repos: [],
     }
 }
 
@@ -90,7 +97,8 @@ pub fn scan(places: Places) -> Report needs { Disk, std.tasks.Tasks } {
     s.report
 }
 
-/// Reads a batch of folders, or starts measuring one finding. Returns false once there is nothing left to read.
+/// Reads a batch of folders, or starts measuring one finding, whose entry goes away again
+/// if a git repo turns up inside. Returns false once there is nothing left to read.
 pub fn step(mut s: Scan) -> bool needs { Disk, std.tasks.Tasks } {
     if !s.sizing.is_empty() {
         measure_batch(mut s)
@@ -155,6 +163,10 @@ fn search_dir(mut s: Scan, dir: str, reading: Reading) needs { Disk } {
             s.todo.push(Lead.Unread(move path))
             continue
         }
+        if repo_of(mut s.repos, dir) is .Some(i) && may_track(s.repos[i], path) {
+            s.report.kept.push(move path)
+            continue
+        }
         let danger = if lost_source(k, s.stores) { Risk.Review } else { risk(k) }
         found.push(Finding { path: move path, kind: k, bytes: 0, built: 0, risk: danger, source: source_of(k, s.stores) })
     }
@@ -169,6 +181,17 @@ fn measure_batch(mut s: Scan) needs { Disk, std.tasks.Tasks } {
         dirs.push(s.sizing.pop() catch { NotFound => break })
     }
     let readings = read_folders(dirs, true)
+    let last = s.report.found.len() - 1
+    if !holds_clones(s.report.found[last].kind) {
+        for r in readings {
+            if has_file(r.entries.view_of(), ".git") {
+                s.report.kept.push(s.report.found[last].path.clone())
+                let _ = s.report.found.pop() catch { NotFound => return }
+                s.sizing.clear()
+                return
+            }
+        }
+    }
     for i in 0..dirs.len() {
         measure_dir(mut s, dirs[i], readings[i])
     }
@@ -233,6 +256,9 @@ pub fn render(report: Report, now: i64) -> str {
         out.push("${f.bytes / 1000000} MB\t${age(f.built, now)}\t$tag\t${f.path}\t(restore: ${restore_hint(f.kind)})\n")
     }
     out.push("total ${total / 1000000} MB (apparent size), ${report.unreadable} unreadable\n")
+    for path in report.kept {
+        out.push("left out, git may track files in it: $path\n")
+    }
     if shared { out.push("safe folders need the network too if you delete the package cache they rebuild from\n") }
     out
 }

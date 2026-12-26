@@ -55,6 +55,8 @@ xcrun simctl runtime list -j > runtimes.json
 | each folder in Xcode's `DerivedData` | | review |
 | package caches | | review |
 
+Folders holding files that git tracks, or a git repo of their own, are left out and counted. So are folders in a repo whose index `leech` can't read. Package managers clone repos into `.build`, `DerivedData` and package caches, so a repo inside those doesn't count.
+
 `DerivedData` is only searched with `--xcode`, or when it is inside the folder you scan. Quit Xcode before deleting from it.
 
 `--caches` lists these if they exist:
@@ -81,6 +83,7 @@ Age is the time since the newest file in the folder, or the folder itself, was m
 | `rules.blood` | which folders count, and their risk |
 | `caches.blood` | where package caches are |
 | `disk.blood` | the only file access, which cannot write or delete |
+| `git.blood` | which files git tracks |
 | `scan.blood` | the disk scan |
 | `ahead.blood` | reading folders on four threads |
 | `sim.blood` | simulator runtimes |

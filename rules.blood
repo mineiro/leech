@@ -34,6 +34,11 @@ pub fn risk(kind: Kind) -> Risk {
     }
 }
 
+/// Whether this kind normally holds git repos of its own, cloned by a package manager.
+pub fn holds_clones(kind: Kind) -> bool {
+    kind == Kind.SwiftBuild || kind == Kind.XcodeDerived || kind == Kind.PackageCache
+}
+
 pub fn restore_hint(kind: Kind) -> str {
     match kind {
         Kind.CargoTarget => "cargo build",
@@ -74,7 +79,7 @@ fn lists_python_packages(entries: [std.sys.DirEntry]) -> bool {
     false
 }
 
-fn has_file(entries: [std.sys.DirEntry], name: str) -> bool {
+pub fn has_file(entries: [std.sys.DirEntry], name: str) -> bool {
     for e in entries {
         if e.name == name { return true }
     }

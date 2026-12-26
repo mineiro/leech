@@ -31,24 +31,31 @@ pub fn haunt(places: Places, extra: Vec<Host>, still: bool)
     }
 }
 
+/// Where the finding being measured is in the list.
+fn newest_host(lair: Lair, s: Scan) -> u64 {
+    if s.report.found.is_empty() { return 0 }
+    let path = s.report.found[s.report.found.len() - 1].path.clone()
+    for i in 0..lair.hosts.len() {
+        if lair.hosts[i].name == path { return i }
+    }
+    0
+}
+
 /// Reads folders until the frame's share of time is spent. Returns false when done.
 fn sniff(mut stage: Stage, mut s: Scan) -> bool needs { std.sys.Clock, Disk, std.tasks.Tasks } {
     let until = std.sys.Clock.now() + SCAN_NS
     let more = true
     // Sorting may have moved the host being measured since the last frame.
-    let growing: u64 = 0
-    if s.report.found.len() > 0 {
-        let path = s.report.found[s.report.found.len() - 1].path.clone()
-        for i in 0..stage.lair.hosts.len() {
-            if stage.lair.hosts[i].name == path { growing = i }
-        }
-    }
+    let growing = newest_host(stage.lair, s)
     loop {
         let known = s.report.found.len()
         more = step(mut s)
         if s.report.found.len() > known {
             stage.lair.hosts.push(folder_host(s.report.found[known], stage.root, stage.home))
             growing = stage.lair.hosts.len() - 1
+        } else if s.report.found.len() < known {
+            drop_host(mut stage.lair, growing)
+            growing = newest_host(stage.lair, s)
         }
         if s.report.found.len() > 0 {
             let last = s.report.found.len() - 1
@@ -59,6 +66,7 @@ fn sniff(mut stage: Stage, mut s: Scan) -> bool needs { std.sys.Clock, Disk, std
         if !more || std.sys.Clock.now() >= until { break }
     }
     stage.lair.unreadable = s.report.unreadable
+    stage.lair.kept = s.report.kept.len()
     stage.sniffing = if more { s.at.clone() } else { "" }
     more
 }
@@ -91,6 +99,7 @@ fn sniff_again(mut stage: Stage, mut s: Scan) -> bool needs { std.sys.Clock, Dis
     }
     refresh(mut stage.lair, found)
     stage.lair.unreadable = s.report.unreadable
+    stage.lair.kept = s.report.kept.len()
     stage.sniffing = ""
     false
 }
