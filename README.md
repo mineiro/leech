@@ -24,12 +24,23 @@ blood build -o leech
 | Key | Does |
 |---|---|
 | `↑` `↓` `j` `k` | move |
-| `space` | latch or release a folder |
-| `y` | confirm a `review` folder |
+| `g` `G` | first, last |
+| `ctrl-d` `ctrl-u` | half a page |
+| `space` | latch or release a folder, then move down |
+| `v` | start a range; move, then `space` latches it. `shift` with an arrow works too |
+| `a` | latch everything shown, or release it |
+| `u` | undo |
+| `/` | filter; `enter` keeps it |
+| `esc` | end the range, then the filter |
 | `s` | sort by size or age |
 | `r` | rescan, after deleting or building |
 | `c` | copy the delete commands |
+| `?` | show the keys |
 | `q` | quit and print the delete commands |
+
+The filter matches words in each row, plus `safe`, `review` and `latched`. `!` excludes a word. To take every safe folder except `dist`, type `/safe !dist`, `enter`, `a`.
+
+Folders hidden by the filter stay latched, and the filter line says how many there are.
 
 `./leech --help` lists every option. `--still` turns off the animation, and `--xcode` and `--caches` work with `--tui` too.
 

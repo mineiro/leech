@@ -20,42 +20,9 @@ fn specimen(risk: Risk) -> Lair {
     lair
 }
 
-test "a review host needs y after space" {
-    let lair = specimen(Risk.Review)
-    let _ = press(mut lair, Key.Latch)
-    assert !lair.hosts[0].latched
-    let _ = press(mut lair, Key.Latch)
-    assert !lair.hosts[0].latched
-    let _ = press(mut lair, Key.Confirm)
-    assert lair.hosts[0].latched
-}
-
-test "another key cancels the ward" {
-    let lair = specimen(Risk.Review)
-    let _ = press(mut lair, Key.Latch)
-    let _ = press(mut lair, Key.Down)
-    let _ = press(mut lair, Key.Confirm)
-    assert !lair.hosts[0].latched
-}
-
-test "a safe host latches and releases with space" {
-    let lair = specimen(Risk.Safe)
-    let _ = press(mut lair, Key.Latch)
-    assert lair.hosts[0].latched
-    let _ = press(mut lair, Key.Latch)
-    assert !lair.hosts[0].latched
-}
-
 test "rites quote hostile paths and refuse control characters" {
     assert rite("rm -rf --", "/a b/it's") == "rm -rf -- '/a b/it'\\''s'"
     assert rite("rm -rf --", "/a\nrm -rf ~") == ""
-}
-
-test "arrows and letters parse" {
-    let bytes = std.bytes.of_str("\u{1b}[Bjy")
-    let parsed = keys(bytes.view_of())
-    assert parsed.len() == 3
-    assert parsed[0] is .Down
 }
 
 test "a growing host rises past the cursor without stealing it" {
@@ -82,12 +49,12 @@ test "s puts the oldest first and unknown ages last" {
         let _ = settle_host(mut lair, lair.hosts.len() - 1)
     }
     assert lair.hosts[0].name == "/w/unknown"
-    let _ = press(mut lair, Key.Sort)
+    feed(mut lair, "s")
     assert lair.hosts[0].name == "/w/old"
     assert lair.hosts[1].name == "/w/x"
     assert lair.hosts[2].name == "/w/new"
     assert lair.hosts[3].name == "/w/unknown"
-    let _ = press(mut lair, Key.Sort)
+    feed(mut lair, "s")
     assert lair.hosts[0].name == "/w/unknown"
     assert lair.hosts[3].name == "/w/old"
 }
@@ -97,7 +64,7 @@ test "a host that turns out newer sinks when sorting by age" {
     lair.hosts.push(lair.hosts[0].clone())
     lair.hosts[1].name = "/w/y"
     lair.hosts[1].built = 200
-    let _ = press(mut lair, Key.Sort)
+    feed(mut lair, "s")
     lair.hosts[0].built = 300
     assert settle_host(mut lair, 0) == 1
     assert lair.hosts[0].name == "/w/y"
@@ -132,20 +99,7 @@ test "a rescan keeps latches, runtimes and the cursor's host" {
     assert lair.hosts[3].name == "iOS simulator"
 }
 
-test "a ward does not pass to a neighbour when its host is gone" {
-    let lair = Lair.new()
-    place(mut lair, named("/w/a", 9))
-    place(mut lair, named("/w/b", 7))
-    let _ = press(mut lair, Key.Latch)
-    assert lair.warded
-    refresh(mut lair, [named("/w/b", 7)])
-    let _ = press(mut lair, Key.Confirm)
-    assert !lair.hosts[0].latched
-    refresh(mut lair, [])
-    assert lair.cursor == 0 && lair.hosts.is_empty()
-}
-
-test "a cargo target needs y once the cargo cache is latched" {
+test "a cargo target turns to review once the cargo cache is latched" {
     let lair = Lair.new()
     let target = named("/w/target", 9)
     target.risk = Risk.Safe
@@ -154,14 +108,14 @@ test "a cargo target needs y once the cargo cache is latched" {
     place(mut lair, named("/h/.cargo/registry", 7))
     assert dependents(lair, lair.hosts[1]) == 1
     assert risk_now(lair, lair.hosts[0]) == Risk.Safe
-    lair.hosts[1].latched = true
-    let _ = press(mut lair, Key.Latch)
-    assert lair.warded && !lair.hosts[0].latched
-    let _ = press(mut lair, Key.Confirm)
-    assert lair.hosts[0].latched
+    lair.hosts[1].tail = "/registry"
+    feed(mut lair, "j ")
+    assert lair.note == "careful. 1 folder rebuilds from x/registry."
+    assert risk_now(lair, lair.hosts[0]) == Risk.Review
+    assert risky(lair) == 1
 }
 
-test "dropping a host keeps the cursor on its own and cancels a ward" {
+test "dropping a host keeps the cursor on its own" {
     let lair = Lair.new()
     for h in [named("/w/a", 9), named("/w/b", 7), named("/w/c", 3)] {
         place(mut lair, h.clone())
@@ -169,9 +123,8 @@ test "dropping a host keeps the cursor on its own and cancels a ward" {
     lair.cursor = 2
     drop_host(mut lair, 0)
     assert lair.hosts[lair.cursor].name == "/w/c"
-    lair.warded = true
     drop_host(mut lair, 1)
-    assert lair.cursor == 0 && !lair.warded
+    assert lair.cursor == 0
     drop_host(mut lair, 0)
     assert lair.cursor == 0 && lair.hosts.is_empty()
 }
@@ -183,4 +136,155 @@ test "terraform folders show their project, not terragrunt's hashes" {
     f.path = "/w/infra/dev/.terraform/providers"
     assert folder_host(f, "/w", "/h").label == "infra/dev"
     assert folder_host(f, "/w/infra/dev", "/h").label == "."
+}
+
+/// Types `text` as the terminal would send it, in one read.
+fn feed(mut lair: Lair, text: str) {
+    let bytes = std.bytes.of_str(text)
+    for key in keys(bytes.view_of()) {
+        let _ = press(mut lair, key)
+    }
+}
+
+/// Six hosts, `a` the largest. `d` and `f` are safe.
+fn pack() -> Lair {
+    let lair = Lair.new()
+    let bytes: u64 = 9
+    for name in ["a", "b", "c", "d", "e", "f"] {
+        let h = named("/w/$name", bytes)
+        h.label = "app-$name"
+        if name == "d" || name == "f" { h.risk = Risk.Safe }
+        place(mut lair, move h)
+        bytes -= 1
+    }
+    lair
+}
+
+/// The last letters of the latched hosts.
+fn taken(lair: Lair) -> str {
+    let out = ""
+    for h in lair.hosts {
+        if h.latched { out.push(h.name[3..4]) }
+    }
+    out
+}
+
+test "space latches any host and moves on" {
+    let lair = pack()
+    feed(mut lair, "   ")
+    assert taken(lair) == "abc" && lair.cursor == 3
+    feed(mut lair, "k ")
+    assert taken(lair) == "ab"
+    feed(mut lair, "G ")
+    assert taken(lair) == "abf" && lair.cursor == 5
+}
+
+test "a range latches together, in either direction, and releases together" {
+    let lair = pack()
+    feed(mut lair, "jvjj ")
+    assert taken(lair) == "bcd" && lair.anchor.is_empty()
+    assert lair.note == "3 latched, 2 to review."
+    feed(mut lair, "vkk ")
+    assert taken(lair) == ""
+    feed(mut lair, "Gvk\u{1b}")
+    assert lair.anchor.is_empty() && taken(lair) == ""
+}
+
+test "shift and an arrow start a range" {
+    let lair = pack()
+    feed(mut lair, "\u{1b}[1;2B\u{1b}[1;2B ")
+    assert taken(lair) == "abc"
+}
+
+test "a range follows its hosts as they move, and ends when its start is gone" {
+    let lair = pack()
+    feed(mut lair, "jvj")
+    lair.hosts[5].bytes = 100
+    let _ = settle_host(mut lair, 5)
+    assert held(lair).len() == 2
+    feed(mut lair, " ")
+    assert taken(lair) == "bc"
+    feed(mut lair, "gjjvj")
+    drop_host(mut lair, 2)
+    snap(mut lair)
+    assert lair.anchor.is_empty()
+}
+
+test "a takes a mixed list whole, then releases it" {
+    let lair = pack()
+    feed(mut lair, " a")
+    assert taken(lair) == "abcdef"
+    feed(mut lair, "a")
+    assert taken(lair) == ""
+}
+
+test "u takes back one change at a time" {
+    let lair = pack()
+    feed(mut lair, " av u")
+    assert taken(lair) == "abcdef"
+    feed(mut lair, "u")
+    assert taken(lair) == "a"
+    feed(mut lair, "uu")
+    assert taken(lair) == "" && lair.note == "nothing to undo."
+}
+
+test "the filter takes command letters as text and a acts on what it shows" {
+    let lair = pack()
+    feed(mut lair, "/SAFE")
+    assert lair.typing && lair.filter == "SAFE"
+    assert lair.hosts[lair.cursor].name == "/w/d"
+    feed(mut lair, "\ra")
+    assert taken(lair) == "df"
+    feed(mut lair, "jjjk ")
+    assert taken(lair) == "f"
+    feed(mut lair, "\u{1b}")
+    assert lair.filter.is_empty() && shown(lair).len() == 6
+}
+
+test "filter words all have to match, and !word must not" {
+    let lair = pack()
+    lair.hosts[0].latched = true
+    for (text, left) in [("app review", 4u64), ("app !review", 2), ("app-a latched", 1), ("!latched", 5), ("!", 6), ("nope", 0), ("app-e", 1)] {
+        lair.filter = text.clone()
+        assert shown(lair).len() == left
+    }
+}
+
+test "nothing can be latched when the filter shows nothing" {
+    let lair = pack()
+    feed(mut lair, "/zzz\r va jG")
+    assert taken(lair) == "" && lair.past.is_empty() && lair.anchor.is_empty()
+}
+
+test "backspace takes whole characters, then leaves the filter" {
+    let lair = pack()
+    feed(mut lair, "/é漢\u{7f}")
+    assert lair.filter == "é"
+    feed(mut lair, "\u{7f}\u{7f}")
+    assert lair.filter.is_empty() && !lair.typing
+}
+
+test "a page moves by what fits and stops at the ends" {
+    let lair = pack()
+    lair.page = 4
+    feed(mut lair, "\u{4}")
+    assert lair.cursor == 2
+    feed(mut lair, "\u{1b}[6~")
+    assert lair.cursor == 5
+    feed(mut lair, "\u{1b}[5~")
+    assert lair.cursor == 1
+    feed(mut lair, "\u{15}")
+    assert lair.cursor == 0
+    feed(mut lair, "\u{1b}OF")
+    assert lair.cursor == 5
+    feed(mut lair, "\u{1b}[H")
+    assert lair.cursor == 0
+}
+
+test "escape sequences parse, and unknown ones are not typed as letters" {
+    let bytes = std.bytes.of_str("\u{1b}[B\u{1b}[3~\u{1b}[1;5Aj\u{1b}")
+    let parsed = keys(bytes.view_of())
+    assert parsed.len() == 5
+    assert parsed[0] == Key.Down && parsed[1] == Key.Other
+    assert parsed[3] == Key.Char(106) && parsed[4] == Key.Esc
 }

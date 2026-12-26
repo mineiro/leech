@@ -16,6 +16,8 @@ pub struct Stage {
 
 const LEVEL: motion.Spring = motion.Spring { duration: 0.8, bounce: 0.0 }
 const TOP: u64 = 4
+/// Behind the names in a range.
+const HELD: u32 = 0x4a1420
 /// Rows the tank starts above the list, so the head has room at the first host.
 const HEADROOM: u64 = 2
 /// Rows under the list: a gap, three of details, a gap, the voice, a gap and the keys.
@@ -27,10 +29,13 @@ pub fn fits(cols: u64, rows: u64) -> bool {
 
 fn tank_cols(cols: u64) -> u64 { std.num.clamp(cols * 34 / 100, 26, 46) }
 
-/// The first host on screen, keeping the cursor in view.
-fn first_shown(lair: Lair, rows: u64) -> u64 {
-    let height = rows - TOP - FOOT
-    if lair.cursor >= height { lair.cursor - height + 1 } else { 0 }
+/// The first row to show: `top`, moved only as far as the cursor's row `at` needs to
+/// stay a little away from the edges.
+fn scrolled(top: u64, at: u64, count: u64, height: u64) -> u64 {
+    let edge = std.num.min((height - 1) / 2, 2)
+    let first = std.num.min(top, at - std.num.min(at, edge))
+    if at + edge + 1 > height { first = std.num.max(first, at + edge + 1 - height) }
+    std.num.min(first, count - std.num.min(count, height))
 }
 
 pub fn swallowed(lair: Lair) -> u64 {
@@ -65,19 +70,22 @@ pub fn animate(mut s: Stage, cols: u64, rows: u64, dt: f32, still: bool) {
 
     let w = (tank_cols(cols) * 2).to_f32()
     let share = full.to_f32() / std.num.max(sensed(s.lair), 1).to_f32()
-    let urge = if s.lair.hosts.is_empty() {
+    let view = shown(s.lair)
+    let at = place_in(view, s.lair.cursor) ?? 0
+    s.lair.page = rows - TOP - FOOT
+    s.lair.top = scrolled(s.lair.top, at, view.len(), s.lair.page)
+    // The square root lets a small meal show.
+    let gut = std.f32.sqrt(share)
+    let urge = if view.is_empty() {
         // Nothing to hold on to yet: cast about for a scent.
         let t = s.beast.time
         Urge {
             x: w * (0.72 + 0.12 * std.f32.sin(t * 1.3)),
             y: ((rows - TOP - FOOT) * 4).to_f32() * (0.42 + 0.3 * std.f32.sin(t * 0.83)),
-            gut: 0.0,
-            wary: false,
+            gut,
         }
     } else {
-        let row = s.lair.cursor - first_shown(s.lair, rows)
-        // The square root lets a small meal show.
-        Urge { x: w - 5.0, y: ((row + HEADROOM) * 4).to_f32() + 2.0, gut: std.f32.sqrt(share), wary: s.lair.warded }
+        Urge { x: w - 5.0, y: ((at - s.lair.top + HEADROOM) * 4).to_f32() + 2.0, gut }
     }
     live(mut s.beast, urge, dt, still)
 }
@@ -159,13 +167,12 @@ fn put_bar(mut c: Canvas, x: u64, y: u64, width: u64, h: Host, share: f32, here:
     }
 }
 
-/// Whether the leech is at a host, and whether it is waiting for an answer there.
+/// Whether a host is in the range, and whether the leech is at it.
 @derive(Copy, Eq)
-enum Focus { Away, Here, Warded }
+enum Focus { Away, Held, Here }
 
 fn put_host(mut c: Canvas, x: u64, y: u64, right: u64, s: Stage, h: Host, share: f32, focus: Focus) {
-    let here = focus != Focus.Away
-    let warded = focus == Focus.Warded
+    let here = focus == Focus.Here
     let bar = std.num.clamp((right - x) / 6, 7, 16)
     put_bar(mut c, x, y, bar, h, share, here)
 
@@ -186,15 +193,12 @@ fn put_host(mut c: Canvas, x: u64, y: u64, right: u64, s: Stage, h: Host, share:
     let tail = keep_start(printable(h.tail), spare)
     let label = keep_end(printable(h.label), room - std.text.str_width(tail))
     if here {
-        let end = put_on(mut c, name_x - 1, y, right, " $label$tail ", PAPER, if warded { CREAM } else { BLOOD })
-        if warded {
-            let _ = put(mut c, end + 1, y, right, "y to latch", CREAM)
-            return
-        }
+        let _ = put_on(mut c, name_x - 1, y, right, " $label$tail ", PAPER, BLOOD)
     } else {
+        let paper = if focus == Focus.Held { HELD } else { PAPER }
         let color = if h.latched { BLOOD } else { CREAM }
-        let end = put(mut c, name_x, y, right, label, color)
-        let _ = put(mut c, end, y, right, tail, MUTE)
+        let end = put_on(mut c, name_x - 1, y, right, " $label", color, paper)
+        let _ = put_on(mut c, end, y, right, "$tail ", MUTE, paper)
     }
     if roomy || !by_age {
         let size = measure(h.bytes)
@@ -212,12 +216,9 @@ fn put_host(mut c: Canvas, x: u64, y: u64, right: u64, s: Stage, h: Host, share:
 
 /// What the leech has to say for itself.
 fn voice(s: Stage) -> str {
-    if s.lair.warded {
-        let n = dependents(s.lair, s.lair.hosts[s.lair.cursor])
-        if n > 0 { return "careful. $n ${if n == 1 { "folder here rebuilds" } else { "folders here rebuild" }} from this." }
-        return "careful. this one may not come back the same."
-    }
     if !s.lair.note.is_empty() { return s.lair.note.clone() }
+    let range = held(s.lair).len()
+    if range > 0 { return "$range in range." }
     let full = swallowed(s.lair)
     if full == 0 {
         if !s.sniffing.is_empty() { return "sniffing..." }
@@ -232,6 +233,58 @@ fn put_detail(mut c: Canvas, x: u64, y: u64, name: str, value: str) {
     let right = c.cols - 2
     let _ = put(mut c, x, y, right, name, DIM)
     let _ = put(mut c, x + 9, y, right, value, MUTE)
+}
+
+const HELP: [(str, str); 13] = [
+    ("↑↓ jk", "move"),
+    ("gG", "first, last"),
+    ("^d ^u", "half a page. also pgup, pgdn"),
+    ("space", "latch or release, then down"),
+    ("v", "start a range. also shift+↑↓"),
+    ("a", "latch or release all shown"),
+    ("u", "undo"),
+    ("/", "filter: next !dist safe latched"),
+    ("esc", "end the range, then the filter"),
+    ("s", "sort by size or age"),
+    ("r", "rescan"),
+    ("c", "copy the commands"),
+    ("q", "leave, printing the commands"),
+]
+
+fn put_help(mut c: Canvas, x: u64, right: u64) {
+    for row in 0..HELP.len() {
+        let _ = put(mut c, x, TOP + row, right, HELP[row].0, CREAM)
+        let _ = put(mut c, x + 8, TOP + row, right, HELP[row].1, MUTE)
+    }
+}
+
+/// The filter, how much it shows, and whether it hides anything latched.
+fn put_filter(mut c: Canvas, x: u64, right: u64, lair: Lair, view: Vec<u64>) {
+    if !lair.typing && lair.filter.is_empty() { return }
+    let hidden: u64 = 0
+    for i in 0..lair.hosts.len() {
+        if lair.hosts[i].latched && place_in(view, i) == .None { hidden += 1 }
+    }
+    let count = "${view.len()} of ${lair.hosts.len()}"
+    if hidden > 0 { count = "$count, $hidden latched hidden" }
+    let count_x = right - count.len()
+    let _ = put(mut c, count_x, 2, right, count, if hidden > 0 { CREAM } else { DIM })
+    let end = put(mut c, x, 2, right, "/", BLOOD)
+    end = put(mut c, end, 2, right, keep_end(printable(lair.filter), count_x - end - 3), CREAM)
+    if lair.typing { let _ = put(mut c, end, 2, right, "▏", BLOOD) }
+}
+
+/// The keys that matter right now.
+fn hints(lair: Lair, cols: u64) -> Vec<(str, str)> {
+    if lair.help { return [("any key", "back")] }
+    if lair.typing { return [("enter", "keep"), ("esc", "clear"), ("↑↓", "move")] }
+    if !lair.anchor.is_empty() { return [("↑↓", "stretch"), ("space", "latch"), ("esc", "cancel")] }
+    let out: Vec<(str, str)> = [("space", "latch"), ("v", "range"), ("a", "all"), ("/", "filter")]
+    if cols >= 100 {
+        for more in [("u", "undo"), ("s", "sort"), ("r", "rescan")] { out.push(more.clone()) }
+    }
+    for more in [("c", "copy"), ("?", "keys"), ("q", "leave")] { out.push(more.clone()) }
+    out
 }
 
 pub fn paint(s: Stage, cols: u64, rows: u64) -> Canvas {
@@ -256,20 +309,24 @@ pub fn paint(s: Stage, cols: u64, rows: u64) -> Canvas {
     let _ = put(mut c, at + 2, 1, sum_x - 2, keep_end(printable(where_), sum_x - at - 4), DIM)
     let _ = put(mut c, sum_x, 1, right, summary, CREAM)
 
-    let first = first_shown(s.lair, rows)
+    let view = shown(s.lair)
+    let at_row = place_in(view, s.lair.cursor) ?? 0
+    let first = scrolled(s.lair.top, at_row, view.len(), height)
+    let range = held(s.lair)
+    put_filter(mut c, list, right, s.lair, view)
     let widest: u64 = 1
     for h in s.lair.hosts {
         widest = std.num.max(widest, h.bytes)
     }
     for row in 0..height {
-        let i = first + row
-        if i >= n { break }
-        let focus = if i != s.lair.cursor {
-            Focus.Away
-        } else if s.lair.warded {
-            Focus.Warded
-        } else {
+        if s.lair.help || first + row >= view.len() { break }
+        let i = view[first + row]
+        let focus = if i == s.lair.cursor {
             Focus.Here
+        } else if place_in(range, i) != .None {
+            Focus.Held
+        } else {
+            Focus.Away
         }
         let share = s.lair.hosts[i].bytes.to_f32() / widest.to_f32()
         put_host(mut c, list, TOP + row, right, s, s.lair.hosts[i], share, focus)
@@ -284,7 +341,9 @@ pub fn paint(s: Stage, cols: u64, rows: u64) -> Canvas {
         let end = put_figures(mut c, 3, foot, number, BLOOD)
         let _ = put(mut c, end, foot + 2, list, unit, BLOOD)
     }
-    if s.lair.cursor < n {
+    if s.lair.help {
+        put_help(mut c, list, right)
+    } else if !view.is_empty() {
         let i = s.lair.cursor
         let wide = cols - 2 - list - 9
         put_detail(mut c, list, foot, "path", keep_end(printable(s.lair.hosts[i].name), wide))
@@ -293,18 +352,18 @@ pub fn paint(s: Stage, cols: u64, rows: u64) -> Canvas {
         let shown_command = if command.is_empty() { "unprintable name, remove it by hand" } else { command }
         put_detail(mut c, list, foot + 2, "delete", keep_start(shown_command, wide))
     }
-    let said = put(mut c, 3, foot + 4, right, voice(s), if s.lair.warded { CREAM } else { MUTE })
+    let said = put(mut c, 3, foot + 4, right, if s.lair.help { "" } else { voice(s) }, MUTE)
     let aside: Vec<str> = []
     if s.lair.guarded > 0 { aside.push("${s.lair.guarded} protected") }
     if s.lair.kept > 0 { aside.push("${s.lair.kept} left out for git") }
     if s.lair.unreadable > 0 { aside.push("${s.lair.unreadable} folders could not be read") }
     // A long message pushes these along.
-    let _ = put(mut c, std.num.max(list, said + 3), foot + 4, right, std.text.join(aside, ", "), DIM)
+    if !s.lair.help { let _ = put(mut c, std.num.max(list, said + 3), foot + 4, right, std.text.join(aside, ", "), DIM) }
 
     let pen: u64 = 3
-    for hint in [("↑↓", "move"), ("space", "latch"), ("s", "sort"), ("r", "rescan"), ("c", "copy"), ("q", "leave")] {
+    for hint in hints(s.lair, cols) {
         pen = put(mut c, pen, rows - 1, right, hint.0, MUTE) + 1
-        pen = put(mut c, pen, rows - 1, right, hint.1, DIM) + 3
+        pen = put(mut c, pen, rows - 1, right, hint.1, DIM) + 2
     }
     c
 }

@@ -40,17 +40,19 @@ pub fn Beast.new(x: f32, y: f32) -> Beast {
 
 /// Where the leech should be heading.
 @derive(Copy)
-pub struct Urge { pub x: f32, pub y: f32, pub gut: f32, pub wary: bool }
+pub struct Urge { pub x: f32, pub y: f32, pub gut: f32 }
+
+/// Makes the leech pull back for a moment.
+pub fn flinch(mut b: Beast) { b.recoil = motion.rest(1.0) }
 
 /// Moves the leech `dt` seconds towards `urge`. With `still` it goes there at once.
 pub fn live(mut b: Beast, urge: Urge, dt: f32, still: bool) {
-    let wary: f32 = if urge.wary { 1.0 } else { 0.0 }
     if still {
         b.head_x = motion.rest(urge.x)
         b.head_y = motion.rest(urge.y)
         b.drag = motion.rest(urge.y)
         b.gut = motion.rest(urge.gut)
-        b.recoil = motion.rest(wary)
+        b.recoil = motion.rest(0.0)
         b.gulps.clear()
         return
     }
@@ -59,7 +61,7 @@ pub fn live(mut b: Beast, urge: Urge, dt: f32, still: bool) {
     motion.retarget(mut b.head_y, urge.y)
     motion.retarget(mut b.drag, urge.y)
     motion.retarget(mut b.gut, urge.gut)
-    motion.retarget(mut b.recoil, wary)
+    motion.retarget(mut b.recoil, 0.0)
     let _ = motion.advance(mut b.head_x, HEAD, dt, 0.05)
     let _ = motion.advance(mut b.head_y, HEAD, dt, 0.05)
     let _ = motion.advance(mut b.drag, DRAG, dt, 0.05)

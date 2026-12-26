@@ -27,7 +27,10 @@ test "every size paints, while the leech is thrown around" {
     for size in [(1u64, 1u64), (72, 20), (73, 21), (110, 32), (240, 70)] {
         let s = staged(lair)
         for n in 0..40 {
-            s.lair.warded = n % 3 == 0
+            if n % 3 == 0 { flinch(mut s.beast) }
+            s.lair.help = n % 7 == 0
+            s.lair.typing = n % 5 == 0
+            s.lair.filter = if n % 4 == 0 { "nope" } else { "" }
             s.beast.gulps.push(Gulp { age: 0.0, out: n % 2 == 0 })
             animate(mut s, size.0, size.1, 0.05, false)
             let c = paint(s, size.0, size.1)
@@ -36,19 +39,12 @@ test "every size paints, while the leech is thrown around" {
     }
 }
 
-test "a warded host asks for y in its own row" {
-    let s = staged(specimen(Risk.Review))
-    let _ = press(mut s.lair, Key.Latch)
-    animate(mut s, 80, 24, 0.0, true)
-    assert row_text(paint(s, 80, 24), TOP).contains("x  y to latch")
-}
-
 test "latching drains the bar and fills the gut" {
     let s = staged(specimen(Risk.Safe))
     animate(mut s, 80, 24, 0.0, true)
     assert s.lair.hosts[0].level.x == 1.0
     assert s.beast.gut.x == 0.0
-    let _ = press(mut s.lair, Key.Latch)
+    feed(mut s.lair, " ")
     animate(mut s, 80, 24, 0.0, true)
     assert s.lair.hosts[0].level.x == 0.0
     assert s.beast.gut.x == 1.0
@@ -82,4 +78,33 @@ test "a long message and the left-out counts don't overlap" {
     s.lair.guarded = 2
     s.lair.kept = 1
     assert row_text(paint(s, 100, 24), 21).contains("also print.   2 protected, 1 left out for git")
+}
+
+test "the cursor moves inside the window before the list scrolls" {
+    assert scrolled(0, 7, 30, 10) == 0
+    assert scrolled(0, 8, 30, 10) == 1
+    assert scrolled(10, 13, 30, 10) == 10
+    assert scrolled(10, 11, 30, 10) == 9
+    assert scrolled(15, 29, 30, 10) == 20
+    assert scrolled(9, 0, 3, 10) == 0
+}
+
+test "the filter line says when it hides something latched" {
+    let s = staged(pack())
+    feed(mut s.lair, " /safe")
+    animate(mut s, 80, 24, 0.0, true)
+    let c = paint(s, 80, 24)
+    assert row_text(c, 2).contains("/safe▏")
+    assert row_text(c, 2).contains("2 of 6, 1 latched hidden")
+    assert row_text(c, TOP).contains("app-d")
+}
+
+test "help and the key bar fit the smallest screen" {
+    let s = staged(pack())
+    assert row_text(paint(s, 72, 20), 19).contains("? keys  q leave")
+    s.lair.help = true
+    let c = paint(s, 72, 20)
+    for row in 0..HELP.len() {
+        assert row_text(c, TOP + row).contains(HELP[row].1)
+    }
 }

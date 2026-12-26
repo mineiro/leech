@@ -27,9 +27,20 @@ pub enum Order { Size, Age }
 pub struct Lair {
     pub hosts: Vec<Host>,
     pub order: Order,
+    /// An index into `hosts`. `snap` keeps it on a host the filter shows.
     pub cursor: u64,
-    /// The cursor row is `review` and is waiting for `y`.
-    pub warded: bool,
+    /// The name of the host a range starts from, or empty. Hosts move while scanning,
+    /// so an index would not do.
+    pub anchor: str,
+    pub filter: str,
+    /// Letters go to the filter instead of being commands.
+    pub typing: bool,
+    pub help: bool,
+    /// The names latched before each change, for undo.
+    pub past: Vec<Vec<str>>,
+    /// The first row on screen, and how many fit.
+    pub top: u64,
+    pub page: u64,
     /// Set by the first keypress. Until then the cursor stays on the first host.
     pub touched: bool,
     pub unreadable: u64,
@@ -41,43 +52,298 @@ pub struct Lair {
 }
 
 pub fn Lair.new() -> Lair {
-    Lair { hosts: [], order: Order.Size, cursor: 0, warded: false, touched: false, unreadable: 0, kept: 0, guarded: 0, note: "" }
+    Lair {
+        hosts: [],
+        order: Order.Size,
+        cursor: 0,
+        anchor: "",
+        filter: "",
+        typing: false,
+        help: false,
+        past: [],
+        top: 0,
+        page: 10,
+        touched: false,
+        unreadable: 0,
+        kept: 0,
+        guarded: 0,
+        note: "",
+    }
 }
 
 @derive(Copy)
 pub enum Deed { Stay, Copy, Rescan, Leave }
 
-@derive(Copy)
-pub enum Key { Up, Down, Latch, Confirm, Sort, Rescan, Copy, Quit, Other }
+/// What was pressed. What it means depends on whether the filter is being typed.
+@derive(Copy, Eq)
+pub enum Key {
+    Char(u32),
+    Up,
+    Down,
+    GrowUp,
+    GrowDown,
+    HalfUp,
+    HalfDown,
+    PageUp,
+    PageDown,
+    Home,
+    End,
+    Enter,
+    Esc,
+    Back,
+    Quit,
+    Other,
+}
 
-/// Applies one key. A `review` host is latched only by `Latch` then `Confirm`.
 pub fn press(mut lair: Lair, key: Key) -> Deed {
-    let warded = lair.warded
     lair.touched = true
-    lair.warded = false
     lair.note = ""
-    let n = lair.hosts.len()
+    if key == Key.Quit { return Deed.Leave }
+    if lair.help {
+        lair.help = false
+        return Deed.Stay
+    }
+    let deed = if lair.typing { type_key(mut lair, key) } else { command_key(mut lair, key) }
+    snap(mut lair)
+    deed
+}
+
+fn type_key(mut lair: Lair, key: Key) -> Deed {
     match key {
-        Key.Up => if lair.cursor > 0 { lair.cursor -= 1 },
-        Key.Down => if lair.cursor + 1 < n { lair.cursor += 1 },
-        Key.Latch => if n > 0 {
-            let i = lair.cursor
-            if lair.hosts[i].latched {
-                lair.hosts[i].latched = false
-            } else if risk_now(lair, lair.hosts[i]) == Risk.Safe {
-                lair.hosts[i].latched = true
-            } else {
-                lair.warded = true
-            }
+        Key.Char(c) => std.text.push_scalar(mut lair.filter, c),
+        Key.Back => if lair.filter.is_empty() {
+            lair.typing = false
+        } else {
+            lair.filter = but_last(lair.filter)
         },
-        Key.Confirm => if warded { lair.hosts[lair.cursor].latched = true },
-        Key.Sort => resort(mut lair),
-        Key.Rescan => return Deed.Rescan,
-        Key.Copy => return Deed.Copy,
-        Key.Quit => return Deed.Leave,
-        Key.Other => {},
+        Key.HalfUp => lair.filter = "",
+        Key.Enter => lair.typing = false,
+        Key.Esc => {
+            lair.typing = false
+            lair.filter = ""
+        },
+        _ => walk(mut lair, key),
     }
     Deed.Stay
+}
+
+fn command_key(mut lair: Lair, key: Key) -> Deed {
+    let c: u32 = match key {
+        Key.Char(c) => c,
+        Key.Esc => {
+            if lair.anchor.is_empty() { lair.filter = "" }
+            lair.anchor = ""
+            return Deed.Stay
+        },
+        _ => {
+            walk(mut lair, key)
+            return Deed.Stay
+        },
+    }
+    if c == 'j' {
+        walk(mut lair, Key.Down)
+    } else if c == 'k' {
+        walk(mut lair, Key.Up)
+    } else if c == 'g' {
+        walk(mut lair, Key.Home)
+    } else if c == 'G' {
+        walk(mut lair, Key.End)
+    } else if c == ' ' {
+        latch_here(mut lair)
+    } else if c == 'v' {
+        if lair.anchor.is_empty() { drop_anchor(mut lair) } else { lair.anchor = "" }
+    } else if c == 'a' {
+        let all = shown(lair)
+        toggle(mut lair, all)
+        lair.anchor = ""
+    } else if c == 'u' {
+        undo(mut lair)
+    } else if c == '/' {
+        lair.typing = true
+        lair.anchor = ""
+    } else if c == '?' {
+        lair.help = true
+    } else if c == 's' {
+        resort(mut lair)
+    } else if c == 'r' {
+        return Deed.Rescan
+    } else if c == 'c' {
+        return Deed.Copy
+    } else if c == 'q' {
+        return Deed.Leave
+    }
+    Deed.Stay
+}
+
+/// Moves the cursor over the shown hosts, if `key` is one that moves.
+fn walk(mut lair: Lair, key: Key) {
+    let view = shown(lair)
+    if view.is_empty() { return }
+    if key == Key.GrowUp || key == Key.GrowDown {
+        if lair.anchor.is_empty() { drop_anchor(mut lair) }
+    }
+    let at = place_in(view, lair.cursor) ?? 0
+    let last = view.len() - 1
+    let half = std.num.max(lair.page / 2, 1)
+    let to = match key {
+        Key.Up | Key.GrowUp => at - std.num.min(at, 1),
+        Key.Down | Key.GrowDown => at + 1,
+        Key.HalfUp => at - std.num.min(at, half),
+        Key.HalfDown => at + half,
+        Key.PageUp => at - std.num.min(at, lair.page),
+        Key.PageDown => at + lair.page,
+        Key.Home => 0,
+        Key.End => last,
+        _ => at,
+    }
+    lair.cursor = view[std.num.min(to, last)]
+}
+
+fn drop_anchor(mut lair: Lair) {
+    if !shown(lair).is_empty() { lair.anchor = lair.hosts[lair.cursor].name.clone() }
+}
+
+/// Latches the range, or the host under the cursor and moves on to the next.
+fn latch_here(mut lair: Lair) {
+    let picked = held(lair)
+    if !picked.is_empty() {
+        toggle(mut lair, picked)
+        lair.anchor = ""
+        return
+    }
+    let view = shown(lair)
+    let at = place_in(view, lair.cursor) ?? view.len()
+    if at == view.len() { return }
+    toggle(mut lair, [view[at]])
+    lair.cursor = view[std.num.min(at + 1, view.len() - 1)]
+}
+
+/// Latches all of `picked`, or releases them if they all are already.
+fn toggle(mut lair: Lair, picked: Vec<u64>) {
+    if picked.is_empty() { return }
+    lair.past.push(latched_names(lair))
+    let on = false
+    for i in picked {
+        if !lair.hosts[i].latched { on = true }
+    }
+    for i in picked {
+        lair.hosts[i].latched = on
+    }
+    let n = picked.len()
+    if n > 1 {
+        let review: u64 = 0
+        for i in picked {
+            if risk_now(lair, lair.hosts[i]) == Risk.Review { review += 1 }
+        }
+        lair.note = if !on { "$n released." } else if review > 0 { "$n latched, $review to review." } else { "$n latched." }
+    } else if on {
+        let h = lair.hosts[picked[0]].clone()
+        let from = dependents(lair, h)
+        let who = if from == 1 { "folder rebuilds" } else { "folders rebuild" }
+        if from > 0 { lair.note = "careful. $from $who from ${printable(h.label)}${printable(h.tail)}." }
+    }
+}
+
+fn latched_names(lair: Lair) -> Vec<str> {
+    let names: Vec<str> = []
+    for h in lair.hosts {
+        if h.latched { names.push(h.name.clone()) }
+    }
+    names
+}
+
+fn undo(mut lair: Lair) {
+    let names = lair.past.pop() catch {
+        NotFound => {
+            lair.note = "nothing to undo."
+            return
+        }
+    }
+    for h in mut lair.hosts {
+        h.latched = false
+        for name in names {
+            if h.name == name { h.latched = true }
+        }
+    }
+    lair.note = "undone."
+}
+
+fn but_last(s: str) -> str {
+    let out = ""
+    let whole = ""
+    for c in s.chars() {
+        out = whole.clone()
+        std.text.push_scalar(mut whole, c)
+    }
+    out
+}
+
+/// Whether `h` has every word of the filter in what its row says, and no `!word`.
+fn matches(lair: Lair, h: Host, words: Vec<str>) -> bool {
+    let risk = if risk_now(lair, h) == Risk.Safe { "safe" } else { "review" }
+    let text = std.text.lower("${h.label}${h.tail} $risk${if h.latched { " latched" } else { "" }}")
+    for word in words {
+        let unwanted = word.starts_with("!")
+        let bare = if unwanted { word[1..word.len()].clone() } else { word.clone() }
+        if !bare.is_empty() && text.contains(bare) == unwanted { return false }
+    }
+    true
+}
+
+/// The hosts the filter lets through, as indexes in list order.
+pub fn shown(lair: Lair) -> Vec<u64> {
+    let words = std.text.split(std.text.lower(lair.filter), " ")
+    let view: Vec<u64> = []
+    for i in 0..lair.hosts.len() {
+        if lair.filter.is_empty() || matches(lair, lair.hosts[i], words) { view.push(i) }
+    }
+    view
+}
+
+/// Which row of `view` host `i` is on.
+pub fn place_in(view: Vec<u64>, i: u64) -> Option<u64> {
+    for row in 0..view.len() {
+        if view[row] == i { return .Some(row) }
+    }
+    .None
+}
+
+/// The hosts from the anchor to the cursor, or none without a range.
+pub fn held(lair: Lair) -> Vec<u64> {
+    let none: Vec<u64> = []
+    if lair.anchor.is_empty() { return none }
+    let view = shown(lair)
+    for row in 0..view.len() {
+        if lair.hosts[view[row]].name == lair.anchor {
+            let at = place_in(view, lair.cursor) ?? row
+            return view[std.num.min(row, at)..std.num.max(row, at) + 1].to_vec()
+        }
+    }
+    none
+}
+
+/// Puts the cursor on the nearest shown host, and ends a range whose start is gone.
+pub fn snap(mut lair: Lair) {
+    if held(lair).is_empty() { lair.anchor = "" }
+    let best = lair.cursor
+    let least: Option<u64> = .None
+    for i in shown(lair) {
+        let gap = std.num.max(i, lair.cursor) - std.num.min(i, lair.cursor)
+        if gap < (least ?? gap + 1) {
+            least = .Some(gap)
+            best = i
+        }
+    }
+    lair.cursor = best
+}
+
+/// How many latched hosts are `review`.
+pub fn risky(lair: Lair) -> u64 {
+    let n: u64 = 0
+    for h in lair.hosts {
+        if h.latched && risk_now(lair, h) == Risk.Review { n += 1 }
+    }
+    n
 }
 
 /// A host's risk given what is latched: rebuilding offline takes the package cache.
@@ -97,42 +363,72 @@ pub fn dependents(lair: Lair, cache: Host) -> u64 {
     n
 }
 
-/// Splits one terminal read into keys. Arrows arrive as `ESC [ A` and `ESC [ B`.
+/// Splits one terminal read into keys.
 pub fn keys(input: [u8]) -> Vec<Key> {
     let out: Vec<Key> = []
     let i: u64 = 0
     loop {
         if i >= input.len() { break }
         let b = input[i]
-        if b == 27 && i + 2 < input.len() && input[i + 1] == '[' {
-            let code = input[i + 2]
-            out.push(if code == 'A' { Key.Up } else if code == 'B' { Key.Down } else { Key.Other })
-            i += 3
+        if b == 27 && i + 1 < input.len() && (input[i + 1] == '[' || input[i + 1] == 'O') {
+            // `ESC [`, numbers, then a letter or `~`.
+            let end = i + 2
+            loop {
+                if end >= input.len() || input[end] >= 64 { break }
+                end += 1
+            }
+            out.push(if end < input.len() { escape_key(input[i + 2..end], input[end]) } else { Key.Other })
+            i = end + 1
             continue
         }
-        let key = if b == 'k' {
-            Key.Up
-        } else if b == 'j' {
-            Key.Down
-        } else if b == ' ' {
-            Key.Latch
-        } else if b == 'y' {
-            Key.Confirm
-        } else if b == 's' {
-            Key.Sort
-        } else if b == 'r' {
-            Key.Rescan
-        } else if b == 'c' {
-            Key.Copy
-        } else if b == 'q' || b == 3 || b == 4 {
-            Key.Quit
-        } else {
-            Key.Other
+        if b >= 128 {
+            let size: u64 = if b >= 240 { 4 } else if b >= 224 { 3 } else { 2 }
+            let end = std.num.min(i + size, input.len())
+            for c in std.text.from_utf8_lossy(input[i..end]).chars() {
+                out.push(Key.Char(c))
+            }
+            i = end
+            continue
         }
-        out.push(move key)
+        out.push(plain_key(b))
         i += 1
     }
     out
+}
+
+fn plain_key(b: u8) -> Key {
+    match b {
+        2 => Key.PageUp,
+        3 => Key.Quit,
+        4 => Key.HalfDown,
+        6 => Key.PageDown,
+        8 | 127 => Key.Back,
+        10 | 13 => Key.Enter,
+        21 => Key.HalfUp,
+        27 => Key.Esc,
+        _ => if b >= 32 { Key.Char(b.to_u32()) } else { Key.Other },
+    }
+}
+
+fn escape_key(numbers: [u8], last: u8) -> Key {
+    let shift = numbers.len() == 3 && numbers[1] == ';' && numbers[2] == '2'
+    if last == 'A' { return if shift { Key.GrowUp } else { Key.Up } }
+    if last == 'B' { return if shift { Key.GrowDown } else { Key.Down } }
+    if last == 'H' { return Key.Home }
+    if last == 'F' { return Key.End }
+    if last != '~' || numbers.len() != 1 { return Key.Other }
+    let n = numbers[0]
+    if n == '1' || n == '7' {
+        Key.Home
+    } else if n == '4' || n == '8' {
+        Key.End
+    } else if n == '5' {
+        Key.PageUp
+    } else if n == '6' {
+        Key.PageDown
+    } else {
+        Key.Other
+    }
 }
 
 /// False for control and direction-override characters, which could forge what
@@ -228,6 +524,7 @@ fn resort(mut lair: Lair) {
         let _ = rise(mut lair, i)
     }
     lair.cursor = 0
+    lair.anchor = ""
     lair.note = if lair.order == Order.Age { "oldest first." } else { "largest first." }
 }
 
@@ -268,7 +565,6 @@ fn swap_hosts(mut lair: Lair, i: u64) {
 /// Removes host `i`. The cursor stays on its host, or moves to a neighbour if that was it.
 pub fn drop_host(mut lair: Lair, i: u64) {
     let _ = lair.hosts.remove(i) catch { NotFound => return }
-    if lair.cursor == i { lair.warded = false }
     if lair.cursor > i || lair.cursor == lair.hosts.len() { lair.cursor -= std.num.min(lair.cursor, 1) }
 }
 
@@ -297,15 +593,9 @@ pub fn refresh(mut lair: Lair, found: Vec<Host>) {
     }
     lair.touched = true
     lair.cursor = std.num.min(at, std.num.max(lair.hosts.len(), 1) - 1)
-    let kept = false
     for i in 0..lair.hosts.len() {
-        if at < old.len() && lair.hosts[i].name == old[at].name {
-            lair.cursor = i
-            kept = true
-        }
+        if at < old.len() && lair.hosts[i].name == old[at].name { lair.cursor = i }
     }
-    // A question about a host that is gone must not carry over to its neighbour.
-    if !kept { lair.warded = false }
 }
 
 /// Adds `h` where it belongs in the current order.

@@ -150,6 +150,8 @@ fn dwell(mut stage: Stage, mut places: Places, look: Look)
             if again && !searching { stage.lair.note = "${gone}up to date." }
         }
 
+        // The scan may have added or dropped the host under the cursor.
+        snap(mut stage.lair)
         let now = std.sys.Clock.now()
         // A long pause, such as a suspended laptop, must not fling the springs.
         let dt = std.f32.min((now - last).to_f32() / 1000000000.0, 0.05)
@@ -175,9 +177,10 @@ fn dwell(mut stage: Stage, mut places: Places, look: Look)
         input.clear()
         if std.sys.Stdio.read_in(mut input)? == 0 { return }
         for key in keys(input.view_of()) {
-            // Too small to see what is being latched: only quitting works.
-            if !fits(cols, rows) && !(key is .Quit) { continue }
+            // Too small to see what is being latched: only leaving works.
+            if !fits(cols, rows) && key != Key.Quit && key != Key.Char(113) { continue }
             let before = swallowed(stage.lair)
+            let risked = risky(stage.lair)
             match press(mut stage.lair, key) {
                 Deed.Leave => return,
                 Deed.Copy => copy_rites(mut stage.lair)?,
@@ -202,8 +205,7 @@ fn dwell(mut stage: Stage, mut places: Places, look: Look)
             }
             let after = swallowed(stage.lair)
             if after != before { stage.beast.gulps.push(Gulp { age: 0.0, out: after < before }) }
-            // A ward needs a fresh keypress, not one queued in the same read.
-            if stage.lair.warded { break }
+            if risky(stage.lair) > risked { flinch(mut stage.beast) }
         }
     }
 }
@@ -218,5 +220,15 @@ fn copy_rites(mut lair: Lair) needs { std.sys.Stdio } fails { std.sys.IoError } 
     let bytes = std.bytes.of_str(script)
     let encoded = std.enc.base64_str(bytes.view_of(), std.enc.Base64.Standard)
     std.sys.Stdio.write_out("\u{1b}]52;c;$encoded\u{7}")?
-    lair.note = "asked your terminal to copy. they also print when you leave."
+    let n: u64 = 0
+    let review: u64 = 0
+    for h in lair.hosts {
+        if h.latched && !h.command.is_empty() {
+            n += 1
+            if risk_now(lair, h) == Risk.Review { review += 1 }
+        }
+    }
+    let what = if n == 1 { "1 command" } else { "$n commands" }
+    let care = if review > 0 { ", $review to review" } else { "" }
+    lair.note = "sent $what to your clipboard$care. q prints them too."
 }
