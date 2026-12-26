@@ -82,7 +82,7 @@ Only `CARGO_HOME` and `GRADLE_USER_HOME` are followed. Other caches you have mov
 
 Sizes are file lengths. Hard links are counted once, but sparse files and APFS clones are overcounted, so deleting can free less than shown.
 
-Age is the time since the newest file in the folder, or the folder itself, was modified. Simulator runtimes have no age.
+Age is the time since the newest file in the folder, or the folder itself, was modified. Finder's `.DS_Store` files don't count. Simulator runtimes have no age.
 
 ## Code
 

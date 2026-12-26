@@ -133,3 +133,23 @@ test "only turbo's cache is found, not its settings" {
         assert found_paths(Places { root: "/w", derived: "", xcode: false, stores: nowhere(), caches: false }) == ["/w/a/.turbo/cache"]
     }
 }
+
+test "browsing a folder in Finder doesn't make it look recent" {
+    provide { std.sys.MemFs, Disk.Live } {
+        std.sys.Fs.make_dir_all("/w/dist")?
+        std.sys.write_text("/w/dist/.DS_Store", "123")?
+        std.sys.write_text("/w/dist/app.js", "12")?
+        let s = Scan.new(Places { root: "/w", derived: "", xcode: false, stores: nowhere(), caches: false })
+        s.report.found.push(Finding { path: "/w/dist", kind: Kind.DistBuild, bytes: 0, built: 1, risk: Risk.Review, source: "" })
+        let entries = Disk.list("/w/dist")?
+        let stats: Vec<Option<std.sys.Stat>> = []
+        for e in entries {
+            let st = Disk.lstat(std.path.join("/w/dist", e.name))?
+            st.modified.ns = if e.name == ".DS_Store" { 900 } else { 50 }
+            stats.push(.Some(st))
+        }
+        measure_dir(mut s, "/w/dist", Reading { entries, stats, failed: false })
+        assert s.report.found[0].built == 50
+        assert s.report.found[0].bytes == 5
+    }
+}

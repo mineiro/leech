@@ -240,7 +240,10 @@ fn measure_dir(mut s: Scan, dir: str, reading: Reading) {
                 s.report.unreadable += 1
                 continue
             }
-            s.report.found[last].built = std.num.max(s.report.found[last].built, st.modified.ns)
+            // Finder writes this one when someone only looks.
+            if reading.entries[i].name != ".DS_Store" {
+                s.report.found[last].built = std.num.max(s.report.found[last].built, st.modified.ns)
+            }
             if st.nlink > 1 && st.file_id().is_some() {
                 if !s.seen.insert("${st.dev}:${st.inode}:${st.inode_hi}") { continue }
             }
