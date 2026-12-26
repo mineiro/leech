@@ -15,6 +15,8 @@ pub struct Report {
     pub found: Vec<Finding>,
     /// Folders left out because git tracks files in them, or might.
     pub kept: Vec<str>,
+    /// Folders left out because the person protects them.
+    pub guarded: Vec<str>,
     pub unreadable: u64,
 }
 
@@ -35,6 +37,7 @@ pub struct Scan {
     sizing: Vec<str>,
     seen: Set<str>,
     repos: Vec<Repo>,
+    guards: Guards,
 }
 
 /// What the search has left to do, in order from the top of the stack.
@@ -54,6 +57,7 @@ pub struct Places {
     pub stores: Stores,
     /// Also report the package caches.
     pub caches: bool,
+    pub guards: Guards,
 }
 
 pub fn Scan.new(places: Places) -> Scan needs { Disk } {
@@ -66,15 +70,20 @@ pub fn Scan.new(places: Places) -> Scan needs { Disk } {
     // Measured first, so a file hard-linked into a project is charged to the cache:
     // deleting the project's copy alone frees nothing.
     let queue: Vec<Finding> = []
+    let guarded: Vec<str> = []
     if places.caches {
         for path in find_caches(places.stores) {
             if root == path || root.starts_with("$path/") { continue }
-            queue.push(Finding { path: path.clone(), kind: Kind.PackageCache, bytes: 0, built: 0, risk: risk(Kind.PackageCache), source: "" })
             caches.push(path.clone())
+            if is_guarded(places.guards, path) {
+                guarded.push(path.clone())
+                continue
+            }
+            queue.push(Finding { path: path.clone(), kind: Kind.PackageCache, bytes: 0, built: 0, risk: risk(Kind.PackageCache), source: "" })
         }
     }
     Scan {
-        report: Report { found: [], kept: [], unreadable: 0 },
+        report: Report { found: [], kept: [], guarded, unreadable: 0 },
         at: root.clone(),
         derived: places.derived.clone(),
         caches,
@@ -85,6 +94,7 @@ pub fn Scan.new(places: Places) -> Scan needs { Disk } {
         sizing: [],
         seen: Set.new(),
         repos: [],
+        guards: places.guards.clone(),
     }
 }
 
@@ -170,6 +180,10 @@ fn search_dir(mut s: Scan, dir: str, reading: Reading) needs { Disk } {
         if kind == .Some(Kind.DistBuild) && !makes_dist(mut s, dir) { kind = .None }
         let .Some(k) = kind else {
             s.todo.push(Lead.Unread(move path))
+            continue
+        }
+        if is_guarded(s.guards, path) {
+            s.report.guarded.push(move path)
             continue
         }
         if repo_of(mut s.repos, dir) is .Some(i) && may_track(s.repos[i], path) {
@@ -286,6 +300,9 @@ pub fn render(report: Report, now: i64) -> str {
     out.push("total ${total / 1000000} MB (apparent size), ${report.unreadable} unreadable\n")
     for path in report.kept {
         out.push("left out, git may track files in it: $path\n")
+    }
+    for path in report.guarded {
+        out.push("protected: $path\n")
     }
     if shared { out.push("safe folders need the network too if you delete the package cache they rebuild from\n") }
     out

@@ -73,7 +73,7 @@ fn run(c: Cli) needs { std.sys.Clock, std.sys.Env, Disk, std.sys.Poll, std.sys.S
 
 /// Makes `root` absolute, since commands are pasted into some other shell. Empty means
 /// the current folder. Refuses one that can't be read, which would look like a clean scan.
-priv fn find_places(root: str, xcode: bool, caches: bool) -> Places needs { std.sys.Env, Disk } fails { cli.Usage } {
+priv fn find_places(root: str, xcode: bool, caches: bool) -> Places needs { std.sys.Env, Disk, std.sys.Stdio } fails { cli.Usage } {
     let full = root.clone()
     if !root.starts_with("/") {
         let pwd = std.sys.Env.var("PWD") ?? ""
@@ -94,7 +94,13 @@ priv fn find_places(root: str, xcode: bool, caches: bool) -> Places needs { std.
         cargo: store_path("CARGO_HOME", home, ".cargo"),
         gradle: store_path("GRADLE_USER_HOME", home, ".gradle"),
     }
-    Places { root: full, derived, xcode, stores, caches }
+    let config = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
+    if !config.starts_with("/") { config = if home.is_empty() { "" } else { "$home/.config" } }
+    let guards = read_guards(if config.is_empty() { "" } else { "$config/leech/protected" }, home)?
+    for path in guards.missing {
+        std.sys.Stdio.eprintln("leech: protected, but not there: ${printable(path)}")
+    }
+    Places { root: full, derived, xcode, stores, caches, guards }
 }
 
 /// The folder `variable` names if it is absolute, or else `name` in the home folder.

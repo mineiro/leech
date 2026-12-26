@@ -35,11 +35,13 @@ pub struct Lair {
     pub unreadable: u64,
     /// How many folders were left out because of git.
     pub kept: u64,
+    /// How many were left out because the person protects them.
+    pub guarded: u64,
     pub note: str,
 }
 
 pub fn Lair.new() -> Lair {
-    Lair { hosts: [], order: Order.Size, cursor: 0, warded: false, touched: false, unreadable: 0, kept: 0, note: "" }
+    Lair { hosts: [], order: Order.Size, cursor: 0, warded: false, touched: false, unreadable: 0, kept: 0, guarded: 0, note: "" }
 }
 
 @derive(Copy)

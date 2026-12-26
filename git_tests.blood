@@ -51,9 +51,9 @@ test "tracked folders, unreadable repos and nested repos are left out" {
         std.sys.Fs.make_dir_all("/w/swift/.build/checkouts/dep/.git")?
         std.sys.write_text("/w/swift/Package.swift", "")?
         // Looking up from a folder inside the repo finds it too.
-        let inner = scan(Places { root: "/w/repo/a", derived: "", xcode: false, stores: nowhere(), caches: false })
+        let inner = scan(Places { root: "/w/repo/a", derived: "", xcode: false, stores: nowhere(), caches: false, guards: unguarded() })
         assert inner.found.is_empty() && inner.kept.len() == 1
-        let report = scan(Places { root: "/w", derived: "", xcode: false, stores: nowhere(), caches: false })
+        let report = scan(Places { root: "/w", derived: "", xcode: false, stores: nowhere(), caches: false, guards: unguarded() })
         report.kept.sort()
         assert report.kept == ["/w/lost/node_modules", "/w/plain/node_modules", "/w/repo/a/node_modules"]
         let paths: Vec<str> = []

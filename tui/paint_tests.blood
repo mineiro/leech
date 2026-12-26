@@ -75,3 +75,11 @@ test "without truecolor, crimson is red and greys stay visible" {
     assert palette(BLOOD) == 160
     assert palette(DIM) > palette(PAPER) + 4
 }
+
+test "a long message and the left-out counts don't overlap" {
+    let s = staged(specimen(Risk.Safe))
+    s.lair.note = "asked your terminal to copy. they also print."
+    s.lair.guarded = 2
+    s.lair.kept = 1
+    assert row_text(paint(s, 100, 24), 21).contains("also print.   2 protected, 1 left out for git")
+}

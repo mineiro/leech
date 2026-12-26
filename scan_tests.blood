@@ -8,7 +8,7 @@ test "finds a cargo target and leaves a lookalike alone" {
         std.sys.Fs.make_dir_all("/w/docs/target")?
         std.sys.write_text("/w/app/Cargo.toml", "[package]")?
         std.sys.write_text("/w/app/target/bin", "12345")?
-        let report = scan(Places { root: "/w", derived: "", xcode: false, stores: nowhere(), caches: false })
+        let report = scan(Places { root: "/w", derived: "", xcode: false, stores: nowhere(), caches: false, guards: unguarded() })
         assert report.found.len() == 1
         assert report.found[0].path == "/w/app/target"
         assert report.found[0].bytes == 5
@@ -31,6 +31,8 @@ test "ages read naturally" {
     assert age(day, 1001 * day) == "2y"
 }
 
+fn unguarded() -> Guards { Guards { file: "", paths: [], missing: [] } }
+
 fn found_paths(places: Places) -> Vec<str> needs { Disk, std.tasks.Tasks } {
     let paths: Vec<str> = []
     for f in scan(places).found {
@@ -48,7 +50,7 @@ test "each folder type needs its manifest" {
         for file in ["web/package.json", "app/build.gradle.kts", "py/uv.lock", "tool/requirements-dev.txt", "js/package.json"] {
             std.sys.write_text("/w/$file", "")?
         }
-        let paths = found_paths(Places { root: "/w", derived: "", xcode: false, stores: nowhere(), caches: false })
+        let paths = found_paths(Places { root: "/w", derived: "", xcode: false, stores: nowhere(), caches: false, guards: unguarded() })
         assert paths == ["/w/app/build", "/w/py/.venv", "/w/tool/venv", "/w/web/.next"]
     }
 }
@@ -59,10 +61,10 @@ test "DerivedData is found once, by flag or inside the root" {
         std.sys.Fs.make_dir_all("/h/dd/App-abc/Build")?
         std.sys.Fs.make_dir_all("/h/dd/ModuleCache.noindex")?
         let all: Vec<str> = ["/h/dd/App-abc", "/h/dd/ModuleCache.noindex"]
-        assert found_paths(Places { root: "/h/code", derived: "/h/dd", xcode: false, stores: nowhere(), caches: false }).is_empty()
-        assert found_paths(Places { root: "/h/code", derived: "/h/dd", xcode: true, stores: nowhere(), caches: false }) == all
-        assert found_paths(Places { root: "/h", derived: "/h/dd", xcode: false, stores: nowhere(), caches: false }) == all
-        assert found_paths(Places { root: "/h", derived: "/h/dd", xcode: true, stores: nowhere(), caches: false }) == all
+        assert found_paths(Places { root: "/h/code", derived: "/h/dd", xcode: false, stores: nowhere(), caches: false, guards: unguarded() }).is_empty()
+        assert found_paths(Places { root: "/h/code", derived: "/h/dd", xcode: true, stores: nowhere(), caches: false, guards: unguarded() }) == all
+        assert found_paths(Places { root: "/h", derived: "/h/dd", xcode: false, stores: nowhere(), caches: false, guards: unguarded() }) == all
+        assert found_paths(Places { root: "/h", derived: "/h/dd", xcode: true, stores: nowhere(), caches: false, guards: unguarded() }) == all
     }
 }
 
@@ -82,7 +84,7 @@ test "batches keep the order of a one-folder-at-a-time search" {
             expected.push("/w/${199 - i}/target")
             expected.push("/w/${199 - i}/sub/target")
         }
-        let report = scan(Places { root: "/w", derived: "", xcode: false, stores: nowhere(), caches: false })
+        let report = scan(Places { root: "/w", derived: "", xcode: false, stores: nowhere(), caches: false, guards: unguarded() })
         let paths: Vec<str> = []
         let bytes: u64 = 0
         for f in report.found {
@@ -103,7 +105,7 @@ test "terraform downloads are found, but not its settings or linked providers" {
             std.sys.write_text("/w/$file", "12")?
         }
         // `b` holds no files, as when providers are links, and `c` has no configuration.
-        let paths = found_paths(Places { root: "/w", derived: "", xcode: false, stores: nowhere(), caches: false })
+        let paths = found_paths(Places { root: "/w", derived: "", xcode: false, stores: nowhere(), caches: false, guards: unguarded() })
         assert paths == ["/w/a/.terraform/modules", "/w/a/.terraform/providers"]
     }
 }
@@ -118,7 +120,7 @@ test "dist needs a build script, a git repo that doesn't track it, and no vendor
         }
         std.sys.Fs.make_dir_all("/w/r/.git")?
         std.sys.Fs.write_atomic("/w/r/.git/index", index_of(["kept/dist/logo.svg"]))?
-        let report = scan(Places { root: "/w", derived: "", xcode: false, stores: nowhere(), caches: false })
+        let report = scan(Places { root: "/w", derived: "", xcode: false, stores: nowhere(), caches: false, guards: unguarded() })
         assert report.found.len() == 1 && report.found[0].path == "/w/r/app/dist"
         assert report.found[0].risk == Risk.Review
         assert report.kept == ["/w/r/kept/dist"]
@@ -130,7 +132,7 @@ test "only turbo's cache is found, not its settings" {
         for dir in ["a/.turbo/cache", "a/.turbo/cookies", "b/.turbo/cache"] { std.sys.Fs.make_dir_all("/w/$dir")? }
         std.sys.write_text("/w/a/turbo.json", "{}")?
         std.sys.write_text("/w/a/.turbo/config.json", "{}")?
-        assert found_paths(Places { root: "/w", derived: "", xcode: false, stores: nowhere(), caches: false }) == ["/w/a/.turbo/cache"]
+        assert found_paths(Places { root: "/w", derived: "", xcode: false, stores: nowhere(), caches: false, guards: unguarded() }) == ["/w/a/.turbo/cache"]
     }
 }
 
@@ -139,7 +141,7 @@ test "browsing a folder in Finder doesn't make it look recent" {
         std.sys.Fs.make_dir_all("/w/dist")?
         std.sys.write_text("/w/dist/.DS_Store", "123")?
         std.sys.write_text("/w/dist/app.js", "12")?
-        let s = Scan.new(Places { root: "/w", derived: "", xcode: false, stores: nowhere(), caches: false })
+        let s = Scan.new(Places { root: "/w", derived: "", xcode: false, stores: nowhere(), caches: false, guards: unguarded() })
         s.report.found.push(Finding { path: "/w/dist", kind: Kind.DistBuild, bytes: 0, built: 1, risk: Risk.Review, source: "" })
         let entries = Disk.list("/w/dist")?
         let stats: Vec<Option<std.sys.Stat>> = []

@@ -33,6 +33,20 @@ blood build -o leech
 
 `./leech --help` lists every option. `--still` turns off the animation, and `--xcode` and `--caches` work with `--tui` too.
 
+### Protect folders
+
+List folders you never want offered in `~/.config/leech/protected`, one per line:
+
+```
+# signed releases
+~/Code/pog/dist
+~/Code/client-work
+```
+
+This also covers everything inside them, and any folder that contains one. Start each path with `/` or `~/`; `*` is not supported. `leech` won't scan if it can't read the list, and warns about paths that don't exist. In the TUI, press `r` after editing it. Simulator runtimes can't be protected.
+
+### Simulator runtimes
+
 On a Mac, `leech` can also list simulator runtimes:
 
 ```sh
@@ -92,6 +106,7 @@ Age is the time since the newest file in the folder, or the folder itself, was m
 | `rules.blood` | which folders count, and their risk |
 | `caches.blood` | where package caches are |
 | `disk.blood` | the only file access, which cannot write or delete |
+| `guard.blood` | the protected list |
 | `git.blood` | which files git tracks |
 | `scan.blood` | the disk scan |
 | `ahead.blood` | reading folders on four threads |

@@ -1,0 +1,37 @@
+namespace leech
+
+fn guard_error(text: str) -> str needs { std.sys.Fs, Disk } fails { std.sys.IoError } {
+    std.sys.write_text("/h/list", text)?
+    try { let _ = read_guards("/h/list", "/h")?; "" } catch { cli.Usage { message, .. } => message.clone() }
+}
+
+test "the protected list reads plainly and refuses what it can't honour" {
+    provide { std.sys.MemFs, Disk.Live } {
+        std.sys.Fs.make_dir_all("/h/Code/pog/dist")?
+        assert read_guards("/h/none", "/h")?.paths.is_empty()
+        std.sys.write_text("/h/list", "# keep\n\n  ~/Code/pog/dist/  \n/gone\n")?
+        let guards = read_guards("/h/list", "/h")?
+        assert guards.paths[0].name == "/h/code/pog/dist" && guards.paths[1].name == "/gone"
+        assert guards.paths[1].ids.is_empty()
+        assert guards.missing == ["/gone"]
+        assert guard_error("ok\n")?.contains("line 1")
+        assert guard_error("/a\n~/Code/*\n")?.contains("line 2")
+        assert guard_error("~bob/x")?.contains("line 1")
+    }
+}
+
+test "protection covers the folder, what is in it, and what holds it" {
+    provide { std.sys.MemFs, Disk.Live, std.tasks.PoolTasks } {
+        for p in ["pog", "app", "app2", "keep/deep"] {
+            std.sys.Fs.make_dir_all("/w/$p/node_modules/lib/patched")?
+            std.sys.write_text("/w/$p/package.json", "")?
+        }
+        std.sys.Fs.make_dir_all("/h/.npm/_npx")?
+        std.sys.write_text("/h/list", "/w/pog/node_modules\n/w/app/node_modules/lib/patched\n/w/keep\n~/.npm\n")?
+        let stores = Stores { home: "/h", cargo: "", gradle: "" }
+        let report = scan(Places { root: "/w", derived: "", xcode: false, stores, caches: true, guards: read_guards("/h/list", "/h")? })
+        assert report.found.len() == 1 && report.found[0].path == "/w/app2/node_modules"
+        report.guarded.sort()
+        assert report.guarded == ["/h/.npm/_npx", "/w/app/node_modules", "/w/keep/deep/node_modules", "/w/pog/node_modules"]
+    }
+}

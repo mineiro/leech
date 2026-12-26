@@ -23,7 +23,8 @@ pub fn haunt(places: Places, extra: Vec<Host>, still: bool)
         meter: motion.rest(0.0),
         now: std.sys.Clock.wall().ns,
     }
-    dwell(mut stage, places, Look { still, truecolor })?
+    let where_ = places.clone()
+    dwell(mut stage, mut where_, Look { still, truecolor })?
 
     let script = rites(stage.lair.hosts.view_of())
     if !script.is_empty() {
@@ -67,6 +68,7 @@ fn sniff(mut stage: Stage, mut s: Scan) -> bool needs { std.sys.Clock, Disk, std
     }
     stage.lair.unreadable = s.report.unreadable
     stage.lair.kept = s.report.kept.len()
+    stage.lair.guarded = s.report.guarded.len()
     stage.sniffing = if more { s.at.clone() } else { "" }
     more
 }
@@ -100,6 +102,7 @@ fn sniff_again(mut stage: Stage, mut s: Scan) -> bool needs { std.sys.Clock, Dis
     refresh(mut stage.lair, found)
     stage.lair.unreadable = s.report.unreadable
     stage.lair.kept = s.report.kept.len()
+    stage.lair.guarded = s.report.guarded.len()
     stage.sniffing = ""
     false
 }
@@ -109,7 +112,7 @@ fn sniff_again(mut stage: Stage, mut s: Scan) -> bool needs { std.sys.Clock, Dis
 pub struct Look { pub still: bool, pub truecolor: bool }
 
 /// The interactive loop. The terminal is restored on every way out.
-fn dwell(mut stage: Stage, places: Places, look: Look)
+fn dwell(mut stage: Stage, mut places: Places, look: Look)
     needs { std.sys.Clock, Disk, std.sys.Poll, std.sys.Stdio, std.sys.Tty, std.tasks.Tasks }
     fails { cli.Usage, std.sys.IoError } {
     let stdin: std.os.Fd = std.os.from_raw(0i32)
@@ -181,6 +184,13 @@ fn dwell(mut stage: Stage, places: Places, look: Look)
                 Deed.Rescan => if searching {
                     stage.lair.note = "still sniffing."
                 } else {
+                    // The list may have been edited since.
+                    places.guards = read_guards(places.guards.file, places.stores.home) catch {
+                        cli.Usage { .. } => {
+                            stage.lair.note = "can't read your protected list. fix it and press r."
+                            continue
+                        }
+                    }
                     let bytes = forget_deleted(mut stage.lair)
                     gone = if bytes > 0 { "${measure(bytes)} gone. " } else { "" }
                     stage.lair.note = "${gone}sniffing again..."

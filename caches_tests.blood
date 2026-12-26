@@ -2,7 +2,7 @@ namespace leech
 
 fn at_home(root: str, caches: bool) -> Places {
     let stores = Stores { home: "/h", cargo: "/h/.cargo", gradle: "/h/.gradle" }
-    Places { root: root.clone(), derived: "", xcode: false, stores, caches }
+    Places { root: root.clone(), derived: "", xcode: false, stores, caches, guards: unguarded() }
 }
 
 test "caches are listed by flag, without the installed programs beside them" {

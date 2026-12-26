@@ -1,0 +1,82 @@
+namespace leech
+
+/// One protected folder, by name and by identity. The same accented name can be typed in
+/// two ways that only identity sees through.
+pub struct Guard {
+    name: str,
+    /// The folder's own id and then those of the folders it is in, if it exists.
+    ids: Vec<std.sys.FileId>,
+}
+
+/// The folders a person never wants offered. leech only reads the list.
+pub struct Guards {
+    /// The file they are listed in, or empty if there is nowhere to look.
+    pub file: str,
+    pub paths: Vec<Guard>,
+    /// Listed paths that aren't there, so perhaps misspelled.
+    pub missing: Vec<str>,
+}
+
+/// Reads the protected list again. One that can't be understood is refused, since going
+/// on without it would offer what it protects.
+pub fn read_guards(file: str, home: str) -> Guards needs { Disk } fails { cli.Usage } {
+    let guards = Guards { file: file.clone(), paths: [], missing: [] }
+    if file.is_empty() { return guards }
+    let text = try {
+        if !Disk.exists(file)? { return guards }
+        Disk.read_text(file)?
+    } catch {
+        std.sys.IoError { .. } => fail cli.refuse("error: can't read the protected list '${printable(file)}'"),
+        std.Malformed { .. } => fail cli.refuse("error: the protected list '${printable(file)}' is not text"),
+    }
+    let n: u64 = 0
+    for line in text.lines() {
+        n += 1
+        let path = line.trim()
+        if path.is_empty() || path.starts_with("#") { continue }
+        if path.starts_with("~") && home.is_empty() { fail cli.refuse("error: HOME is unset, so ~ in '${printable(file)}' means nothing") }
+        if path == "~" || path.starts_with("~/") { path = "$home${path[1..path.len()]}" }
+        let where_ = "'${printable(file)}', line $n"
+        if !path.starts_with("/") { fail cli.refuse("error: $where_: start the path with / or ~/") }
+        if path.contains("*") { fail cli.refuse("error: $where_: * is not supported, so list each folder") }
+        loop {
+            if path.len() < 2 || !path.ends_with("/") { break }
+            path = path[0..path.len() - 1].clone()
+        }
+        if !(Disk.exists(path) ?? true) { guards.missing.push(path.clone()) }
+        guards.paths.push(guard_of(path))
+    }
+    guards
+}
+
+/// Whether deleting `path` would delete something protected. That includes a folder
+/// that only contains it.
+pub fn is_guarded(guards: Guards, path: str) -> bool needs { Disk } {
+    if guards.paths.is_empty() { return false }
+    let it = guard_of(path)
+    for g in guards.paths {
+        if holds(g, it) || holds(it, g) { return true }
+    }
+    false
+}
+
+/// Whether `inner` is `outer` or somewhere in it.
+fn holds(outer: Guard, inner: Guard) -> bool {
+    let name = if outer.name == "/" { "/" } else { "${outer.name}/" }
+    if "${inner.name}/".starts_with(name) { return true }
+    !outer.ids.is_empty() && inner.ids.contains(outer.ids[0])
+}
+
+/// Follows links. The name is in lower case, since most Mac disks ignore case.
+fn guard_of(path: str) -> Guard needs { Disk } {
+    let at = Disk.resolve(path) ?? path.clone()
+    let guard = Guard { name: std.text.lower(at), ids: [] }
+    loop {
+        let id = try { Disk.lstat(at)?.file_id() } catch { std.sys.IoError { .. } => .None }
+        let .Some(known) = id else { break }
+        guard.ids.push(known)
+        if at == "/" { break }
+        at = (std.path.parent(at) ?? "/").clone()
+    }
+    guard
+}
