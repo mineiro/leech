@@ -16,7 +16,8 @@ git fetch --quiet --tags origin main
 
 scripts/check.sh
 scripts/audit.sh
-scripts/package.sh
+scripts/package.sh macos-arm64
+scripts/package.sh macos-x86_64
 
 git tag -a "$tag" -m "$tag"
 # The checks just ran on this commit.

@@ -6,16 +6,32 @@ Finds build folders you can rebuild, shows how much space they take and how long
 
 ## Install
 
-On an Apple silicon Mac with macOS 15 or later, using the [GitHub CLI](https://cli.github.com):
+leech runs on macOS 15 or later, on Apple silicon and Intel, and on Linux, on x86-64 and arm64.
+
+With [Homebrew](https://brew.sh):
+
+```sh
+brew install mineiro/tap/leech
+```
+
+With [Nix](https://nixos.org):
+
+```sh
+nix profile install github:mineiro/leech
+```
+
+On NixOS, add `github:mineiro/leech` to your flake's inputs and `leech.packages.${pkgs.system}.default` to your packages.
+
+Or download the archive for your system from the [latest release](https://github.com/mineiro/leech/releases/latest): `macos-arm64`, `macos-x86_64`, `linux-x86_64` or `linux-arm64`. The Linux ones are static, so they run on any distribution. With the [GitHub CLI](https://cli.github.com), on an Apple silicon Mac:
 
 ```sh
 mkdir -p ~/.local/bin
-gh release download -R mineiro/leech -p '*.tar.gz' -O - | tar -xz -C ~/.local/bin leech
+gh release download -R mineiro/leech -p 'leech-macos-arm64.tar.gz' -O - | tar -xz -C ~/.local/bin leech
 ```
 
 `~/.local/bin` has to be on your `PATH`.
 
-Or build it with [Blood](https://github.com/anomalyco/blood) 0.0.23:
+Or build it with [Blood](https://github.com/anomalyco/blood) 0.0.24:
 
 ```sh
 blood pkg fetch
@@ -148,10 +164,11 @@ git config core.hooksPath .githooks
 |---|---|
 | `scripts/check.sh` | checks, tests and lints the code; runs before each push |
 | `scripts/audit.sh` | looks for secrets and workflow mistakes; runs before each push |
-| `scripts/package.sh` | builds the release archive in `build/` |
+| `scripts/package.sh` | builds a release archive in `build/`, such as `package.sh macos-arm64` |
 | `scripts/release.sh` | runs all of these, then pushes the version's tag |
+| `scripts/publish.sh` | points the Nix flake and the Homebrew formula at the new release |
 
-To release, raise the version in `package.blood` and `main.blood`, push, and run `scripts/release.sh`. GitHub then checks the tag again, builds it and publishes the release. GitHub also checks each push to `main` and each pull request on Linux; the audit runs only on your machine.
+To release, raise the version in `package.blood` and `main.blood`, push, and run `scripts/release.sh`. GitHub then checks the tag again, builds it for each system and publishes the release. Once it is out, run `scripts/publish.sh`. GitHub also checks each push to `main` and each pull request on Linux; the audit runs only on your machine.
 
 ## Contribute
 
