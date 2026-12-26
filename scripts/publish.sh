@@ -32,6 +32,7 @@ macos_x86_64=$(hash_of macos-x86_64)
 linux_x86_64=$(hash_of linux-x86_64)
 linux_arm64=$(hash_of linux-arm64)
 
+mkdir -p nix
 cat > nix/release.json <<EOF
 {
   "version": "$version",
