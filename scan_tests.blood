@@ -1,7 +1,7 @@
 namespace leech
 
 test "finds a cargo target and leaves a lookalike alone" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, Disk.Live } {
         std.sys.Fs.make_dir_all("/w/app/target")?
         std.sys.Fs.make_dir_all("/w/docs/target")?
         std.sys.write_text("/w/app/Cargo.toml", "[package]")?
@@ -29,7 +29,7 @@ test "ages read naturally" {
     assert age(day, 1001 * day) == "2y"
 }
 
-fn found_paths(places: Places) -> Vec<str> needs { std.sys.Fs } {
+fn found_paths(places: Places) -> Vec<str> needs { Disk } {
     let paths: Vec<str> = []
     for f in scan(places).found {
         paths.push(f.path.clone())
@@ -39,7 +39,7 @@ fn found_paths(places: Places) -> Vec<str> needs { std.sys.Fs } {
 }
 
 test "each folder type needs its manifest" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, Disk.Live } {
         for dir in ["web/.next", "app/build", "py/.venv", "tool/venv", "x/.next", "x/build", "x/.venv", "js/build"] {
             std.sys.Fs.make_dir_all("/w/$dir")?
         }
@@ -52,7 +52,7 @@ test "each folder type needs its manifest" {
 }
 
 test "DerivedData is found once, by flag or inside the root" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, Disk.Live } {
         std.sys.Fs.make_dir_all("/h/code")?
         std.sys.Fs.make_dir_all("/h/dd/App-abc/Build")?
         std.sys.Fs.make_dir_all("/h/dd/ModuleCache.noindex")?

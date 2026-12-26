@@ -1,8 +1,8 @@
 namespace leech
 
-/// Never deletes: `needs` has no `std.os.Libc` or `std.sys.Process`. `std.sys.Fs`
-/// could still write files; nothing here calls those operations.
-pub fn main() needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Poll, std.sys.Stdio, std.sys.Tty }
+/// Never deletes: `needs` names only `Disk` for files, which cannot write or delete, and
+/// `caps` in `package.blood` rules out running other programs.
+pub fn main() needs { std.sys.Clock, std.sys.Env, Disk, std.sys.Poll, std.sys.Stdio, std.sys.Tty }
     fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let args = std.os.args()
     if args.len() > 0 && args[0] == "--tui" {
@@ -30,7 +30,7 @@ const NO_PWD: str = "leech: PWD is unset, so give an absolute ROOT"
 
 /// Makes `root` absolute, since commands are pasted into some other shell. Empty means
 /// the current folder. `None` if that is unknown.
-fn find_places(root: str, xcode: bool) -> Option<Places> needs { std.sys.Env, std.sys.Fs } {
+fn find_places(root: str, xcode: bool) -> Option<Places> needs { std.sys.Env, Disk } {
     let full = root.clone()
     if !root.starts_with("/") {
         let pwd = std.sys.Env.var("PWD") ?? ""
@@ -40,6 +40,6 @@ fn find_places(root: str, xcode: bool) -> Option<Places> needs { std.sys.Env, st
     if full.len() > 1 && full.ends_with("/") { full = full[0..full.len() - 1].clone() }
     let home = std.sys.Env.var("HOME") ?? ""
     let derived = "$home/Library/Developer/Xcode/DerivedData"
-    if !home.starts_with("/") || !(std.sys.Fs.exists(derived) ?? false) { derived = "" }
+    if !home.starts_with("/") || !(Disk.exists(derived) ?? false) { derived = "" }
     .Some(Places { root: full, derived, xcode })
 }

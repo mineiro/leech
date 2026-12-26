@@ -6,7 +6,7 @@ const SCAN_NS: u64 = 24000000
 
 /// `--tui [ROOT] [--xcode] [--sim FILE] [--still]`: scan while showing it, then browse until `q`.
 pub fn haunt(args: [str])
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Poll, std.sys.Stdio, std.sys.Tty }
+    needs { std.sys.Clock, std.sys.Env, Disk, std.sys.Poll, std.sys.Stdio, std.sys.Tty }
     fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let root = ""
     let xcode = false
@@ -34,7 +34,7 @@ pub fn haunt(args: [str])
 
     let lair = Lair.new()
     if !sim.is_empty() {
-        for h in runtime_hosts(std.sys.Fs.read_text(sim)?)? {
+        for h in runtime_hosts(Disk.read_text(sim)?)? {
             lair.hosts.push(h.clone())
             let _ = settle_host(mut lair, lair.hosts.len() - 1)
         }
@@ -58,7 +58,7 @@ pub fn haunt(args: [str])
 }
 
 /// Reads folders until the frame's share of time is spent. Returns false when done.
-fn sniff(mut stage: Stage, mut s: Scan) -> bool needs { std.sys.Clock, std.sys.Fs } {
+fn sniff(mut stage: Stage, mut s: Scan) -> bool needs { std.sys.Clock, Disk } {
     let until = std.sys.Clock.now() + SCAN_NS
     let more = true
     // Sorting may have moved the host being measured since the last frame.
@@ -95,7 +95,7 @@ pub struct Look { pub still: bool, pub truecolor: bool }
 
 /// The interactive loop. The terminal is restored on every way out.
 fn dwell(mut stage: Stage, places: Places, look: Look)
-    needs { std.sys.Clock, std.sys.Fs, std.sys.Poll, std.sys.Stdio, std.sys.Tty }
+    needs { std.sys.Clock, Disk, std.sys.Poll, std.sys.Stdio, std.sys.Tty }
     fails { std.sys.IoError } {
     let stdin: std.os.Fd = std.os.from_raw(0i32)
     defer { let _ = std.os.into_raw(move stdin) }
