@@ -104,14 +104,31 @@ leech --tui ~/Code --sim runtimes.json
 
 | Folder | Next to | Risk |
 |---|---|---|
-| `target` | `Cargo.toml` | safe |
+| `target` | `Cargo.toml` or `pom.xml` | safe |
 | `node_modules` | `package.json` | review |
 | `.build` | `Package.swift` | review |
 | `.next` | `package.json` | safe |
-| `build` | `build.gradle` or `build.gradle.kts` | safe |
-| `.venv`, `venv` | `pyproject.toml`, `uv.lock`, `Pipfile` or `requirements*.txt` | review |
+| `.nuxt`, `.output` | `nuxt.config.*` | safe |
+| `.svelte-kit` | `svelte.config.*` | safe |
+| `.astro` | `astro.config.*` | safe |
+| `.angular` | `angular.json` | safe |
+| `.parcel-cache` | `package.json` | safe |
 | `dist` | `package.json` with a `build` script, in a git repo | review |
 | `cache` in `.turbo` | `turbo.json` | safe |
+| `build`, `.gradle` | `build.gradle`, `build.gradle.kts`, or for `.gradle` also `settings.gradle(.kts)` | safe |
+| `Pods` | `Podfile` | review |
+| `.dart_tool` | `pubspec.yaml` | safe |
+| `bin`, `obj` | `*.csproj`, `*.fsproj` or `*.vbproj` | safe |
+| `.venv`, `venv` | `pyproject.toml`, `uv.lock`, `Pipfile` or `requirements*.txt` | review |
+| `.tox`, `.nox` | `tox.ini`, `noxfile.py` | review |
+| `vendor` | `composer.json` and `composer.lock` | review |
+| `.zig-cache`, `zig-cache` | `build.zig` | safe |
+| `zig-out` | `build.zig` | review |
+| `build` in `.lake` | `lakefile.lean` or `lakefile.toml` | safe |
+| `dist-newstyle` | `cabal.project` or `*.cabal` | safe |
+| `.stack-work` | `stack.yaml` | safe |
+| `_build` | `mix.exs` | safe |
+| `Library` | Unity's `Assets` and `ProjectSettings` | review |
 | `providers` and `modules` in `.terraform` | `*.tf` or `*.tofu` | review |
 | each folder in Xcode's `DerivedData` | | review |
 | package caches | | review |
@@ -120,7 +137,9 @@ Folders holding files that git tracks, or a git repo of their own, are left out 
 
 The rest of `.terraform` is never listed, because it records which backend and workspace you use. The rest of `.turbo` can hold your remote cache settings.
 
-`dist` can hold packaged releases as well as build output, so look inside before deleting it. It isn't listed outside a git repo or under `vendor`, where it may have been downloaded that way.
+Lean's dependencies each have a build of their own in `.lake/packages`, and those are listed too. Mathlib's is several gigabytes; `lake exe cache get` downloads it again faster than `lake build` makes it.
+
+`dist` and `zig-out` can hold packaged releases as well as build output, so look inside before deleting them. It isn't listed outside a git repo or under `vendor`, where it may have been downloaded that way.
 
 Terraform providers that are only links into a shared cache aren't listed either, since deleting them frees nothing.
 
@@ -136,7 +155,7 @@ Terraform providers that are only links into a shared cache aren't listed either
 
 Only `CARGO_HOME` and `GRADLE_USER_HOME` are followed. Other caches you have moved are not found.
 
-`safe` folders rebuild from sources cached on your machine. `review` ones may need the network or come back with different versions. `target` and Gradle's `build` become `review` when their package cache is missing, or once you latch it.
+`safe` folders rebuild from sources cached on your machine. `review` ones may need the network or come back with different versions. Cargo's `target` and Gradle's `build` and `.gradle` become `review` when their package cache is missing, or once you latch it.
 
 Sizes are file lengths. Hard links are counted once, but sparse files and APFS clones are overcounted, so deleting can free less than shown.
 

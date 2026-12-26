@@ -158,6 +158,54 @@ test "dist needs a build script, a git repo that doesn't track it, and no vendor
     }
 }
 
+test "more build tools are found beside their manifests, and lookalikes are not" {
+    provide { std.sys.MemFs, Disk.Live, std.tasks.PoolTasks } {
+        let dirs = [
+            "mvn/target", "gr/.gradle", "ios/Pods", "dart/.dart_tool", "net/bin", "net/obj", "nuxt/.nuxt", "nuxt/.output",
+            "sk/.svelte-kit", "astro/.astro", "ng/.angular", "parcel/.parcel-cache", "zig/.zig-cache", "zig/zig-out",
+            "oldzig/zig-cache", "tox/.tox", "nox/.nox", "php/vendor", "lean/.lake/build", "lean/.lake/packages/dep/.lake/build",
+            "hs/dist-newstyle", "stack/.stack-work", "ex/_build", "unity/Library", "unity/Assets", "unity/ProjectSettings",
+            // Lookalikes: the right name without its manifest beside it.
+            "no/target", "no/.gradle", "no/Pods", "no/bin", "no/obj", "no/.output", "no/.astro", "no/zig-out", "no/_build",
+            "no/Library", "no/Assets", "no/.lake/build", "nolock/vendor", "go/vendor", "js/.output",
+        ]
+        for dir in dirs { std.sys.Fs.make_dir_all("/w/$dir")? }
+        let files = [
+            "mvn/pom.xml", "gr/settings.gradle.kts", "ios/Podfile", "dart/pubspec.yaml", "net/App.csproj", "nuxt/nuxt.config.ts",
+            "sk/svelte.config.js", "astro/astro.config.mjs", "ng/angular.json", "parcel/package.json", "zig/build.zig",
+            "oldzig/build.zig", "tox/tox.ini", "nox/noxfile.py", "php/composer.json", "php/composer.lock", "lean/lakefile.toml",
+            "lean/.lake/packages/dep/lakefile.lean", "hs/app.cabal", "stack/stack.yaml", "ex/mix.exs",
+            "nolock/composer.json", "go/go.mod", "js/package.json", "no/.csproj", "no/nuxt.config.",
+        ]
+        for file in files { std.sys.write_text("/w/$file", "")? }
+        let report = scan(Places { root: "/w", derived: "", xcode: false, stores: nowhere(), caches: false, guards: unguarded() })
+        let paths: Vec<str> = []
+        for f in report.found { paths.push(f.path.clone()) }
+        paths.sort()
+        assert paths == [
+            "/w/astro/.astro", "/w/dart/.dart_tool", "/w/ex/_build", "/w/gr/.gradle", "/w/hs/dist-newstyle", "/w/ios/Pods",
+            "/w/lean/.lake/build", "/w/lean/.lake/packages/dep/.lake/build", "/w/mvn/target", "/w/net/bin", "/w/net/obj",
+            "/w/ng/.angular", "/w/nox/.nox", "/w/nuxt/.nuxt", "/w/nuxt/.output", "/w/oldzig/zig-cache", "/w/parcel/.parcel-cache",
+            "/w/php/vendor", "/w/sk/.svelte-kit", "/w/stack/.stack-work", "/w/tox/.tox", "/w/unity/Library", "/w/zig/.zig-cache",
+            "/w/zig/zig-out",
+        ]
+        for f in report.found {
+            let downloads = f.kind == Kind.CocoaPods || f.kind == Kind.ComposerVendor || f.kind == Kind.PythonTestEnvs
+            let releases = f.kind == Kind.ZigOut || f.kind == Kind.UnityLibrary
+            assert (f.risk == Risk.Review) == (downloads || releases)
+        }
+    }
+}
+
+test "Gradle's home is not taken for a project's .gradle" {
+    provide { std.sys.MemFs, Disk.Live, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/w/home/.gradle/caches")?
+        std.sys.write_text("/w/home/settings.gradle", "")?
+        let stores = Stores { home: "/w/home", cargo: "", gradle: "/w/home/.gradle" }
+        assert scan(Places { root: "/w", derived: "", xcode: false, stores, caches: false, guards: unguarded() }).found.is_empty()
+    }
+}
+
 test "only turbo's cache is found, not its settings" {
     provide { std.sys.MemFs, Disk.Live, std.tasks.PoolTasks } {
         for dir in ["a/.turbo/cache", "a/.turbo/cookies", "b/.turbo/cache"] { std.sys.Fs.make_dir_all("/w/$dir")? }

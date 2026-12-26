@@ -1,7 +1,38 @@
 namespace leech
 
 @derive(Copy, std.Eq)
-pub enum Kind { CargoTarget, NodeModules, SwiftBuild, NextBuild, GradleBuild, PythonVenv, XcodeDerived, TerraformInit, TurboCache, DistBuild, PackageCache }
+pub enum Kind {
+    CargoTarget,
+    NodeModules,
+    SwiftBuild,
+    NextBuild,
+    GradleBuild,
+    PythonVenv,
+    XcodeDerived,
+    TerraformInit,
+    TurboCache,
+    DistBuild,
+    PackageCache,
+    MavenTarget,
+    GradleProject,
+    CocoaPods,
+    DartTool,
+    DotnetBuild,
+    NuxtBuild,
+    SvelteKitBuild,
+    AstroBuild,
+    AngularCache,
+    ParcelCache,
+    ZigCache,
+    ZigOut,
+    PythonTestEnvs,
+    ComposerVendor,
+    LakeBuild,
+    CabalBuild,
+    StackWork,
+    MixBuild,
+    UnityLibrary,
+}
 
 @derive(Copy, std.Eq)
 pub enum Risk {
@@ -37,6 +68,38 @@ pub fn risk(kind: Kind) -> Risk {
         Kind.DistBuild => Risk.Review,
         // Everything in it is a download.
         Kind.PackageCache => Risk.Review,
+        // Dependencies live in `~/.m2`, outside `target`.
+        Kind.MavenTarget => Risk.Safe,
+        // Gradle's own caches for the project; dependencies live in `~/.gradle`.
+        Kind.GradleProject => Risk.Safe,
+        // `pod install` downloads the pods again.
+        Kind.CocoaPods => Risk.Review,
+        // Rebuilt from the packages in `~/.pub-cache`.
+        Kind.DartTool => Risk.Safe,
+        // Packages live in `~/.nuget`, outside `bin` and `obj`.
+        Kind.DotnetBuild => Risk.Safe,
+        // Built from the project's own sources.
+        Kind.NuxtBuild => Risk.Safe,
+        Kind.SvelteKitBuild => Risk.Safe,
+        Kind.AstroBuild => Risk.Safe,
+        Kind.AngularCache => Risk.Safe,
+        Kind.ParcelCache => Risk.Safe,
+        Kind.ZigCache => Risk.Safe,
+        // Where `zig build` installs, so it may hold releases, like `dist`.
+        Kind.ZigOut => Risk.Review,
+        // Recreating the environments downloads their packages.
+        Kind.PythonTestEnvs => Risk.Review,
+        // `composer install` downloads the packages again.
+        Kind.ComposerVendor => Risk.Review,
+        // Built from the sources in the workspace and its `.lake/packages`.
+        Kind.LakeBuild => Risk.Safe,
+        // Dependencies live in `~/.cabal` or `~/.stack`.
+        Kind.CabalBuild => Risk.Safe,
+        Kind.StackWork => Risk.Safe,
+        // Dependencies live in `deps`, beside `_build`.
+        Kind.MixBuild => Risk.Safe,
+        // Its package cache is a download, and importing again takes long.
+        Kind.UnityLibrary => Risk.Review,
     }
 }
 
@@ -58,6 +121,25 @@ pub fn restore_hint(kind: Kind) -> str {
         Kind.TurboCache => "turbo run build",
         Kind.DistBuild => "run the build script, but keep any releases you need",
         Kind.PackageCache => "downloads again when needed",
+        Kind.MavenTarget => "mvn package",
+        Kind.GradleProject => "gradle build",
+        Kind.CocoaPods => "pod install",
+        Kind.DartTool => "dart pub get, or flutter pub get",
+        Kind.DotnetBuild => "dotnet build",
+        Kind.NuxtBuild => "nuxt build",
+        Kind.SvelteKitBuild => "vite build",
+        Kind.AstroBuild => "astro build",
+        Kind.AngularCache => "ng build",
+        Kind.ParcelCache => "parcel build",
+        Kind.ZigCache => "zig build",
+        Kind.ZigOut => "zig build, but keep any releases you need",
+        Kind.PythonTestEnvs => "run tox or nox again",
+        Kind.ComposerVendor => "composer install",
+        Kind.LakeBuild => "lake build, or lake exe cache get",
+        Kind.CabalBuild => "cabal build",
+        Kind.StackWork => "stack build",
+        Kind.MixBuild => "mix compile",
+        Kind.UnityLibrary => "open the project in Unity",
     }
 }
 
@@ -78,6 +160,38 @@ pub fn classify(name: str, siblings: [std.sys.DirEntry]) -> Option<Kind> {
     if (name == ".venv" || name == "venv") && lists_python_packages(siblings) {
         return .Some(Kind.PythonVenv)
     }
+    if name == "target" && has_file(siblings, "pom.xml") { return .Some(Kind.MavenTarget) }
+    if name == ".gradle" && (has_any(siblings, ["build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"])) {
+        return .Some(Kind.GradleProject)
+    }
+    if name == "Pods" && has_file(siblings, "Podfile") { return .Some(Kind.CocoaPods) }
+    if name == ".dart_tool" && has_file(siblings, "pubspec.yaml") { return .Some(Kind.DartTool) }
+    if (name == "bin" || name == "obj") && has_ending(siblings, [".csproj", ".fsproj", ".vbproj"]) {
+        return .Some(Kind.DotnetBuild)
+    }
+    if (name == ".nuxt" || name == ".output") && has_start(siblings, "nuxt.config.") { return .Some(Kind.NuxtBuild) }
+    if name == ".svelte-kit" && has_start(siblings, "svelte.config.") { return .Some(Kind.SvelteKitBuild) }
+    if name == ".astro" && has_start(siblings, "astro.config.") { return .Some(Kind.AstroBuild) }
+    if name == ".angular" && has_file(siblings, "angular.json") { return .Some(Kind.AngularCache) }
+    if name == ".parcel-cache" && has_file(siblings, "package.json") { return .Some(Kind.ParcelCache) }
+    // Zig called it `zig-cache` before 0.13.
+    if (name == ".zig-cache" || name == "zig-cache") && has_file(siblings, "build.zig") { return .Some(Kind.ZigCache) }
+    if name == "zig-out" && has_file(siblings, "build.zig") { return .Some(Kind.ZigOut) }
+    if (name == ".tox" && has_file(siblings, "tox.ini")) || (name == ".nox" && has_file(siblings, "noxfile.py")) {
+        return .Some(Kind.PythonTestEnvs)
+    }
+    // Without the lock file, `composer install` can't bring back the same versions.
+    if name == "vendor" && has_file(siblings, "composer.json") && has_file(siblings, "composer.lock") {
+        return .Some(Kind.ComposerVendor)
+    }
+    if name == "dist-newstyle" && (has_file(siblings, "cabal.project") || has_ending(siblings, [".cabal"])) {
+        return .Some(Kind.CabalBuild)
+    }
+    if name == ".stack-work" && has_file(siblings, "stack.yaml") { return .Some(Kind.StackWork) }
+    if name == "_build" && has_file(siblings, "mix.exs") { return .Some(Kind.MixBuild) }
+    if name == "Library" && has_file(siblings, "Assets") && has_file(siblings, "ProjectSettings") {
+        return .Some(Kind.UnityLibrary)
+    }
     .None
 }
 
@@ -89,6 +203,10 @@ pub fn classify_inside(holder: str, name: str, project: [std.sys.DirEntry]) -> O
         return .Some(Kind.TurboCache)
     }
     // The rest of `.terraform` records the backend and workspace in use.
+    // The rest of `.lake` holds the dependencies' checkouts.
+    if holder == ".lake" && name == "build" && has_any(project, ["lakefile.lean", "lakefile.toml"]) {
+        return .Some(Kind.LakeBuild)
+    }
     if holder == ".terraform" && (name == "providers" || name == "modules") {
         for e in project {
             if e.name.ends_with(".tf") || e.name.ends_with(".tofu") || e.name.ends_with(".tf.json") {
@@ -127,6 +245,31 @@ fn lists_python_packages(entries: [std.sys.DirEntry]) -> bool {
 pub fn has_file(entries: [std.sys.DirEntry], name: str) -> bool {
     for e in entries {
         if e.name == name { return true }
+    }
+    false
+}
+
+fn has_any(entries: [std.sys.DirEntry], names: Vec<str>) -> bool {
+    for name in names {
+        if has_file(entries, name) { return true }
+    }
+    false
+}
+
+/// Whether a name starts with `start` and has more after it, such as `nuxt.config.ts`.
+fn has_start(entries: [std.sys.DirEntry], start: str) -> bool {
+    for e in entries {
+        if e.name.len() > start.len() && e.name.starts_with(start) { return true }
+    }
+    false
+}
+
+/// Whether a name ends with one of `endings` and has more before it, such as `App.csproj`.
+fn has_ending(entries: [std.sys.DirEntry], endings: Vec<str>) -> bool {
+    for e in entries {
+        for ending in endings {
+            if e.name.len() > ending.len() && e.name.ends_with(ending) { return true }
+        }
     }
     false
 }

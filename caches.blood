@@ -50,7 +50,7 @@ pub fn entries_of(dir: str) -> Vec<std.sys.DirEntry> needs { Disk } {
 pub fn source_of(kind: Kind, stores: Stores) -> str {
     match kind {
         Kind.CargoTarget => stores.cargo.clone(),
-        Kind.GradleBuild => stores.gradle.clone(),
+        Kind.GradleBuild | Kind.GradleProject => stores.gradle.clone(),
         _ => "",
     }
 }
@@ -59,7 +59,7 @@ pub fn source_of(kind: Kind, stores: Stores) -> str {
 pub fn lost_source(kind: Kind, stores: Stores) -> bool needs { Disk } {
     let downloads = match kind {
         Kind.CargoTarget => "${stores.cargo}/registry",
-        Kind.GradleBuild => "${stores.gradle}/caches",
+        Kind.GradleBuild | Kind.GradleProject => "${stores.gradle}/caches",
         _ => return false,
     }
     !source_of(kind, stores).is_empty() && !(Disk.exists(downloads) ?? true)

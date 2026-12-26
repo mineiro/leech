@@ -164,7 +164,15 @@ fn search_batch(mut s: Scan) needs { Disk, std.tasks.Tasks } {
 fn search_dir(mut s: Scan, dir: str, reading: Reading) needs { Disk } {
     if reading.failed { s.report.unreadable += 1 }
     let found: Vec<Finding> = []
-    let holder = if dir.ends_with("/.terraform") { ".terraform" } else if dir.ends_with("/.turbo") { ".turbo" } else { "" }
+    let holder = if dir.ends_with("/.terraform") {
+        ".terraform"
+    } else if dir.ends_with("/.turbo") {
+        ".turbo"
+    } else if dir.ends_with("/.lake") {
+        ".lake"
+    } else {
+        ""
+    }
     let project = if holder.is_empty() { [] } else { entries_of(std.path.parent(dir) ?? "") }
     for e in reading.entries {
         if e.kind != std.sys.FileKind.Dir || e.name == ".git" { continue }
@@ -178,6 +186,8 @@ fn search_dir(mut s: Scan, dir: str, reading: Reading) needs { Disk } {
             classify(e.name, reading.entries.view_of())
         }
         if kind == .Some(Kind.DistBuild) && !makes_dist(mut s, dir) { kind = .None }
+        // Gradle's home is never a project's own `.gradle`, whatever sits beside it.
+        if kind == .Some(Kind.GradleProject) && path == s.stores.gradle { kind = .None }
         let .Some(k) = kind else {
             s.todo.push(Lead.Unread(move path))
             continue
