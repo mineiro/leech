@@ -175,3 +175,12 @@ test "dropping a host keeps the cursor on its own and cancels a ward" {
     drop_host(mut lair, 0)
     assert lair.cursor == 0 && lair.hosts.is_empty()
 }
+
+test "terraform folders show their project, not terragrunt's hashes" {
+    let f = Finding { path: "/w/infra/.terragrunt-cache/Ab/Cd/.terraform/modules", kind: Kind.TerraformInit, bytes: 1, built: 0, risk: Risk.Review, source: "" }
+    let h = folder_host(f, "/w", "/h")
+    assert h.label == "infra" && h.tail == " tf modules"
+    f.path = "/w/infra/dev/.terraform/providers"
+    assert folder_host(f, "/w", "/h").label == "infra/dev"
+    assert folder_host(f, "/w/infra/dev", "/h").label == "."
+}

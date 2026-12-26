@@ -98,7 +98,7 @@ pub fn scan(places: Places) -> Report needs { Disk, std.tasks.Tasks } {
 }
 
 /// Reads a batch of folders, or starts measuring one finding, whose entry goes away again
-/// if a git repo turns up inside. Returns false once there is nothing left to read.
+/// if it holds a git repo or frees nothing. Returns false once there is nothing left to read.
 pub fn step(mut s: Scan) -> bool needs { Disk, std.tasks.Tasks } {
     if !s.sizing.is_empty() {
         measure_batch(mut s)
@@ -154,11 +154,19 @@ fn search_batch(mut s: Scan) needs { Disk, std.tasks.Tasks } {
 fn search_dir(mut s: Scan, dir: str, reading: Reading) needs { Disk } {
     if reading.failed { s.report.unreadable += 1 }
     let found: Vec<Finding> = []
+    let in_terraform = dir.ends_with("/.terraform")
+    let project = if in_terraform { entries_of(std.path.parent(dir) ?? "") } else { [] }
     for e in reading.entries {
         if e.kind != std.sys.FileKind.Dir || e.name == ".git" { continue }
         let path = std.path.join(dir, e.name)
         if s.caches.contains(path) { continue }
-        let kind: Option<Kind> = if dir == s.derived { .Some(Kind.XcodeDerived) } else { classify(e.name, reading.entries.view_of()) }
+        let kind: Option<Kind> = if dir == s.derived {
+            .Some(Kind.XcodeDerived)
+        } else if in_terraform {
+            classify_terraform(e.name, project.view_of())
+        } else {
+            classify(e.name, reading.entries.view_of())
+        }
         let .Some(k) = kind else {
             s.todo.push(Lead.Unread(move path))
             continue
@@ -194,6 +202,11 @@ fn measure_batch(mut s: Scan) needs { Disk, std.tasks.Tasks } {
     }
     for i in 0..dirs.len() {
         measure_dir(mut s, dirs[i], readings[i])
+    }
+    // Providers are often just links into a shared cache, so deleting them frees nothing.
+    let empty = s.sizing.is_empty() && s.report.found[last].bytes == 0
+    if empty && s.report.found[last].kind == Kind.TerraformInit {
+        let _ = s.report.found.pop() catch { NotFound => return }
     }
 }
 

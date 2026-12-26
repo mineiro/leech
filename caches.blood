@@ -42,7 +42,7 @@ fn add_folder(mut found: Vec<str>, path: str) needs { Disk } {
     if kind == std.sys.FileKind.Dir { found.push(path.clone()) }
 }
 
-fn entries_of(dir: str) -> Vec<std.sys.DirEntry> needs { Disk } {
+pub fn entries_of(dir: str) -> Vec<std.sys.DirEntry> needs { Disk } {
     try { Disk.list(dir)? } catch { std.sys.IoError { .. } => [] }
 }
 

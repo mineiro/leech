@@ -187,6 +187,12 @@ pub fn folder_host(f: Finding, root: str, home: str) -> Host {
         label = project_name(folder)
         tail = " derived data"
     }
+    if f.kind == Kind.TerraformInit {
+        // Terragrunt nests these under hashes, which say nothing about the project.
+        let end = label.find("/.terragrunt-cache/") ?? label.find("/.terraform") ?? label.len()
+        label = if label.starts_with(".ter") { "." } else { label[0..end].clone() }
+        tail = " tf ${f.path[parent.len() + 1..f.path.len()]}"
+    }
     if f.kind == Kind.PackageCache {
         label = if !home.is_empty() && parent.starts_with("$home/") { "~${parent[home.len()..parent.len()]}" } else { parent.clone() }
     }

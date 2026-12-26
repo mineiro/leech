@@ -52,10 +52,13 @@ xcrun simctl runtime list -j > runtimes.json
 | `.next` | `package.json` | safe |
 | `build` | `build.gradle` or `build.gradle.kts` | safe |
 | `.venv`, `venv` | `pyproject.toml`, `uv.lock`, `Pipfile` or `requirements*.txt` | review |
+| `providers` and `modules` in `.terraform` | `*.tf` or `*.tofu` | review |
 | each folder in Xcode's `DerivedData` | | review |
 | package caches | | review |
 
-Folders holding files that git tracks, or a git repo of their own, are left out and counted. So are folders in a repo whose index `leech` can't read. Package managers clone repos into `.build`, `DerivedData` and package caches, so a repo inside those doesn't count.
+Folders holding files that git tracks, or a git repo of their own, are left out and counted. So are folders in a repo whose index `leech` can't read. Package managers clone repos into `.build`, `DerivedData`, Terraform's `modules` and package caches, so a repo inside those doesn't count.
+
+The rest of `.terraform` is never listed, because it records which backend and workspace you use. Providers that are only links into a shared cache aren't listed either, since deleting them frees nothing.
 
 `DerivedData` is only searched with `--xcode`, or when it is inside the folder you scan. Quit Xcode before deleting from it.
 

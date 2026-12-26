@@ -93,3 +93,17 @@ test "batches keep the order of a one-folder-at-a-time search" {
         assert bytes == 300
     }
 }
+
+test "terraform downloads are found, but not its settings or linked providers" {
+    provide { std.sys.MemFs, Disk.Live, std.tasks.PoolTasks } {
+        for dir in ["a/.terraform/providers/aws", "a/.terraform/modules/vpc/.git", "b/.terraform/providers/aws", "c/.terraform/providers/aws"] {
+            std.sys.Fs.make_dir_all("/w/$dir")?
+        }
+        for file in ["a/main.tf", "a/.terraform/terraform.tfstate", "a/.terraform/providers/aws/bin", "a/.terraform/modules/vpc/main.tf", "b/main.tofu", "c/.terraform/providers/aws/bin"] {
+            std.sys.write_text("/w/$file", "12")?
+        }
+        // `b` holds no files, as when providers are links, and `c` has no configuration.
+        let paths = found_paths(Places { root: "/w", derived: "", xcode: false, stores: nowhere(), caches: false })
+        assert paths == ["/w/a/.terraform/modules", "/w/a/.terraform/providers"]
+    }
+}
