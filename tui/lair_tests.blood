@@ -107,3 +107,39 @@ test "derived data shows the project's name" {
     assert project_name("ModuleCache.noindex") == "ModuleCache.noindex"
     assert project_name("a-name-that-is-long-but-has-no-hash") == "a-name-that-is-long-but-has-no-hash"
 }
+
+fn named(name: str, bytes: u64) -> Host {
+    let h = specimen(Risk.Review).hosts[0].clone()
+    h.name = name.clone()
+    h.bytes = bytes
+    h
+}
+
+test "a rescan keeps latches, runtimes and the cursor's host" {
+    let lair = Lair.new()
+    for h in [named("/w/a", 9), named("/w/b", 7), named("iOS simulator", 5), named("/w/c", 3)] {
+        place(mut lair, h.clone())
+    }
+    lair.hosts[1].latched = true
+    lair.touched = true
+    lair.cursor = 3
+    refresh(mut lair, [named("/w/c", 8), named("/w/b", 6), named("/w/new", 10)])
+    assert lair.hosts.len() == 4
+    assert lair.hosts[0].name == "/w/new" && !lair.hosts[0].latched
+    assert lair.hosts[lair.cursor].name == "/w/c"
+    assert lair.hosts[2].name == "/w/b" && lair.hosts[2].latched
+    assert lair.hosts[3].name == "iOS simulator"
+}
+
+test "a ward does not pass to a neighbour when its host is gone" {
+    let lair = Lair.new()
+    place(mut lair, named("/w/a", 9))
+    place(mut lair, named("/w/b", 7))
+    let _ = press(mut lair, Key.Latch)
+    assert lair.warded
+    refresh(mut lair, [named("/w/b", 7)])
+    let _ = press(mut lair, Key.Confirm)
+    assert !lair.hosts[0].latched
+    refresh(mut lair, [])
+    assert lair.cursor == 0 && lair.hosts.is_empty()
+}

@@ -26,6 +26,7 @@ blood build -o leech
 | `space` | latch or release a folder |
 | `y` | confirm a `review` folder |
 | `s` | sort by size or age |
+| `r` | rescan, after deleting or building |
 | `c` | copy the delete commands |
 | `q` | quit and print the delete commands |
 

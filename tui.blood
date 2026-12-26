@@ -10,8 +10,7 @@ pub fn haunt(places: Places, extra: Vec<Host>, still: bool)
     fails { cli.Usage, std.sys.IoError } {
     let lair = Lair.new()
     for h in extra {
-        lair.hosts.push(h.clone())
-        let _ = settle_host(mut lair, lair.hosts.len() - 1)
+        place(mut lair, h.clone())
     }
     let depth = std.sys.Env.var("COLORTERM") ?? ""
     let truecolor = depth == "truecolor" || depth == "24bit"
@@ -63,6 +62,38 @@ fn sniff(mut stage: Stage, mut s: Scan) -> bool needs { std.sys.Clock, Disk } {
     more
 }
 
+/// Drops the folders deleted since the last scan and returns how many bytes they held.
+fn forget_deleted(mut lair: Lair) -> u64 needs { Disk } {
+    let before = sensed(lair)
+    let left: Vec<Host> = []
+    for h in lair.hosts {
+        if is_folder(h) && (Disk.exists(h.name) ?? true) { left.push(h.clone()) }
+    }
+    refresh(mut lair, left)
+    before - sensed(lair)
+}
+
+/// Repeats the scan behind the current list, which changes only once it is complete.
+/// Returns false when done.
+fn sniff_again(mut stage: Stage, mut s: Scan) -> bool needs { std.sys.Clock, Disk } {
+    let until = std.sys.Clock.now() + SCAN_NS
+    loop {
+        if !step(mut s) { break }
+        if std.sys.Clock.now() >= until {
+            stage.sniffing = s.at.clone()
+            return true
+        }
+    }
+    let found: Vec<Host> = []
+    for f in s.report.found {
+        found.push(folder_host(f, stage.root))
+    }
+    refresh(mut stage.lair, found)
+    stage.lair.unreadable = s.report.unreadable
+    stage.sniffing = ""
+    false
+}
+
 /// How to draw: `still` settles every motion at once.
 @derive(Copy)
 pub struct Look { pub still: bool, pub truecolor: bool }
@@ -93,12 +124,18 @@ fn dwell(mut stage: Stage, places: Places, look: Look)
 
     let search = Scan.new(places)
     let searching = true
+    let again = false
+    // What the last rescan found deleted, such as "946 MB gone. ", or empty.
+    let gone = ""
     let shown = Canvas.new(0, 0)
     let events: Vec<std.sys.PollEvent> = []
     let input = std.bytes.Bytes.new()
     let last = std.sys.Clock.now()
     loop {
-        if searching { searching = sniff(mut stage, mut search) }
+        if searching {
+            searching = if again { sniff_again(mut stage, mut search) } else { sniff(mut stage, mut search) }
+            if again && !searching { stage.lair.note = "${gone}up to date." }
+        }
 
         let now = std.sys.Clock.now()
         // A long pause, such as a suspended laptop, must not fling the springs.
@@ -131,6 +168,16 @@ fn dwell(mut stage: Stage, places: Places, look: Look)
             match press(mut stage.lair, key) {
                 Deed.Leave => return,
                 Deed.Copy => copy_rites(mut stage.lair)?,
+                Deed.Rescan => if searching {
+                    stage.lair.note = "still sniffing."
+                } else {
+                    let bytes = forget_deleted(mut stage.lair)
+                    gone = if bytes > 0 { "${measure(bytes)} gone. " } else { "" }
+                    stage.lair.note = "${gone}sniffing again..."
+                    search = Scan.new(places)
+                    searching = true
+                    again = true
+                },
                 Deed.Stay => {},
             }
             let after = swallowed(stage.lair)

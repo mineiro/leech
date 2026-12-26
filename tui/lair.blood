@@ -39,10 +39,10 @@ pub fn Lair.new() -> Lair {
 }
 
 @derive(Copy)
-pub enum Deed { Stay, Copy, Leave }
+pub enum Deed { Stay, Copy, Rescan, Leave }
 
 @derive(Copy)
-pub enum Key { Up, Down, Latch, Confirm, Sort, Copy, Quit, Other }
+pub enum Key { Up, Down, Latch, Confirm, Sort, Rescan, Copy, Quit, Other }
 
 /// Applies one key. A `review` host is latched only by `Latch` then `Confirm`.
 pub fn press(mut lair: Lair, key: Key) -> Deed {
@@ -66,6 +66,7 @@ pub fn press(mut lair: Lair, key: Key) -> Deed {
         },
         Key.Confirm => if warded { lair.hosts[lair.cursor].latched = true },
         Key.Sort => resort(mut lair),
+        Key.Rescan => return Deed.Rescan,
         Key.Copy => return Deed.Copy,
         Key.Quit => return Deed.Leave,
         Key.Other => {},
@@ -96,6 +97,8 @@ pub fn keys(input: [u8]) -> Vec<Key> {
             Key.Confirm
         } else if b == 's' {
             Key.Sort
+        } else if b == 'r' {
+            Key.Rescan
         } else if b == 'c' {
             Key.Copy
         } else if b == 'q' || b == 3 || b == 4 {
@@ -227,4 +230,46 @@ fn swap_hosts(mut lair: Lair, i: u64) {
     } else if lair.cursor == i + 1 {
         lair.cursor = i
     }
+}
+
+/// Whether a rescan can find `h` again. Folders are named by absolute path, unlike
+/// simulator runtimes, which come from a file.
+pub fn is_folder(h: Host) -> bool { h.name.starts_with("/") }
+
+/// Replaces the folders with `found`, keeping what was latched, and drops the ones that
+/// are gone. The cursor stays on its host, or near it if that is gone.
+pub fn refresh(mut lair: Lair, found: Vec<Host>) {
+    let old = std.mem.replace(mut lair.hosts, [])
+    let at = lair.cursor
+    lair.touched = false
+    for h in old {
+        if !is_folder(h) { place(mut lair, h.clone()) }
+    }
+    for h in found {
+        let fresh = h.clone()
+        for was in old {
+            if was.name == h.name {
+                fresh.latched = was.latched
+                fresh.level = was.level
+            }
+        }
+        place(mut lair, move fresh)
+    }
+    lair.touched = true
+    lair.cursor = std.num.min(at, std.num.max(lair.hosts.len(), 1) - 1)
+    let kept = false
+    for i in 0..lair.hosts.len() {
+        if at < old.len() && lair.hosts[i].name == old[at].name {
+            lair.cursor = i
+            kept = true
+        }
+    }
+    // A question about a host that is gone must not carry over to its neighbour.
+    if !kept { lair.warded = false }
+}
+
+/// Adds `h` where it belongs in the current order.
+pub fn place(mut lair: Lair, move h: Host) {
+    lair.hosts.push(move h)
+    let _ = settle_host(mut lair, lair.hosts.len() - 1)
 }

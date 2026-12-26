@@ -294,7 +294,7 @@ pub fn paint(s: Stage, cols: u64, rows: u64) -> Canvas {
     }
 
     let pen: u64 = 3
-    for hint in [("↑↓", "move"), ("space", "latch"), ("s", "sort"), ("c", "copy commands"), ("q", "leave")] {
+    for hint in [("↑↓", "move"), ("space", "latch"), ("s", "sort"), ("r", "rescan"), ("c", "copy"), ("q", "leave")] {
         pen = put(mut c, pen, rows - 1, right, hint.0, MUTE) + 1
         pen = put(mut c, pen, rows - 1, right, hint.1, DIM) + 3
     }
