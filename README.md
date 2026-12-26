@@ -20,7 +20,14 @@ With [Nix](https://nixos.org):
 nix profile install github:mineiro/leech
 ```
 
-On NixOS, add `github:mineiro/leech` to your flake's inputs and `leech.packages.${pkgs.system}.default` to your packages.
+On NixOS or with home-manager, add it to your flake's inputs:
+
+```nix
+inputs.leech.url = "github:mineiro/leech";
+inputs.leech.inputs.nixpkgs.follows = "nixpkgs";
+```
+
+Then add `leech.overlays.default` to `nixpkgs.overlays`, and `pkgs.leech` to your packages.
 
 Or download the archive for your system from the [latest release](https://github.com/mineiro/leech/releases/latest): `macos-arm64`, `macos-x86_64`, `linux-x86_64` or `linux-arm64`. The Linux ones are static, so they run on any distribution. With the [GitHub CLI](https://cli.github.com), on an Apple silicon Mac:
 

@@ -92,6 +92,10 @@ class Leech < Formula
 
   test do
     assert_equal version.to_s, shell_output("#{bin}/leech --version").strip
+    (testpath/"app/target").mkpath
+    touch testpath/"app/Cargo.toml"
+    (testpath/"app/target/main").write "built"
+    assert_match "#{testpath}/app/target", shell_output("#{bin}/leech #{testpath}")
   end
 end
 EOF
