@@ -6,7 +6,7 @@ test "finds a cargo target and leaves a lookalike alone" {
         std.sys.Fs.make_dir_all("/w/docs/target")?
         std.sys.write_text("/w/app/Cargo.toml", "[package]")?
         std.sys.write_text("/w/app/target/bin", "12345")?
-        let report = scan("/w")
+        let report = scan(Places { root: "/w", derived: "", xcode: false })
         assert report.found.len() == 1
         assert report.found[0].path == "/w/app/target"
         assert report.found[0].bytes == 5
@@ -27,4 +27,39 @@ test "ages read naturally" {
     assert age(day, 13 * day) == "12d"
     assert age(day, 101 * day) == "3mo"
     assert age(day, 1001 * day) == "2y"
+}
+
+fn found_paths(places: Places) -> Vec<str> needs { std.sys.Fs } {
+    let paths: Vec<str> = []
+    for f in scan(places).found {
+        paths.push(f.path.clone())
+    }
+    paths.sort()
+    paths
+}
+
+test "each folder type needs its manifest" {
+    provide { std.sys.MemFs } {
+        for dir in ["web/.next", "app/build", "py/.venv", "tool/venv", "x/.next", "x/build", "x/.venv", "js/build"] {
+            std.sys.Fs.make_dir_all("/w/$dir")?
+        }
+        for file in ["web/package.json", "app/build.gradle.kts", "py/uv.lock", "tool/requirements-dev.txt", "js/package.json"] {
+            std.sys.write_text("/w/$file", "")?
+        }
+        let paths = found_paths(Places { root: "/w", derived: "", xcode: false })
+        assert paths == ["/w/app/build", "/w/py/.venv", "/w/tool/venv", "/w/web/.next"]
+    }
+}
+
+test "DerivedData is found once, by flag or inside the root" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/h/code")?
+        std.sys.Fs.make_dir_all("/h/dd/App-abc/Build")?
+        std.sys.Fs.make_dir_all("/h/dd/ModuleCache.noindex")?
+        let all: Vec<str> = ["/h/dd/App-abc", "/h/dd/ModuleCache.noindex"]
+        assert found_paths(Places { root: "/h/code", derived: "/h/dd", xcode: false }).is_empty()
+        assert found_paths(Places { root: "/h/code", derived: "/h/dd", xcode: true }) == all
+        assert found_paths(Places { root: "/h", derived: "/h/dd", xcode: false }) == all
+        assert found_paths(Places { root: "/h", derived: "/h/dd", xcode: true }) == all
+    }
 }

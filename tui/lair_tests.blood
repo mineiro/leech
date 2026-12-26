@@ -101,3 +101,9 @@ test "a host that turns out newer sinks when sorting by age" {
     assert settle_host(mut lair, 0) == 1
     assert lair.hosts[0].name == "/w/y"
 }
+
+test "derived data shows the project's name" {
+    assert project_name("My App-abcdefghijklmnopqrstuvwxyzab") == "My App"
+    assert project_name("ModuleCache.noindex") == "ModuleCache.noindex"
+    assert project_name("a-name-that-is-long-but-has-no-hash") == "a-name-that-is-long-but-has-no-hash"
+}

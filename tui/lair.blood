@@ -143,13 +143,30 @@ pub fn rites(hosts: [Host]) -> str {
     out
 }
 
+/// Drops the 28-letter hash Xcode adds to a project's name.
+fn project_name(folder: str) -> str {
+    let n = folder.len()
+    if n < 30 || folder.byte(n - 29) != '-' { return folder.clone() }
+    for i in n - 28..n {
+        if folder.byte(i) < 'a' || folder.byte(i) > 'z' { return folder.clone() }
+    }
+    folder[0..n - 29].clone()
+}
+
 pub fn folder_host(f: Finding, root: str) -> Host {
     let parent = std.path.parent(f.path) ?? ""
     let below = "$root/"
+    let label = if parent.starts_with(below) { parent[below.len()..parent.len()].clone() } else { "." }
+    let tail = f.path[parent.len()..f.path.len()].clone()
+    if f.kind == Kind.XcodeDerived {
+        let folder = f.path[parent.len() + 1..f.path.len()].clone()
+        label = project_name(folder)
+        tail = " derived data"
+    }
     Host {
         name: f.path.clone(),
-        label: if parent.starts_with(below) { parent[below.len()..parent.len()].clone() } else { "." },
-        tail: f.path[parent.len()..f.path.len()].clone(),
+        label,
+        tail,
         bytes: f.bytes,
         built: f.built,
         risk: risk(f.kind),

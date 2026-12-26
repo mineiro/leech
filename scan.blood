@@ -16,6 +16,8 @@ pub struct Scan {
     pub report: Report,
     /// The folder looked at most recently.
     pub at: str,
+    /// Xcode's DerivedData folder, whose every subfolder is a finding.
+    derived: str,
     todo: Vec<str>,
     queue: Vec<Finding>,
     next: u64,
@@ -23,12 +25,25 @@ pub struct Scan {
     seen: Set<str>,
 }
 
-pub fn Scan.new(root: str) -> Scan {
+/// Where to look. Paths are absolute, without a trailing slash.
+pub struct Places {
+    pub root: str,
+    /// Xcode's DerivedData folder, or empty if there is none.
+    pub derived: str,
+    /// Look in `derived` even when it is outside `root`.
+    pub xcode: bool,
+}
+
+pub fn Scan.new(places: Places) -> Scan {
     let todo: Vec<str> = []
+    let root = places.root.clone()
+    let inside = root == "/" || places.derived == root || places.derived.starts_with("$root/")
+    if places.xcode && !places.derived.is_empty() && !inside { todo.push(places.derived.clone()) }
     todo.push(root.clone())
     Scan {
         report: Report { found: [], unreadable: 0 },
         at: root.clone(),
+        derived: places.derived.clone(),
         todo,
         queue: [],
         next: 0,
@@ -37,9 +52,9 @@ pub fn Scan.new(root: str) -> Scan {
     }
 }
 
-/// Walks `root` without following symlinks and collects rebuildable folders.
-pub fn scan(root: str) -> Report needs { std.sys.Fs } {
-    let s = Scan.new(root)
+/// Walks `places` without following symlinks and collects rebuildable folders.
+pub fn scan(places: Places) -> Report needs { std.sys.Fs } {
+    let s = Scan.new(places)
     loop {
         if !step(mut s) { break }
     }
@@ -80,7 +95,9 @@ fn search_dir(mut s: Scan, dir: str) needs { std.sys.Fs } {
     for e in entries {
         if e.kind != std.sys.FileKind.Dir || e.name == ".git" { continue }
         let path = std.path.join(dir, e.name)
-        if classify(e.name, entries.view_of()) is .Some(kind) {
+        if dir == s.derived {
+            s.queue.push(Finding { path: move path, kind: Kind.XcodeDerived, bytes: 0, built: 0 })
+        } else if classify(e.name, entries.view_of()) is .Some(kind) {
             s.queue.push(Finding { path: move path, kind, bytes: 0, built: 0 })
         } else {
             s.todo.push(move path)

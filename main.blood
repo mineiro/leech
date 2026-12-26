@@ -14,7 +14,32 @@ pub fn main() needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Poll, std.
         std.sys.Stdio.write_out(render_runtimes(input))?
         return
     }
-    let root = if args.len() > 0 { args[0].clone() } else { "." }
-    let report = scan(root)
-    std.sys.Stdio.write_out(render(report, std.sys.Clock.wall().ns))?
+    let root = ""
+    let xcode = false
+    for arg in args {
+        if arg == "--xcode" { xcode = true } else { root = arg.clone() }
+    }
+    let .Some(places) = find_places(root, xcode) else {
+        std.sys.Stdio.eprintln(NO_PWD)
+        return
+    }
+    std.sys.Stdio.write_out(render(scan(places), std.sys.Clock.wall().ns))?
+}
+
+const NO_PWD: str = "leech: PWD is unset, so give an absolute ROOT"
+
+/// Makes `root` absolute, since commands are pasted into some other shell. Empty means
+/// the current folder. `None` if that is unknown.
+fn find_places(root: str, xcode: bool) -> Option<Places> needs { std.sys.Env, std.sys.Fs } {
+    let full = root.clone()
+    if !root.starts_with("/") {
+        let pwd = std.sys.Env.var("PWD") ?? ""
+        if !pwd.starts_with("/") { return .None }
+        full = if root.is_empty() || root == "." { move pwd } else { std.path.join(pwd, root) }
+    }
+    if full.len() > 1 && full.ends_with("/") { full = full[0..full.len() - 1].clone() }
+    let home = std.sys.Env.var("HOME") ?? ""
+    let derived = "$home/Library/Developer/Xcode/DerivedData"
+    if !home.starts_with("/") || !(std.sys.Fs.exists(derived) ?? false) { derived = "" }
+    .Some(Places { root: full, derived, xcode })
 }

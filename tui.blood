@@ -4,11 +4,12 @@ const FRAME_NS: u64 = 33000000
 /// How long to read folders before drawing the next frame.
 const SCAN_NS: u64 = 24000000
 
-/// `--tui [ROOT] [--sim FILE] [--still]`: scan while showing it, then browse until `q`.
+/// `--tui [ROOT] [--xcode] [--sim FILE] [--still]`: scan while showing it, then browse until `q`.
 pub fn haunt(args: [str])
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Poll, std.sys.Stdio, std.sys.Tty }
     fails { std.sys.IoError, std.Malformed, std.json.Bad } {
-    let root = "."
+    let root = ""
+    let xcode = false
     let sim = ""
     let still = false
     loop (i: u64 = 1) {
@@ -17,19 +18,19 @@ pub fn haunt(args: [str])
             sim = args[i + 1].clone()
             continue(i + 2)
         }
-        if args[i] == "--still" { still = true } else { root = args[i].clone() }
+        if args[i] == "--still" {
+            still = true
+        } else if args[i] == "--xcode" {
+            xcode = true
+        } else {
+            root = args[i].clone()
+        }
         continue(i + 1)
     }
-    // Commands are pasted into some other shell, so paths must be absolute.
-    if !root.starts_with("/") {
-        let pwd = std.sys.Env.var("PWD") ?? ""
-        if !pwd.starts_with("/") {
-            std.sys.Stdio.eprintln("leech: PWD is unset, so give an absolute ROOT")
-            return
-        }
-        root = if root == "." { move pwd } else { std.path.join(pwd, root) }
+    let .Some(places) = find_places(root, xcode) else {
+        std.sys.Stdio.eprintln(NO_PWD)
+        return
     }
-    if root.len() > 1 && root.ends_with("/") { root = root[0..root.len() - 1].clone() }
 
     let lair = Lair.new()
     if !sim.is_empty() {
@@ -43,12 +44,12 @@ pub fn haunt(args: [str])
     let stage = Stage {
         lair,
         beast: Beast.new(30.0, 30.0),
-        root: root.clone(),
-        sniffing: root.clone(),
+        root: places.root.clone(),
+        sniffing: places.root.clone(),
         meter: motion.rest(0.0),
         now: std.sys.Clock.wall().ns,
     }
-    dwell(mut stage, Look { still, truecolor })?
+    dwell(mut stage, places, Look { still, truecolor })?
 
     let script = rites(stage.lair.hosts.view_of())
     if !script.is_empty() {
@@ -93,7 +94,7 @@ fn sniff(mut stage: Stage, mut s: Scan) -> bool needs { std.sys.Clock, std.sys.F
 pub struct Look { pub still: bool, pub truecolor: bool }
 
 /// The interactive loop. The terminal is restored on every way out.
-fn dwell(mut stage: Stage, look: Look)
+fn dwell(mut stage: Stage, places: Places, look: Look)
     needs { std.sys.Clock, std.sys.Fs, std.sys.Poll, std.sys.Stdio, std.sys.Tty }
     fails { std.sys.IoError } {
     let stdin: std.os.Fd = std.os.from_raw(0i32)
@@ -114,7 +115,7 @@ fn dwell(mut stage: Stage, look: Look)
     }
     std.sys.Stdio.write_out("\u{1b}[?1049h\u{1b}[?25l\u{1b}[?7l")?
 
-    let search = Scan.new(stage.root)
+    let search = Scan.new(places)
     let searching = true
     let shown = Canvas.new(0, 0)
     let events: Vec<std.sys.PollEvent> = []

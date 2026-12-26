@@ -17,6 +17,7 @@ blood build -o leech
 ```sh
 ./leech ~/Code          # plain report
 ./leech --tui ~/Code    # interactive
+./leech --xcode ~/Code  # also look in Xcode's DerivedData
 ```
 
 | Key | Does |
@@ -28,7 +29,7 @@ blood build -o leech
 | `c` | copy the delete commands |
 | `q` | quit and print the delete commands |
 
-`--still` turns off the animation.
+`--still` turns off the animation, and `--xcode` works with `--tui` too.
 
 On a Mac, `leech` can also list simulator runtimes:
 
@@ -46,6 +47,12 @@ xcrun simctl runtime list -j > runtimes.json
 | `target` | `Cargo.toml` | safe |
 | `node_modules` | `package.json` | review |
 | `.build` | `Package.swift` | review |
+| `.next` | `package.json` | safe |
+| `build` | `build.gradle` or `build.gradle.kts` | safe |
+| `.venv`, `venv` | `pyproject.toml`, `uv.lock`, `Pipfile` or `requirements*.txt` | review |
+| each folder in Xcode's `DerivedData` | | review |
+
+`DerivedData` is only searched with `--xcode`, or when it is inside the folder you scan. Quit Xcode before deleting from it.
 
 `safe` folders rebuild from sources cached on your machine. `review` ones may need the network or come back with different versions.
 

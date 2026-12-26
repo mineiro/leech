@@ -1,7 +1,7 @@
 namespace leech
 
 @derive(Copy, std.Eq)
-pub enum Kind { CargoTarget, NodeModules, SwiftBuild }
+pub enum Kind { CargoTarget, NodeModules, SwiftBuild, NextBuild, GradleBuild, PythonVenv, XcodeDerived }
 
 @derive(Copy, std.Eq)
 pub enum Risk {
@@ -20,6 +20,14 @@ pub fn risk(kind: Kind) -> Risk {
         Kind.NodeModules => Risk.Review,
         // `.build` holds the dependency checkouts themselves.
         Kind.SwiftBuild => Risk.Review,
+        // Built from the project's own sources.
+        Kind.NextBuild => Risk.Safe,
+        // Dependencies live in `~/.gradle`, outside `build`.
+        Kind.GradleBuild => Risk.Safe,
+        // Reinstalling usually downloads, and may resolve different versions.
+        Kind.PythonVenv => Risk.Review,
+        // Holds package checkouts, logs and test results.
+        Kind.XcodeDerived => Risk.Review,
     }
 }
 
@@ -28,6 +36,10 @@ pub fn restore_hint(kind: Kind) -> str {
         Kind.CargoTarget => "cargo build",
         Kind.NodeModules => "reinstall packages",
         Kind.SwiftBuild => "swift build",
+        Kind.NextBuild => "next build",
+        Kind.GradleBuild => "gradle build",
+        Kind.PythonVenv => "recreate the venv and reinstall",
+        Kind.XcodeDerived => "build again in Xcode",
     }
 }
 
@@ -38,7 +50,24 @@ pub fn classify(name: str, siblings: [std.sys.DirEntry]) -> Option<Kind> {
         return .Some(Kind.NodeModules)
     }
     if name == ".build" && has_file(siblings, "Package.swift") { return .Some(Kind.SwiftBuild) }
+    if name == ".next" && has_file(siblings, "package.json") { return .Some(Kind.NextBuild) }
+    // `build` is too common a name to trust beside anything but Gradle.
+    if name == "build" && (has_file(siblings, "build.gradle") || has_file(siblings, "build.gradle.kts")) {
+        return .Some(Kind.GradleBuild)
+    }
+    if (name == ".venv" || name == "venv") && lists_python_packages(siblings) {
+        return .Some(Kind.PythonVenv)
+    }
     .None
+}
+
+/// Whether something here says what to install in a new venv.
+fn lists_python_packages(entries: [std.sys.DirEntry]) -> bool {
+    for e in entries {
+        if e.name == "pyproject.toml" || e.name == "uv.lock" || e.name == "Pipfile" { return true }
+        if e.name.starts_with("requirements") && e.name.ends_with(".txt") { return true }
+    }
+    false
 }
 
 fn has_file(entries: [std.sys.DirEntry], name: str) -> bool {
