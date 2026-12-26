@@ -11,6 +11,8 @@ pub struct Host {
     /// When it last changed, in Unix nanoseconds, or 0 if unknown.
     pub built: i64,
     pub risk: Risk,
+    /// The package manager's folder it rebuilds from, or empty.
+    pub source: str,
     pub revive: str,
     pub command: str,
     pub latched: bool,
@@ -58,7 +60,7 @@ pub fn press(mut lair: Lair, key: Key) -> Deed {
             let i = lair.cursor
             if lair.hosts[i].latched {
                 lair.hosts[i].latched = false
-            } else if lair.hosts[i].risk == Risk.Safe {
+            } else if risk_now(lair, lair.hosts[i]) == Risk.Safe {
                 lair.hosts[i].latched = true
             } else {
                 lair.warded = true
@@ -72,6 +74,23 @@ pub fn press(mut lair: Lair, key: Key) -> Deed {
         Key.Other => {},
     }
     Deed.Stay
+}
+
+/// A host's risk given what is latched: rebuilding offline takes the package cache.
+pub fn risk_now(lair: Lair, h: Host) -> Risk {
+    for other in lair.hosts {
+        if other.latched && rebuilds_from(h.source, other.name) { return Risk.Review }
+    }
+    h.risk
+}
+
+/// How many hosts rebuild from `cache`.
+pub fn dependents(lair: Lair, cache: Host) -> u64 {
+    let n: u64 = 0
+    for h in lair.hosts {
+        if rebuilds_from(h.source, cache.name) { n += 1 }
+    }
+    n
 }
 
 /// Splits one terminal read into keys. Arrows arrive as `ESC [ A` and `ESC [ B`.
@@ -156,7 +175,7 @@ fn project_name(folder: str) -> str {
     folder[0..n - 29].clone()
 }
 
-pub fn folder_host(f: Finding, root: str) -> Host {
+pub fn folder_host(f: Finding, root: str, home: str) -> Host {
     let parent = std.path.parent(f.path) ?? ""
     let below = "$root/"
     let label = if parent.starts_with(below) { parent[below.len()..parent.len()].clone() } else { "." }
@@ -166,13 +185,17 @@ pub fn folder_host(f: Finding, root: str) -> Host {
         label = project_name(folder)
         tail = " derived data"
     }
+    if f.kind == Kind.PackageCache {
+        label = if !home.is_empty() && parent.starts_with("$home/") { "~${parent[home.len()..parent.len()]}" } else { parent.clone() }
+    }
     Host {
         name: f.path.clone(),
         label,
         tail,
         bytes: f.bytes,
         built: f.built,
-        risk: risk(f.kind),
+        risk: f.risk,
+        source: f.source.clone(),
         revive: restore_hint(f.kind).clone(),
         command: rite("rm -rf --", f.path),
         latched: false,

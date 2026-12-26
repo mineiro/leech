@@ -1,0 +1,66 @@
+namespace leech
+
+/// Where package managers keep their downloads. Paths are absolute, or empty if unknown.
+pub struct Stores {
+    pub home: str,
+    pub cargo: str,
+    pub gradle: str,
+}
+
+/// Caches under the home folder, leaving out neighbours that hold installed programs,
+/// such as `~/.bun/install/global`.
+const IN_HOME: [str; 7] = [
+    ".npm/_cacache", ".npm/_npx", ".bun/install/cache", ".yarn/berry/cache", ".cache/uv",
+    "Library/Caches/Homebrew", "Library/Caches/pip",
+]
+
+/// The package caches that exist.
+pub fn find_caches(stores: Stores) -> Vec<str> needs { Disk } {
+    let found: Vec<str> = []
+    if !stores.cargo.is_empty() {
+        add_folder(mut found, "${stores.cargo}/registry")
+        add_folder(mut found, "${stores.cargo}/git")
+    }
+    if !stores.gradle.is_empty() { add_folder(mut found, "${stores.gradle}/caches") }
+    if stores.home.is_empty() { return found }
+    for below in IN_HOME {
+        add_folder(mut found, "${stores.home}/$below")
+    }
+    // One folder per store version, so old ones can go on their own.
+    let pnpm = "${stores.home}/Library/pnpm/store"
+    for version in entries_of(pnpm) {
+        let path = std.path.join(pnpm, version.name)
+        // With pnpm's global virtual store, projects run straight out of `links`.
+        if entries_of("$path/links").is_empty() { add_folder(mut found, path) }
+    }
+    found
+}
+
+/// Adds `path` if it is a real folder. `rm` would only unlink a symlink.
+fn add_folder(mut found: Vec<str>, path: str) needs { Disk } {
+    let kind = try { Disk.lstat(path)?.kind } catch { std.sys.IoError { .. } => return }
+    if kind == std.sys.FileKind.Dir { found.push(path.clone()) }
+}
+
+fn entries_of(dir: str) -> Vec<std.sys.DirEntry> needs { Disk } {
+    try { Disk.list(dir)? } catch { std.sys.IoError { .. } => [] }
+}
+
+/// The package manager's folder that `kind` rebuilds from, or empty.
+pub fn source_of(kind: Kind, stores: Stores) -> str {
+    match kind {
+        Kind.CargoTarget => stores.cargo.clone(),
+        Kind.GradleBuild => stores.gradle.clone(),
+        _ => "",
+    }
+}
+
+/// Whether the downloads `kind` rebuilds from are gone, so a rebuild needs the network.
+pub fn lost_source(kind: Kind, stores: Stores) -> bool needs { Disk } {
+    let downloads = match kind {
+        Kind.CargoTarget => "${stores.cargo}/registry",
+        Kind.GradleBuild => "${stores.gradle}/caches",
+        _ => return false,
+    }
+    !source_of(kind, stores).is_empty() && !(Disk.exists(downloads) ?? true)
+}

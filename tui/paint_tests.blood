@@ -5,6 +5,7 @@ fn staged(lair: Lair) -> Stage {
         lair: lair.clone(),
         beast: Beast.new(10.0, 10.0),
         root: "/w",
+        home: "/h",
         sniffing: "",
         meter: motion.rest(0.0),
         now: 100,

@@ -1,7 +1,7 @@
 namespace leech
 
 @derive(Copy, std.Eq)
-pub enum Kind { CargoTarget, NodeModules, SwiftBuild, NextBuild, GradleBuild, PythonVenv, XcodeDerived }
+pub enum Kind { CargoTarget, NodeModules, SwiftBuild, NextBuild, GradleBuild, PythonVenv, XcodeDerived, PackageCache }
 
 @derive(Copy, std.Eq)
 pub enum Risk {
@@ -11,7 +11,8 @@ pub enum Risk {
     Review,
 }
 
-/// How much a person should think before deleting this kind of folder.
+/// How much a person should think before deleting this kind of folder, as long as the
+/// package caches stay.
 pub fn risk(kind: Kind) -> Risk {
     match kind {
         // Dependency sources live in `~/.cargo`, outside `target`.
@@ -28,6 +29,8 @@ pub fn risk(kind: Kind) -> Risk {
         Kind.PythonVenv => Risk.Review,
         // Holds package checkouts, logs and test results.
         Kind.XcodeDerived => Risk.Review,
+        // Everything in it is a download.
+        Kind.PackageCache => Risk.Review,
     }
 }
 
@@ -40,6 +43,7 @@ pub fn restore_hint(kind: Kind) -> str {
         Kind.GradleBuild => "gradle build",
         Kind.PythonVenv => "recreate the venv and reinstall",
         Kind.XcodeDerived => "build again in Xcode",
+        Kind.PackageCache => "downloads again when needed",
     }
 }
 

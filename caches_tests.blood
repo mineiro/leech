@@ -1,0 +1,49 @@
+namespace leech
+
+fn at_home(root: str, caches: bool) -> Places {
+    let stores = Stores { home: "/h", cargo: "/h/.cargo", gradle: "/h/.gradle" }
+    Places { root: root.clone(), derived: "", xcode: false, stores, caches }
+}
+
+test "caches are listed by flag, without the installed programs beside them" {
+    provide { std.sys.MemFs, Disk.Live } {
+        for dir in [".cargo/registry", ".cargo/bin", ".bun/install/cache", ".bun/install/global", "Library/pnpm/global", "code"] {
+            std.sys.Fs.make_dir_all("/h/$dir")?
+        }
+        let all: Vec<str> = ["/h/.bun/install/cache", "/h/.cargo/registry"]
+        assert found_paths(at_home("/h/code", false)).is_empty()
+        assert found_paths(at_home("/h/code", true)) == all
+        assert found_paths(at_home("/h", true)) == all
+    }
+}
+
+test "a project inside a cache is not counted twice" {
+    provide { std.sys.MemFs, Disk.Live } {
+        std.sys.Fs.make_dir_all("/h/.npm/_npx/1/node_modules")?
+        std.sys.write_text("/h/.npm/_npx/1/package.json", "")?
+        assert found_paths(at_home("/h", true)) == ["/h/.npm/_npx"]
+        assert found_paths(at_home("/h/.npm/_npx/1", true)) == ["/h/.npm/_npx/1/node_modules"]
+    }
+}
+
+test "a pnpm store that projects run from is left out" {
+    provide { std.sys.MemFs, Disk.Live } {
+        std.sys.Fs.make_dir_all("/h/code")?
+        std.sys.Fs.make_dir_all("/h/Library/pnpm/store/v3/files")?
+        std.sys.Fs.make_dir_all("/h/Library/pnpm/store/v10/links")?
+        std.sys.Fs.make_dir_all("/h/Library/pnpm/store/v11/links/react")?
+        assert found_paths(at_home("/h/code", true)) == ["/h/Library/pnpm/store/v10", "/h/Library/pnpm/store/v3"]
+    }
+}
+
+test "a cargo target is only safe while the cargo cache exists" {
+    provide { std.sys.MemFs, Disk.Live } {
+        std.sys.Fs.make_dir_all("/h/code/target")?
+        std.sys.write_text("/h/code/Cargo.toml", "")?
+        assert scan(at_home("/h/code", false)).found[0].risk == Risk.Review
+        std.sys.Fs.make_dir_all("/h/.cargo/registry")?
+        assert scan(at_home("/h/code", false)).found[0].risk == Risk.Safe
+        assert !render(scan(at_home("/h/code", false)), 0).contains("package cache")
+        assert render(scan(at_home("/h/code", true)), 0).contains("package cache")
+    }
+}

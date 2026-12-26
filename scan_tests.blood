@@ -1,12 +1,14 @@
 namespace leech
 
+fn nowhere() -> Stores { Stores { home: "", cargo: "", gradle: "" } }
+
 test "finds a cargo target and leaves a lookalike alone" {
     provide { std.sys.MemFs, Disk.Live } {
         std.sys.Fs.make_dir_all("/w/app/target")?
         std.sys.Fs.make_dir_all("/w/docs/target")?
         std.sys.write_text("/w/app/Cargo.toml", "[package]")?
         std.sys.write_text("/w/app/target/bin", "12345")?
-        let report = scan(Places { root: "/w", derived: "", xcode: false })
+        let report = scan(Places { root: "/w", derived: "", xcode: false, stores: nowhere(), caches: false })
         assert report.found.len() == 1
         assert report.found[0].path == "/w/app/target"
         assert report.found[0].bytes == 5
@@ -46,7 +48,7 @@ test "each folder type needs its manifest" {
         for file in ["web/package.json", "app/build.gradle.kts", "py/uv.lock", "tool/requirements-dev.txt", "js/package.json"] {
             std.sys.write_text("/w/$file", "")?
         }
-        let paths = found_paths(Places { root: "/w", derived: "", xcode: false })
+        let paths = found_paths(Places { root: "/w", derived: "", xcode: false, stores: nowhere(), caches: false })
         assert paths == ["/w/app/build", "/w/py/.venv", "/w/tool/venv", "/w/web/.next"]
     }
 }
@@ -57,9 +59,9 @@ test "DerivedData is found once, by flag or inside the root" {
         std.sys.Fs.make_dir_all("/h/dd/App-abc/Build")?
         std.sys.Fs.make_dir_all("/h/dd/ModuleCache.noindex")?
         let all: Vec<str> = ["/h/dd/App-abc", "/h/dd/ModuleCache.noindex"]
-        assert found_paths(Places { root: "/h/code", derived: "/h/dd", xcode: false }).is_empty()
-        assert found_paths(Places { root: "/h/code", derived: "/h/dd", xcode: true }) == all
-        assert found_paths(Places { root: "/h", derived: "/h/dd", xcode: false }) == all
-        assert found_paths(Places { root: "/h", derived: "/h/dd", xcode: true }) == all
+        assert found_paths(Places { root: "/h/code", derived: "/h/dd", xcode: false, stores: nowhere(), caches: false }).is_empty()
+        assert found_paths(Places { root: "/h/code", derived: "/h/dd", xcode: true, stores: nowhere(), caches: false }) == all
+        assert found_paths(Places { root: "/h", derived: "/h/dd", xcode: false, stores: nowhere(), caches: false }) == all
+        assert found_paths(Places { root: "/h", derived: "/h/dd", xcode: true, stores: nowhere(), caches: false }) == all
     }
 }

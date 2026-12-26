@@ -18,6 +18,7 @@ pub fn haunt(places: Places, extra: Vec<Host>, still: bool)
         lair,
         beast: Beast.new(30.0, 30.0),
         root: places.root.clone(),
+        home: places.stores.home.clone(),
         sniffing: places.root.clone(),
         meter: motion.rest(0.0),
         now: std.sys.Clock.wall().ns,
@@ -46,7 +47,7 @@ fn sniff(mut stage: Stage, mut s: Scan) -> bool needs { std.sys.Clock, Disk } {
         let known = s.report.found.len()
         more = step(mut s)
         if s.report.found.len() > known {
-            stage.lair.hosts.push(folder_host(s.report.found[known], stage.root))
+            stage.lair.hosts.push(folder_host(s.report.found[known], stage.root, stage.home))
             growing = stage.lair.hosts.len() - 1
         }
         if s.report.found.len() > 0 {
@@ -86,7 +87,7 @@ fn sniff_again(mut stage: Stage, mut s: Scan) -> bool needs { std.sys.Clock, Dis
     }
     let found: Vec<Host> = []
     for f in s.report.found {
-        found.push(folder_host(f, stage.root))
+        found.push(folder_host(f, stage.root, stage.home))
     }
     refresh(mut stage.lair, found)
     stage.lair.unreadable = s.report.unreadable

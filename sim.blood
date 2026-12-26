@@ -49,6 +49,7 @@ pub fn runtime_hosts(json: str) -> Vec<Host> fails { std.json.Bad } {
             bytes: r.sizeBytes,
             built: 0,
             risk: Risk.Review,
+            source: "",
             revive: "xcodebuild -downloadPlatform $platform -buildVersion ${r.build}",
             command: rite("xcrun simctl runtime delete", id),
             latched: false,

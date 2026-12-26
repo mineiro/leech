@@ -11,6 +11,8 @@ pub struct Cli {
     pub tui: bool,
     @cli.Command(help: "also look in Xcode's DerivedData")
     pub xcode: bool,
+    @cli.Command(help: "also list package caches, such as Cargo's, npm's and Homebrew's")
+    pub caches: bool,
     @cli.Command(value_name: "FILE", help: "list simulator runtimes from `xcrun simctl runtime list -j` (- reads stdin)")
     pub sim: Option<str>,
     @cli.Command(help: "turn off animation in --tui")
@@ -57,20 +59,20 @@ fn run(c: Cli) needs { std.sys.Clock, std.sys.Env, Disk, std.sys.Poll, std.sys.S
     }
     if c.tui {
         let hosts: Vec<Host> = if c.sim.is_some() { runtime_hosts(runtimes)? } else { [] }
-        return haunt(find_places(c.root ?? "", c.xcode)?, hosts, c.still)?
+        return haunt(find_places(c.root ?? "", c.xcode, c.caches)?, hosts, c.still)?
     }
     if c.sim.is_some() {
         std.sys.Stdio.write_out(render_runtimes(runtimes)?)?
         // On its own, --sim lists only runtimes.
-        if c.root.is_none() && !c.xcode { return }
+        if c.root.is_none() && !c.xcode && !c.caches { return }
     }
-    let places = find_places(c.root ?? "", c.xcode)?
+    let places = find_places(c.root ?? "", c.xcode, c.caches)?
     std.sys.Stdio.write_out(render(scan(places), std.sys.Clock.wall().ns))?
 }
 
 /// Makes `root` absolute, since commands are pasted into some other shell. Empty means
 /// the current folder. Refuses one that can't be read, which would look like a clean scan.
-fn find_places(root: str, xcode: bool) -> Places needs { std.sys.Env, Disk } fails { cli.Usage } {
+priv fn find_places(root: str, xcode: bool, caches: bool) -> Places needs { std.sys.Env, Disk } fails { cli.Usage } {
     let full = root.clone()
     if !root.starts_with("/") {
         let pwd = std.sys.Env.var("PWD") ?? ""
@@ -81,6 +83,22 @@ fn find_places(root: str, xcode: bool) -> Places needs { std.sys.Env, Disk } fai
     if (try Disk.list(full)).is_err() { fail cli.refuse("error: can't read folder '${printable(full)}'") }
     let home = std.sys.Env.var("HOME") ?? ""
     let derived = "$home/Library/Developer/Xcode/DerivedData"
-    if !home.starts_with("/") || !(Disk.exists(derived) ?? false) { derived = "" }
-    Places { root: full, derived, xcode }
+    if !home.starts_with("/") {
+        home = ""
+        derived = ""
+    }
+    if !(Disk.exists(derived) ?? false) { derived = "" }
+    let stores = Stores {
+        home: home.clone(),
+        cargo: store_path("CARGO_HOME", home, ".cargo"),
+        gradle: store_path("GRADLE_USER_HOME", home, ".gradle"),
+    }
+    Places { root: full, derived, xcode, stores, caches }
+}
+
+/// The folder `variable` names if it is absolute, or else `name` in the home folder.
+fn store_path(variable: str, home: str, name: str) -> str needs { std.sys.Env } {
+    let set = std.sys.Env.var(variable) ?? ""
+    if set.starts_with("/") { return if set.len() > 1 && set.ends_with("/") { set[0..set.len() - 1].clone() } else { set } }
+    if home.is_empty() { "" } else { "$home/$name" }
 }

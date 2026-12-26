@@ -9,6 +9,7 @@ fn specimen(risk: Risk) -> Lair {
         bytes: 5,
         built: 100,
         risk,
+        source: "",
         revive: "reinstall",
         command: rite("rm -rf --", "/w/x"),
         latched: false,
@@ -142,4 +143,20 @@ test "a ward does not pass to a neighbour when its host is gone" {
     assert !lair.hosts[0].latched
     refresh(mut lair, [])
     assert lair.cursor == 0 && lair.hosts.is_empty()
+}
+
+test "a cargo target needs y once the cargo cache is latched" {
+    let lair = Lair.new()
+    let target = named("/w/target", 9)
+    target.risk = Risk.Safe
+    target.source = "/h/.cargo"
+    place(mut lair, move target)
+    place(mut lair, named("/h/.cargo/registry", 7))
+    assert dependents(lair, lair.hosts[1]) == 1
+    assert risk_now(lair, lair.hosts[0]) == Risk.Safe
+    lair.hosts[1].latched = true
+    let _ = press(mut lair, Key.Latch)
+    assert lair.warded && !lair.hosts[0].latched
+    let _ = press(mut lair, Key.Confirm)
+    assert lair.hosts[0].latched
 }

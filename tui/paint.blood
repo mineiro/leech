@@ -5,6 +5,7 @@ pub struct Stage {
     pub lair: Lair,
     pub beast: Beast,
     pub root: str,
+    pub home: str,
     /// The folder being searched, or empty once the scan is over.
     pub sniffing: str,
     /// The swallowed total as shown, which rolls towards the real one.
@@ -205,13 +206,17 @@ fn put_host(mut c: Canvas, x: u64, y: u64, right: u64, s: Stage, h: Host, share:
         let color = if here { CREAM } else if old { MUTE } else { DIM }
         let _ = put(mut c, right - 8 - when.len(), y, right, when, color)
     }
-    let safe = h.risk == Risk.Safe
+    let safe = risk_now(s.lair, h) == Risk.Safe
     let _ = put(mut c, right - 6, y, right, if safe { "safe" } else { "review" }, if safe { DIM } else { MUTE })
 }
 
 /// What the leech has to say for itself.
 fn voice(s: Stage) -> str {
-    if s.lair.warded { return "careful. this one may not come back the same." }
+    if s.lair.warded {
+        let n = dependents(s.lair, s.lair.hosts[s.lair.cursor])
+        if n > 0 { return "careful. $n ${if n == 1 { "folder here rebuilds" } else { "folders here rebuild" }} from this." }
+        return "careful. this one may not come back the same."
+    }
     if !s.lair.note.is_empty() { return s.lair.note.clone() }
     let full = swallowed(s.lair)
     if full == 0 {

@@ -18,6 +18,7 @@ blood build -o leech
 ./leech ~/Code          # plain report
 ./leech --tui ~/Code    # interactive
 ./leech --xcode ~/Code  # also look in Xcode's DerivedData
+./leech --caches ~/Code # also list package caches
 ```
 
 | Key | Does |
@@ -30,7 +31,7 @@ blood build -o leech
 | `c` | copy the delete commands |
 | `q` | quit and print the delete commands |
 
-`./leech --help` lists every option. `--still` turns off the animation, and `--xcode` works with `--tui` too.
+`./leech --help` lists every option. `--still` turns off the animation, and `--xcode` and `--caches` work with `--tui` too.
 
 On a Mac, `leech` can also list simulator runtimes:
 
@@ -52,10 +53,21 @@ xcrun simctl runtime list -j > runtimes.json
 | `build` | `build.gradle` or `build.gradle.kts` | safe |
 | `.venv`, `venv` | `pyproject.toml`, `uv.lock`, `Pipfile` or `requirements*.txt` | review |
 | each folder in Xcode's `DerivedData` | | review |
+| package caches | | review |
 
 `DerivedData` is only searched with `--xcode`, or when it is inside the folder you scan. Quit Xcode before deleting from it.
 
-`safe` folders rebuild from sources cached on your machine. `review` ones may need the network or come back with different versions.
+`--caches` lists these if they exist:
+
+- Cargo's `registry` and `git`, and Gradle's `caches`
+- `~/.npm/_cacache` and `~/.npm/_npx`
+- `~/.bun/install/cache` and `~/.yarn/berry/cache`
+- each version in `~/Library/pnpm/store`, unless projects run straight from it
+- `~/.cache/uv`, `~/Library/Caches/pip` and `~/Library/Caches/Homebrew`
+
+Only `CARGO_HOME` and `GRADLE_USER_HOME` are followed. Other caches you have moved are not found.
+
+`safe` folders rebuild from sources cached on your machine. `review` ones may need the network or come back with different versions. `target` and Gradle's `build` become `review` when their package cache is missing, or once you latch it.
 
 Sizes are file lengths. Hard links are counted once, but sparse files and APFS clones are overcounted, so deleting can free less than shown.
 
@@ -67,6 +79,7 @@ Age is the time since the newest file in the folder, or the folder itself, was m
 |---|---|
 | `main.blood` | command line |
 | `rules.blood` | which folders count, and their risk |
+| `caches.blood` | where package caches are |
 | `disk.blood` | the only file access, which cannot write or delete |
 | `scan.blood` | the disk scan |
 | `sim.blood` | simulator runtimes |

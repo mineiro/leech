@@ -6,6 +6,9 @@ pub struct Finding {
     pub bytes: u64,
     /// When anything in it last changed, in Unix nanoseconds, or 0 if unknown.
     pub built: i64,
+    pub risk: Risk,
+    /// The package manager's folder it rebuilds from, or empty.
+    pub source: str,
 }
 
 pub struct Report { pub found: Vec<Finding>, pub unreadable: u64 }
@@ -18,6 +21,9 @@ pub struct Scan {
     pub at: str,
     /// Xcode's DerivedData folder, whose every subfolder is a finding.
     derived: str,
+    /// Package caches, which are findings of their own and not searched.
+    caches: Vec<str>,
+    stores: Stores,
     todo: Vec<str>,
     queue: Vec<Finding>,
     next: u64,
@@ -32,20 +38,36 @@ pub struct Places {
     pub derived: str,
     /// Look in `derived` even when it is outside `root`.
     pub xcode: bool,
+    pub stores: Stores,
+    /// Also report the package caches.
+    pub caches: bool,
 }
 
-pub fn Scan.new(places: Places) -> Scan {
+pub fn Scan.new(places: Places) -> Scan needs { Disk } {
     let todo: Vec<str> = []
     let root = places.root.clone()
     let inside = root == "/" || places.derived == root || places.derived.starts_with("$root/")
     if places.xcode && !places.derived.is_empty() && !inside { todo.push(places.derived.clone()) }
     todo.push(root.clone())
+    let caches: Vec<str> = []
+    // Measured first, so a file hard-linked into a project is charged to the cache:
+    // deleting the project's copy alone frees nothing.
+    let queue: Vec<Finding> = []
+    if places.caches {
+        for path in find_caches(places.stores) {
+            if root == path || root.starts_with("$path/") { continue }
+            queue.push(Finding { path: path.clone(), kind: Kind.PackageCache, bytes: 0, built: 0, risk: risk(Kind.PackageCache), source: "" })
+            caches.push(path.clone())
+        }
+    }
     Scan {
         report: Report { found: [], unreadable: 0 },
         at: root.clone(),
         derived: places.derived.clone(),
+        caches,
+        stores: places.stores.clone(),
         todo,
-        queue: [],
+        queue,
         next: 0,
         sizing: [],
         seen: Set.new(),
@@ -68,13 +90,12 @@ pub fn step(mut s: Scan) -> bool needs { Disk } {
         return true
     }
     if s.next < s.queue.len() {
-        let path = s.queue[s.next].path.clone()
-        let kind = s.queue[s.next].kind
+        let f = s.queue[s.next].clone()
         s.next += 1
-        s.sizing.push(path.clone())
+        s.sizing.push(f.path.clone())
         // Installers can give files old dates, but the folder itself keeps the real one.
-        let built = try { Disk.lstat(path)?.modified.ns } catch { std.sys.IoError { .. } => 0 }
-        s.report.found.push(Finding { path: move path, kind, bytes: 0, built })
+        f.built = try { Disk.lstat(f.path)?.modified.ns } catch { std.sys.IoError { .. } => 0 }
+        s.report.found.push(move f)
         return true
     }
     s.queue.clear()
@@ -95,13 +116,14 @@ fn search_dir(mut s: Scan, dir: str) needs { Disk } {
     for e in entries {
         if e.kind != std.sys.FileKind.Dir || e.name == ".git" { continue }
         let path = std.path.join(dir, e.name)
-        if dir == s.derived {
-            s.queue.push(Finding { path: move path, kind: Kind.XcodeDerived, bytes: 0, built: 0 })
-        } else if classify(e.name, entries.view_of()) is .Some(kind) {
-            s.queue.push(Finding { path: move path, kind, bytes: 0, built: 0 })
-        } else {
+        if s.caches.contains(path) { continue }
+        let kind: Option<Kind> = if dir == s.derived { .Some(Kind.XcodeDerived) } else { classify(e.name, entries.view_of()) }
+        let .Some(k) = kind else {
             s.todo.push(move path)
+            continue
         }
+        let danger = if lost_source(k, s.stores) { Risk.Review } else { risk(k) }
+        s.queue.push(Finding { path: move path, kind: k, bytes: 0, built: 0, risk: danger, source: source_of(k, s.stores) })
     }
 }
 
@@ -156,11 +178,23 @@ pub fn age(built: i64, now: i64) -> str {
 pub fn render(report: Report, now: i64) -> str {
     let out = ""
     let total: u64 = 0
+    let shared = false
     for f in report.found {
         total += f.bytes
-        let tag = if risk(f.kind) == Risk.Safe { "safe" } else { "review" }
+        let tag = if f.risk == Risk.Safe { "safe" } else { "review" }
+        if f.risk == Risk.Safe {
+            for cache in report.found {
+                if rebuilds_from(f.source, cache.path) { shared = true }
+            }
+        }
         out.push("${f.bytes / 1000000} MB\t${age(f.built, now)}\t$tag\t${f.path}\t(restore: ${restore_hint(f.kind)})\n")
     }
     out.push("total ${total / 1000000} MB (apparent size), ${report.unreadable} unreadable\n")
+    if shared { out.push("safe folders need the network too if you delete the package cache they rebuild from\n") }
     out
+}
+
+/// Whether `path` is one of the caches inside `source`.
+pub fn rebuilds_from(source: str, path: str) -> bool {
+    !source.is_empty() && path.starts_with("$source/")
 }
