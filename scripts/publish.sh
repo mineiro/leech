@@ -59,7 +59,6 @@ cat > "$dir/leech.rb" <<EOF
 class Leech < Formula
   desc "Find rebuildable build folders and print the commands to delete them"
   homepage "https://github.com/$repo"
-  version "$version"
   license "MIT"
 
   depends_on macos: :sequoia
