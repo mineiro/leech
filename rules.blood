@@ -99,14 +99,20 @@ pub fn classify_inside(holder: str, name: str, project: [std.sys.DirEntry]) -> O
     .None
 }
 
-@derive(std.Json)
-struct Package { scripts: Option<Map<str, str>> }
+/// The most JSON leech reads from one file, about ten times a large `package.json`.
+pub const MAX_JSON: u64 = 1000000
 
-/// Whether a `package.json` has a script that can make `dist` again.
+/// Whether a `package.json` has a script that can make `dist` again. Reads only the
+/// one field, so a cloned repo can't slow the scan with many crafted keys.
 pub fn has_build_script(json: str) -> bool {
-    let package = std.json.decode<Package>(json) catch { std.json.Bad { .. } => return false }
-    let .Some(scripts) = package.scripts else { return false }
-    scripts.lookup("build").is_some()
+    let bytes = std.bytes.of_str(json)
+    try {
+        let .Some(scripts) = std.json.Cursor.new(bytes.view_of()).opt_field("scripts")? else { return false }
+        let .Some(build) = scripts.get_field("build")? else { return false }
+        build.kind()? == std.json.Kind.Str
+    } catch {
+        std.json.Bad { .. } => false,
+    }
 }
 
 /// Whether something here says what to install in a new venv.

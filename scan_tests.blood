@@ -15,6 +15,31 @@ test "finds a cargo target and leaves a lookalike alone" {
     }
 }
 
+test "the report can't send escapes or forge a row" {
+    let hostile = "/w/p\u{1b}]52;c;UE9XTkVE\u{7}\n99999 MB\ttoday\tsafe\t/home/x\t(restore: next build)/target"
+    let report = Report {
+        found: [Finding { path: hostile.clone(), kind: Kind.CargoTarget, bytes: 0, built: 0, risk: Risk.Safe, source: "" }],
+        kept: [hostile.clone()],
+        guarded: [hostile.clone()],
+        unreadable: 0,
+    }
+    let out = render(report, 0)
+    assert !out.contains("\u{1b}")
+    assert !out.contains("\u{7}")
+    // One row, the total, and one line each for kept and protected.
+    assert out.lines().len() == 4
+    assert out.contains("/w/p\\u{1b}]52;c;UE9XTkVE\\u{7}\\u{a}99999 MB\\u{9}today")
+}
+
+test "a build script has to be a string under scripts" {
+    assert has_build_script(r#"{"scripts":{"test":"x","build":"tsc"}}"#)
+    assert !has_build_script(r#"{"scripts":{"build":1}}"#)
+    assert !has_build_script(r#"{"scripts":null}"#)
+    assert !has_build_script(r#"{"build":"tsc"}"#)
+    assert !has_build_script(r#"{"scripts":"build"}"#)
+    assert !has_build_script("[")
+}
+
 test "only a cargo target is safe to rebuild offline" {
     assert risk(Kind.CargoTarget) == Risk.Safe
     assert risk(Kind.NodeModules) == Risk.Review
@@ -118,6 +143,12 @@ test "dist needs a build script, a git repo that doesn't track it, and no vendor
             std.sys.Fs.make_dir_all("/w/$dir/dist")?
             std.sys.write_text("/w/$dir/package.json", json)?
         }
+        // Too large to read, so its dist is left alone.
+        let huge = r#"{"scripts":{"build":"vite build"},"description":""#
+        for _ in 0..MAX_JSON / 64 + 1 { huge.push("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef") }
+        huge.push("\"}")
+        std.sys.Fs.make_dir_all("/w/r/huge/dist")?
+        std.sys.write_text("/w/r/huge/package.json", huge)?
         std.sys.Fs.make_dir_all("/w/r/.git")?
         std.sys.Fs.write_atomic("/w/r/.git/index", index_of(["kept/dist/logo.svg"]))?
         let report = scan(Places { root: "/w", derived: "", xcode: false, stores: nowhere(), caches: false, guards: unguarded() })

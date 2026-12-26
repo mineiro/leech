@@ -1,8 +1,40 @@
 namespace leech
 
-/// A git working copy and the files it tracks, relative to `root`. `tracked` is `None`
-/// when that could not be worked out.
+/// A git working copy and the files it tracks, relative to `root` and passed through
+/// `fold`. `tracked` is `None` when that could not be worked out.
 pub struct Repo { pub root: str, tracked: Option<Vec<str>> }
+
+pub fn Repo.new(root: str, tracked: Option<Vec<str>>) -> Repo {
+    let folded: Option<Vec<str>> = match tracked {
+        .None => .None,
+        .Some(files) => {
+            let out: Vec<str> = []
+            for f in files { out.push(fold(f)) }
+            .Some(out)
+        },
+    }
+    Repo { root: root.clone(), tracked: folded }
+}
+
+/// `s` the way names are compared with git's index: ASCII in lower case, other characters
+/// left out, and so is a letter an accent follows. Mac disks ignore case, and may store
+/// `é` as one character or as `e` and an accent, while git keeps whichever it was told.
+/// Two different names can fold the same, which only leaves out a folder git doesn't track.
+pub fn fold(s: str) -> str {
+    let out = ""
+    let after_letter = false
+    for c in s.chars() {
+        if c < 128 {
+            let b = std.text.ascii_lower(c.to_u8())
+            std.text.push_scalar(mut out, b.to_u32())
+            after_letter = b >= 'a' && b <= 'z'
+        } else {
+            if c >= 0x300 && c <= 0x36f && after_letter { out = out[0..out.len() - 1].clone() }
+            after_letter = false
+        }
+    }
+    out
+}
 
 /// The repo `dir` is in, or `None`. `known` holds the ones read before.
 pub fn repo_of(mut known: Vec<Repo>, dir: str) -> Option<u64> needs { Disk } {
@@ -13,7 +45,7 @@ pub fn repo_of(mut known: Vec<Repo>, dir: str) -> Option<u64> needs { Disk } {
         }
         // Not being able to look counts as a repo that can't be read.
         if Disk.exists(std.path.join(at, ".git")) ?? true {
-            known.push(Repo { root: at.clone(), tracked: read_index(at) })
+            known.push(Repo.new(at, read_index(at)))
             return .Some(known.len() - 1)
         }
         if at == "/" || at.is_empty() { return .None }
@@ -25,7 +57,7 @@ pub fn repo_of(mut known: Vec<Repo>, dir: str) -> Option<u64> needs { Disk } {
 pub fn may_track(repo: Repo, path: str) -> bool {
     let .Some(files) = repo.tracked else { return true }
     let from = if repo.root == "/" { 1 } else { repo.root.len() + 1 }
-    let below = path[from..path.len()].clone()
+    let below = fold(path[from..path.len()])
     let inside = "$below/"
     for f in files {
         // A submodule is one entry with no slash. A sparse checkout ends whole folders in one.

@@ -349,7 +349,7 @@ pub fn paint(s: Stage, cols: u64, rows: u64) -> Canvas {
         put_detail(mut c, list, foot, "path", keep_end(printable(s.lair.hosts[i].name), wide))
         put_detail(mut c, list, foot + 1, "restore", keep_start(printable(s.lair.hosts[i].revive), wide))
         let command = s.lair.hosts[i].command.clone()
-        let shown_command = if command.is_empty() { "unprintable name, remove it by hand" } else { command }
+        let shown_command = if command.is_empty() { "no safe command for this name, remove it by hand" } else { command }
         put_detail(mut c, list, foot + 2, "delete", keep_start(shown_command, wide))
     }
     let said = put(mut c, 3, foot + 4, right, if s.lair.help { "" } else { voice(s) }, MUTE)

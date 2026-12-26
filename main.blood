@@ -27,7 +27,7 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, Disk, std.sys.Poll, std.
         provide { std.tasks.PoolTasks } { run(c)? }
         0
     } catch {
-        std.sys.IoError { path, kind } => complain("$path: $kind"),
+        std.sys.IoError { path, kind } => complain("${printable(path)}: $kind"),
         std.Malformed { .. } => complain("the --sim input is not text"),
         std.json.Bad { .. } => complain("the --sim input is not JSON from `xcrun simctl runtime list -j`"),
         u => cli.report(move u),
@@ -53,8 +53,11 @@ fn run(c: Cli) needs { std.sys.Clock, std.sys.Env, Disk, std.sys.Poll, std.sys.S
     let runtimes = match c.sim {
         .None => "",
         .Some(file) => if file == "-" {
-            std.sys.Stdio.read_all_bytes(1000000)?.to_str()?
+            std.sys.Stdio.read_all_bytes(MAX_JSON)?.to_str()?
         } else {
+            if Disk.lstat(Disk.resolve(file)?)?.len > MAX_JSON {
+                fail cli.refuse("error: '${printable(file)}' is too large to be from `xcrun simctl runtime list -j`")
+            }
             Disk.read_text(file)?
         },
     }

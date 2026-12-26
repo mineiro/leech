@@ -30,12 +30,28 @@ test "an index reads back, and a damaged one is refused" {
 }
 
 test "only folders git may track are held back" {
-    let repo = Repo { root: "/w", tracked: .Some(["app/target/keep.rs", "sub/target", "sparse/", "x/target-notes"]) }
+    let repo = Repo.new("/w", .Some(["app/target/keep.rs", "sub/target", "sparse/", "x/target-notes"]))
     assert may_track(repo, "/w/app/target")
     assert may_track(repo, "/w/sub/target")
     assert may_track(repo, "/w/sparse/target")
     assert !may_track(repo, "/w/x/target")
-    assert may_track(Repo { root: "/w", tracked: .None }, "/w/x/target")
+    assert may_track(Repo.new("/w", .None), "/w/x/target")
+}
+
+test "a tracked folder is held back whatever its case or accents on disk" {
+    let repo = Repo.new("/w", .Some(["App/Dist/keep.js", "caf\u{e9}/dist/keep.js", "cafe\u{301}2/dist/keep.js"]))
+    assert may_track(repo, "/w/app/dist")
+    assert may_track(repo, "/w/APP/DIST")
+    assert may_track(repo, "/w/cafe\u{301}/dist")
+    assert may_track(repo, "/w/caf\u{e9}2/dist")
+    assert !may_track(repo, "/w/cafe/dist")
+    assert !may_track(repo, "/w/other/dist")
+}
+
+test "folding keeps ASCII apart and drops what a Mac may spell two ways" {
+    assert fold("Src/Target") == "src/target"
+    assert fold("caf\u{e9}") == fold("cafe\u{301}")
+    assert fold("cafe") != fold("caf\u{e9}")
 }
 
 test "tracked folders, unreadable repos and nested repos are left out" {

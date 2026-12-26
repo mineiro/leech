@@ -200,7 +200,14 @@ fn search_dir(mut s: Scan, dir: str, reading: Reading) needs { Disk } {
 /// a vendored package, it may have come that way.
 fn makes_dist(mut s: Scan, dir: str) -> bool needs { Disk } {
     if "$dir/".contains("/vendor/") || repo_of(mut s.repos, dir).is_none() { return false }
-    let json = Disk.read_text(std.path.join(dir, "package.json")) catch {
+    let file = std.path.join(dir, "package.json")
+    // Not a link, and not so large that reading it would stall the scan.
+    let small = try {
+        let st = Disk.lstat(file)?
+        st.kind == std.sys.FileKind.File && st.len <= MAX_JSON
+    } catch { std.sys.IoError { .. } => false }
+    if !small { return false }
+    let json = Disk.read_text(file) catch {
         std.sys.IoError { .. } => return false,
         std.Malformed { .. } => return false,
     }
@@ -295,14 +302,14 @@ pub fn render(report: Report, now: i64) -> str {
                 if rebuilds_from(f.source, cache.path) { shared = true }
             }
         }
-        out.push("${f.bytes / 1000000} MB\t${age(f.built, now)}\t$tag\t${f.path}\t(restore: ${restore_hint(f.kind)})\n")
+        out.push("${f.bytes / 1000000} MB\t${age(f.built, now)}\t$tag\t${escaped(f.path)}\t(restore: ${restore_hint(f.kind)})\n")
     }
     out.push("total ${total / 1000000} MB (apparent size), ${report.unreadable} unreadable\n")
     for path in report.kept {
-        out.push("left out, git may track files in it: $path\n")
+        out.push("left out, git may track files in it: ${escaped(path)}\n")
     }
     for path in report.guarded {
-        out.push("protected: $path\n")
+        out.push("protected: ${escaped(path)}\n")
     }
     if shared { out.push("safe folders need the network too if you delete the package cache they rebuild from\n") }
     out

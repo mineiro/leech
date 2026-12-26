@@ -35,6 +35,8 @@ pub struct Lair {
     pub filter: str,
     /// Letters go to the filter instead of being commands.
     pub typing: bool,
+    /// Between the marks a terminal puts around pasted text, which is never a command.
+    pub pasting: bool,
     pub help: bool,
     /// The names latched before each change, for undo.
     pub past: Vec<Vec<str>>,
@@ -59,6 +61,7 @@ pub fn Lair.new() -> Lair {
         anchor: "",
         filter: "",
         typing: false,
+        pasting: false,
         help: false,
         past: [],
         top: 0,
@@ -92,6 +95,9 @@ pub enum Key {
     Esc,
     Back,
     Quit,
+    /// The marks around pasted text, once bracketed paste is on.
+    PasteStart,
+    PasteEnd,
     Other,
 }
 
@@ -99,6 +105,16 @@ pub fn press(mut lair: Lair, key: Key) -> Deed {
     lair.touched = true
     lair.note = ""
     if key == Key.Quit { return Deed.Leave }
+    if key == Key.PasteStart || key == Key.PasteEnd {
+        lair.pasting = key == Key.PasteStart
+        return Deed.Stay
+    }
+    // Pasted text can only be typed into the filter.
+    if lair.pasting {
+        if lair.typing && key is .Char(c) { std.text.push_scalar(mut lair.filter, c) }
+        snap(mut lair)
+        return Deed.Stay
+    }
     if lair.help {
         lair.help = false
         return Deed.Stay
@@ -416,6 +432,10 @@ fn escape_key(numbers: [u8], last: u8) -> Key {
     if last == 'B' { return if shift { Key.GrowDown } else { Key.Down } }
     if last == 'H' { return Key.Home }
     if last == 'F' { return Key.End }
+    if last == '~' && numbers.len() == 3 && numbers[0] == '2' && numbers[1] == '0' {
+        if numbers[2] == '0' { return Key.PasteStart }
+        if numbers[2] == '1' { return Key.PasteEnd }
+    }
     if last != '~' || numbers.len() != 1 { return Key.Other }
     let n = numbers[0]
     if n == '1' || n == '7' {
@@ -431,16 +451,62 @@ fn escape_key(numbers: [u8], last: u8) -> Key {
     }
 }
 
-/// False for control and direction-override characters, which could forge what
-/// the screen shows or what a pasted command does.
+/// False for control, direction and invisible characters, which could forge what the
+/// screen shows or what a pasted command does, or make two names look the same.
+/// Combining accents stay: a Mac may store `é` as `e` and one.
 fn is_plain(c: u32) -> bool {
-    !(c < 32 || (c >= 127 && c < 160) || (c >= 8234 && c <= 8238) || (c >= 8294 && c <= 8297))
+    if c < 0x20 || (c >= 0x7f && c < 0xa0) { return false }
+    if c < 0xad { return true }
+    !(c == 0xad || c == 0x34f || c == 0x61c || c == 0x115f || c == 0x1160 || c == 0x17b4 || c == 0x17b5
+        || (c >= 0x180b && c <= 0x180f)
+        || (c >= 0x200b && c <= 0x200f)
+        || (c >= 0x2028 && c <= 0x202e)
+        || (c >= 0x2060 && c <= 0x206f)
+        || c == 0x3164
+        || (c >= 0xfe00 && c <= 0xfe0f)
+        || c == 0xfeff || c == 0xffa0
+        || (c >= 0xfff9 && c <= 0xfffb)
+        || (c >= 0x1d173 && c <= 0x1d17a)
+        || (c >= 0xe0000 && c <= 0xe0fff))
 }
 
 pub fn printable(s: str) -> str {
     let out = ""
     for c in s.chars() {
         std.text.push_scalar(mut out, if is_plain(c) { c } else { 63 })
+    }
+    out
+}
+
+/// `s` with each character that isn't plain written as `\u{1b}`, and `\` as `\\`, so
+/// what is shown can't be mistaken for another name and holds no shell wildcard.
+pub fn escaped(s: str) -> str {
+    let out = ""
+    for c in s.chars() {
+        if c == 92 {
+            out.push("\\\\")
+        } else if is_plain(c) {
+            std.text.push_scalar(mut out, c)
+        } else {
+            out.push("\\u{${hex(c.to_u64())}}")
+        }
+    }
+    out
+}
+
+fn hex(n: u64) -> str {
+    let digits = "0123456789abcdef"
+    let out = ""
+    let shift: u64 = 60
+    let started = false
+    loop {
+        let d = (n >> shift) & 15
+        if d != 0 || started || shift == 0 {
+            started = true
+            std.text.push_scalar(mut out, digits.byte(d).to_u32())
+        }
+        if shift == 0 { break }
+        shift -= 4
     }
     out
 }

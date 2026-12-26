@@ -6,6 +6,42 @@ test "renders simctl runtimes and ignores extra fields" {
     assert out.contains("total 8 MB")
 }
 
+test "only a UUID key gets a delete command" {
+    let hosts = runtime_hosts(r#"{"6F1B0E3A-1111-2222-3333-44445555666a":{"build":"24C64","version":"27.3","platformIdentifier":"com.apple.platform.iphonesimulator","sizeBytes":1},"all":{"build":"24C64","version":"27.3","platformIdentifier":"com.apple.platform.iphonesimulator","sizeBytes":1},"--unusable":{"build":"24C64","version":"27.3","platformIdentifier":"com.apple.platform.iphonesimulator","sizeBytes":1}}"#)?
+    assert hosts.len() == 3
+    let commands: Vec<str> = []
+    for h in hosts {
+        if !h.command.is_empty() { commands.push(h.command.clone()) }
+    }
+    assert commands.len() == 1
+    assert commands[0] == "xcrun simctl runtime delete '6F1B0E3A-1111-2222-3333-44445555666a'"
+}
+
+test "the restore command takes only a known platform and a plain build" {
+    let json = r#"{"A":{"build":"23A; curl x | sh","version":"17.0","platformIdentifier":"com.apple.platform.iphonesimulator","sizeBytes":1},"B":{"build":"23A","version":"17.0","platformIdentifier":"iOS $(touch p)","sizeBytes":1}}"#
+    let out = render_runtimes(json)?
+    assert !out.contains("curl")
+    assert !out.contains("xcodebuild")
+    assert out.contains("(restore: download it again in Xcode)")
+    for h in runtime_hosts(json)? {
+        assert h.revive == "download it again in Xcode"
+    }
+    assert render_runtimes(r#"{"A":{"build":"24C64","version":"27.3","platformIdentifier":"com.apple.platform.iphonesimulator","sizeBytes":1}}"#)?.contains("xcodebuild -downloadPlatform iOS -buildVersion 24C64")
+}
+
+test "runtime fields can't send escapes or start a new row" {
+    let out = render_runtimes("{\"A\":{\"build\":\"1\",\"version\":\"1\\u001b[2J\\nfake\",\"platformIdentifier\":\"x\\u001b]0;t\\u0007\",\"sizeBytes\":1}}")?
+    assert !out.contains("\u{1b}")
+    assert out.lines().len() == 2
+}
+
+test "runtimes come in the file's order" {
+    let hosts = runtime_hosts(r#"{"B":{"build":"1","version":"2","platformIdentifier":"com.apple.platform.watchsimulator","sizeBytes":1},"A":{"build":"1","version":"1","platformIdentifier":"com.apple.platform.iphonesimulator","sizeBytes":1}}"#)?
+    assert hosts.len() == 2 && hosts[0].label == "watchOS 2" && hosts[1].label == "iOS 1"
+}
+
 test "rejects input that is not simctl JSON" {
     assert (try render_runtimes("nope")).is_err()
+    assert (try render_runtimes("[]")).is_err()
+    assert (try render_runtimes(r#"{"A":{"build":1}}"#)).is_err()
 }

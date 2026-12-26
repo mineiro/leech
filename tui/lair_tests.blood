@@ -25,6 +25,24 @@ test "rites quote hostile paths and refuse control characters" {
     assert rite("rm -rf --", "/a\nrm -rf ~") == ""
 }
 
+test "rites refuse invisible characters but keep combining accents" {
+    assert rite("rm -rf --", "/client-w\u{200b}ork") == ""
+    assert rite("rm -rf --", "/a\u{feff}b") == ""
+    assert rite("rm -rf --", "/a\u{2028}b") == ""
+    assert rite("rm -rf --", "/a\u{e0041}b") == ""
+    assert rite("rm -rf --", "/cafe\u{301}") == "rm -rf -- '/cafe\u{301}'"
+    assert printable("/client-w\u{200b}ork") == "/client-w?ork"
+}
+
+test "escaped names show what is there and hold no wildcard" {
+    assert escaped("/a b/caf\u{e9}") == "/a b/caf\u{e9}"
+    assert escaped("/p\u{1b}]52;c;x\u{7}") == "/p\\u{1b}]52;c;x\\u{7}"
+    assert escaped("/a\nb") == "/a\\u{a}b"
+    assert escaped("/w\u{200b}x") == "/w\\u{200b}x"
+    // A real backslash can't pass for an escape.
+    assert escaped("/a\\u{1b}") == "/a\\\\u{1b}"
+}
+
 test "a growing host rises past the cursor without stealing it" {
     let lair = specimen(Risk.Safe)
     let small = lair.hosts[0].clone()
@@ -167,6 +185,22 @@ fn taken(lair: Lair) -> str {
         if h.latched { out.push(h.name[3..4]) }
     }
     out
+}
+
+test "pasted text presses no keys, even split across reads" {
+    let lair = pack()
+    feed(mut lair, "\u{1b}[200~a q")
+    feed(mut lair, "c\u{1b}[B\u{1b}[201~")
+    assert taken(lair) == "" && lair.cursor == 0 && !lair.pasting
+    // Keys work again after the paste.
+    feed(mut lair, " ")
+    assert taken(lair) == "a"
+}
+
+test "a paste goes into the filter while it is being typed" {
+    let lair = pack()
+    feed(mut lair, "/\u{1b}[200~app-c\nq\u{1b}[201~")
+    assert lair.filter == "app-cq" && lair.typing
 }
 
 test "space latches any host and moves on" {
