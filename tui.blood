@@ -4,40 +4,14 @@ const FRAME_NS: u64 = 33000000
 /// How long to read folders before drawing the next frame.
 const SCAN_NS: u64 = 24000000
 
-/// `--tui [ROOT] [--xcode] [--sim FILE] [--still]`: scan while showing it, then browse until `q`.
-pub fn haunt(args: [str])
+/// Scans `places` while showing them, along with `extra`, then browses until `q`.
+pub fn haunt(places: Places, extra: Vec<Host>, still: bool)
     needs { std.sys.Clock, std.sys.Env, Disk, std.sys.Poll, std.sys.Stdio, std.sys.Tty }
-    fails { std.sys.IoError, std.Malformed, std.json.Bad } {
-    let root = ""
-    let xcode = false
-    let sim = ""
-    let still = false
-    loop (i: u64 = 1) {
-        if i >= args.len() { break }
-        if args[i] == "--sim" && i + 1 < args.len() {
-            sim = args[i + 1].clone()
-            continue(i + 2)
-        }
-        if args[i] == "--still" {
-            still = true
-        } else if args[i] == "--xcode" {
-            xcode = true
-        } else {
-            root = args[i].clone()
-        }
-        continue(i + 1)
-    }
-    let .Some(places) = find_places(root, xcode) else {
-        std.sys.Stdio.eprintln(NO_PWD)
-        return
-    }
-
+    fails { cli.Usage, std.sys.IoError } {
     let lair = Lair.new()
-    if !sim.is_empty() {
-        for h in runtime_hosts(Disk.read_text(sim)?)? {
-            lair.hosts.push(h.clone())
-            let _ = settle_host(mut lair, lair.hosts.len() - 1)
-        }
+    for h in extra {
+        lair.hosts.push(h.clone())
+        let _ = settle_host(mut lair, lair.hosts.len() - 1)
     }
     let depth = std.sys.Env.var("COLORTERM") ?? ""
     let truecolor = depth == "truecolor" || depth == "24bit"
@@ -96,14 +70,16 @@ pub struct Look { pub still: bool, pub truecolor: bool }
 /// The interactive loop. The terminal is restored on every way out.
 fn dwell(mut stage: Stage, places: Places, look: Look)
     needs { std.sys.Clock, Disk, std.sys.Poll, std.sys.Stdio, std.sys.Tty }
-    fails { std.sys.IoError } {
+    fails { cli.Usage, std.sys.IoError } {
     let stdin: std.os.Fd = std.os.from_raw(0i32)
     defer { let _ = std.os.into_raw(move stdin) }
     let stdout: std.os.Fd = std.os.from_raw(1i32)
     defer { let _ = std.os.into_raw(move stdout) }
 
-    // Fails here, before touching the screen, when stdout is not a terminal.
-    let _ = std.sys.Tty.winsize(stdout)?
+    // Checked before touching the screen.
+    if (try std.sys.Tty.winsize(stdout)).is_err() || (try std.sys.Tty.winsize(stdin)).is_err() {
+        fail cli.refuse("error: --tui needs a terminal")
+    }
     let poll = std.sys.Poll.open()?
     defer { let _ = try std.sys.Poll.close(mut poll) }
     std.sys.Poll.register_fd(mut poll, stdin.borrow(), std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))?

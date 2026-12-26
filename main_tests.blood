@@ -1,0 +1,21 @@
+namespace leech
+
+fn refusal(args: Vec<str>) -> str {
+    try { let _ = read_args(args)?; "" } catch { cli.Usage { message, .. } => message.clone() }
+}
+
+test "flags work in any order" {
+    let c = read_args(["--xcode", "/w", "--sim", "f.json", "--tui", "--still"])?
+    assert c.root == .Some("/w")
+    assert c.sim == .Some("f.json")
+    assert c.tui && c.xcode && c.still
+}
+
+test "bad input is refused, not scanned" {
+    assert refusal(["--xcod"]).contains("--xcod")
+    assert !refusal(["a", "b"]).is_empty()
+    assert !refusal(["--sim"]).is_empty()
+    assert refusal(["--still"]).contains("--tui")
+    assert refusal(["--tui", "--sim", "-"]).contains("keyboard")
+    assert refusal(["."]) == ""
+}

@@ -29,12 +29,12 @@ blood build -o leech
 | `c` | copy the delete commands |
 | `q` | quit and print the delete commands |
 
-`--still` turns off the animation, and `--xcode` works with `--tui` too.
+`./leech --help` lists every option. `--still` turns off the animation, and `--xcode` works with `--tui` too.
 
 On a Mac, `leech` can also list simulator runtimes:
 
 ```sh
-xcrun simctl runtime list -j | ./leech --sim
+xcrun simctl runtime list -j | ./leech --sim -
 
 xcrun simctl runtime list -j > runtimes.json
 ./leech --tui ~/Code --sim runtimes.json

@@ -1,45 +1,86 @@
 namespace leech
 
+const VERSION: str = "0.1.0"
+
+/// Finds build folders you can rebuild and the commands to delete them. Never deletes.
+@derive(cli.Command)
+pub struct Cli {
+    @cli.Command(positional: true, value_name: "ROOT", help: "folder to scan (default: the current one)")
+    pub root: Option<str>,
+    @cli.Command(help: "browse and pick folders interactively")
+    pub tui: bool,
+    @cli.Command(help: "also look in Xcode's DerivedData")
+    pub xcode: bool,
+    @cli.Command(value_name: "FILE", help: "list simulator runtimes from `xcrun simctl runtime list -j` (- reads stdin)")
+    pub sim: Option<str>,
+    @cli.Command(help: "turn off animation in --tui")
+    pub still: bool,
+}
+
 /// Never deletes: `needs` names only `Disk` for files, which cannot write or delete, and
 /// `caps` in `package.blood` rules out running other programs.
-pub fn main() needs { std.sys.Clock, std.sys.Env, Disk, std.sys.Poll, std.sys.Stdio, std.sys.Tty }
-    fails { std.sys.IoError, std.Malformed, std.json.Bad } {
-    let args = std.os.args()
-    if args.len() > 0 && args[0] == "--tui" {
-        haunt(args.view_of())?
-        return
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, Disk, std.sys.Poll, std.sys.Stdio, std.sys.Tty } {
+    try {
+        run(read_args(std.os.args())?)?
+        0
+    } catch {
+        std.sys.IoError { path, kind } => complain("$path: $kind"),
+        std.Malformed { .. } => complain("the --sim input is not text"),
+        std.json.Bad { .. } => complain("the --sim input is not JSON from `xcrun simctl runtime list -j`"),
+        u => cli.report(move u),
     }
-    if args.len() > 0 && args[0] == "--sim" {
-        let input = std.sys.Stdio.read_all_bytes(1000000)?.to_str()?
-        std.sys.Stdio.write_out(render_runtimes(input))?
-        return
+}
+
+fn complain(what: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("leech: $what")
+    1
+}
+
+pub fn read_args(args: Vec<str>) -> Cli fails { cli.Usage } {
+    let c = cli.parse_versioned<Cli>("leech", VERSION, args)?
+    if c.still && !c.tui { fail cli.refuse("error: --still only works with --tui") }
+    if c.tui && (c.sim ?? "") == "-" {
+        fail cli.refuse("error: --tui reads the keyboard, so give --sim a file instead of -")
     }
-    let root = ""
-    let xcode = false
-    for arg in args {
-        if arg == "--xcode" { xcode = true } else { root = arg.clone() }
+    c
+}
+
+fn run(c: Cli) needs { std.sys.Clock, std.sys.Env, Disk, std.sys.Poll, std.sys.Stdio, std.sys.Tty }
+    fails { cli.Usage, std.sys.IoError, std.Malformed, std.json.Bad } {
+    let runtimes = match c.sim {
+        .None => "",
+        .Some(file) => if file == "-" {
+            std.sys.Stdio.read_all_bytes(1000000)?.to_str()?
+        } else {
+            Disk.read_text(file)?
+        },
     }
-    let .Some(places) = find_places(root, xcode) else {
-        std.sys.Stdio.eprintln(NO_PWD)
-        return
+    if c.tui {
+        let hosts: Vec<Host> = if c.sim.is_some() { runtime_hosts(runtimes)? } else { [] }
+        return haunt(find_places(c.root ?? "", c.xcode)?, hosts, c.still)?
     }
+    if c.sim.is_some() {
+        std.sys.Stdio.write_out(render_runtimes(runtimes)?)?
+        // On its own, --sim lists only runtimes.
+        if c.root.is_none() && !c.xcode { return }
+    }
+    let places = find_places(c.root ?? "", c.xcode)?
     std.sys.Stdio.write_out(render(scan(places), std.sys.Clock.wall().ns))?
 }
 
-const NO_PWD: str = "leech: PWD is unset, so give an absolute ROOT"
-
 /// Makes `root` absolute, since commands are pasted into some other shell. Empty means
-/// the current folder. `None` if that is unknown.
-fn find_places(root: str, xcode: bool) -> Option<Places> needs { std.sys.Env, Disk } {
+/// the current folder. Refuses one that can't be read, which would look like a clean scan.
+fn find_places(root: str, xcode: bool) -> Places needs { std.sys.Env, Disk } fails { cli.Usage } {
     let full = root.clone()
     if !root.starts_with("/") {
         let pwd = std.sys.Env.var("PWD") ?? ""
-        if !pwd.starts_with("/") { return .None }
+        if !pwd.starts_with("/") { fail cli.refuse("error: PWD is unset, so give an absolute ROOT") }
         full = if root.is_empty() || root == "." { move pwd } else { std.path.join(pwd, root) }
     }
     if full.len() > 1 && full.ends_with("/") { full = full[0..full.len() - 1].clone() }
+    if (try Disk.list(full)).is_err() { fail cli.refuse("error: can't read folder '${printable(full)}'") }
     let home = std.sys.Env.var("HOME") ?? ""
     let derived = "$home/Library/Developer/Xcode/DerivedData"
     if !home.starts_with("/") || !(Disk.exists(derived) ?? false) { derived = "" }
-    .Some(Places { root: full, derived, xcode })
+    Places { root: full, derived, xcode }
 }
