@@ -1,6 +1,6 @@
 namespace leech
 
-const VERSION: str = "0.1.3"
+const VERSION: str = "0.1.4"
 
 /// Finds build folders you can rebuild and the commands to delete them. Never deletes.
 @derive(cli.Command)
