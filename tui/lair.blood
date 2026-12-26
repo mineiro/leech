@@ -50,6 +50,8 @@ pub struct Lair {
     pub kept: u64,
     /// How many were left out because the person protects them.
     pub guarded: u64,
+    /// How many were not searched because they sync to other devices.
+    pub synced: u64,
     pub note: str,
 }
 
@@ -70,6 +72,7 @@ pub fn Lair.new() -> Lair {
         unreadable: 0,
         kept: 0,
         guarded: 0,
+        synced: 0,
         note: "",
     }
 }

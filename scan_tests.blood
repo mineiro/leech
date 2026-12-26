@@ -21,13 +21,14 @@ test "the report can't send escapes or forge a row" {
         found: [Finding { path: hostile.clone(), kind: Kind.CargoTarget, bytes: 0, built: 0, risk: Risk.Safe, source: "" }],
         kept: [hostile.clone()],
         guarded: [hostile.clone()],
+        synced: [hostile.clone()],
         unreadable: 0,
     }
     let out = render(report, 0)
     assert !out.contains("\u{1b}")
     assert !out.contains("\u{7}")
-    // One row, the total, and one line each for kept and protected.
-    assert out.lines().len() == 4
+    // One row, the total, and one line each for kept, protected and synced.
+    assert out.lines().len() == 5
     assert out.contains("/w/p\\u{1b}]52;c;UE9XTkVE\\u{7}\\u{a}99999 MB\\u{9}today")
 }
 
@@ -203,6 +204,32 @@ test "Gradle's home is not taken for a project's .gradle" {
         std.sys.write_text("/w/home/settings.gradle", "")?
         let stores = Stores { home: "/w/home", cargo: "", gradle: "/w/home/.gradle" }
         assert scan(Places { root: "/w", derived: "", xcode: false, stores, caches: false, guards: unguarded() }).found.is_empty()
+    }
+}
+
+test "folders that sync to other devices are not searched" {
+    provide { std.sys.MemFs, Disk.Live, std.tasks.PoolTasks } {
+        let dirs = [
+            "Library/Mobile Documents/com~apple~CloudDocs/app/node_modules", "Library/CloudStorage/GoogleDrive-a/app/node_modules",
+            "Dropbox (Work)/app/node_modules", "OneDrive - Acme/app/node_modules", "nextcloud/app/node_modules",
+            // A Desktop that iCloud Drive doesn't link to is not synced, nor is a project named like a sync app.
+            "Desktop/app/node_modules", "Library/Mobile Documents/com~apple~CloudDocs/Desktop", "Code/Dropbox/node_modules",
+        ]
+        for dir in dirs { std.sys.Fs.make_dir_all("/h/$dir")? }
+        for dir in dirs { std.sys.write_text("/h/${std.path.parent(dir) ?? ""}/package.json", "")? }
+        let stores = Stores { home: "/h", cargo: "", gradle: "" }
+        let report = scan(Places { root: "/h", derived: "", xcode: false, stores: stores.clone(), caches: false, guards: unguarded() })
+        let paths: Vec<str> = []
+        for f in report.found { paths.push(f.path.clone()) }
+        paths.sort()
+        assert paths == ["/h/Code/Dropbox/node_modules", "/h/Desktop/app/node_modules"]
+        let synced = report.synced.clone()
+        synced.sort()
+        assert synced == ["/h/Dropbox (Work)", "/h/Library/CloudStorage", "/h/Library/Mobile Documents", "/h/OneDrive - Acme", "/h/nextcloud"]
+        // Starting inside one finds nothing, and says why.
+        let inside = scan(Places { root: "/h/Dropbox (Work)/app", derived: "", xcode: false, stores, caches: false, guards: unguarded() })
+        assert inside.found.is_empty()
+        assert inside.synced == ["/h/Dropbox (Work)/app"]
     }
 }
 

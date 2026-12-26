@@ -17,6 +17,8 @@ pub struct Report {
     pub kept: Vec<str>,
     /// Folders left out because the person protects them.
     pub guarded: Vec<str>,
+    /// Folders not looked in because they sync to other devices.
+    pub synced: Vec<str>,
     pub unreadable: u64,
 }
 
@@ -38,6 +40,7 @@ pub struct Scan {
     seen: Set<str>,
     repos: Vec<Repo>,
     guards: Guards,
+    synced: Guards,
 }
 
 /// What the search has left to do, in order from the top of the stack.
@@ -65,7 +68,9 @@ pub fn Scan.new(places: Places) -> Scan needs { Disk } {
     let root = places.root.clone()
     let inside = root == "/" || places.derived == root || places.derived.starts_with("$root/")
     if places.xcode && !places.derived.is_empty() && !inside { todo.push(Lead.Unread(places.derived.clone())) }
-    todo.push(Lead.Unread(root.clone()))
+    let synced = guards_of(synced_folders(places.stores.home))
+    let skipped: Vec<str> = []
+    if is_within(synced, root) { skipped.push(root.clone()) } else { todo.push(Lead.Unread(root.clone())) }
     let caches: Vec<str> = []
     // Measured first, so a file hard-linked into a project is charged to the cache:
     // deleting the project's copy alone frees nothing.
@@ -83,7 +88,7 @@ pub fn Scan.new(places: Places) -> Scan needs { Disk } {
         }
     }
     Scan {
-        report: Report { found: [], kept: [], guarded, unreadable: 0 },
+        report: Report { found: [], kept: [], guarded, synced: skipped, unreadable: 0 },
         at: root.clone(),
         derived: places.derived.clone(),
         caches,
@@ -95,6 +100,7 @@ pub fn Scan.new(places: Places) -> Scan needs { Disk } {
         seen: Set.new(),
         repos: [],
         guards: places.guards.clone(),
+        synced,
     }
 }
 
@@ -189,6 +195,10 @@ fn search_dir(mut s: Scan, dir: str, reading: Reading) needs { Disk } {
         // Gradle's home is never a project's own `.gradle`, whatever sits beside it.
         if kind == .Some(Kind.GradleProject) && path == s.stores.gradle { kind = .None }
         let .Some(k) = kind else {
+            if is_one_of(s.synced, e.name, path) {
+                s.report.synced.push(move path)
+                continue
+            }
             s.todo.push(Lead.Unread(move path))
             continue
         }
@@ -320,6 +330,9 @@ pub fn render(report: Report, now: i64) -> str {
     }
     for path in report.guarded {
         out.push("protected: ${escaped(path)}\n")
+    }
+    for path in report.synced {
+        out.push("not searched, synced to other devices: ${escaped(path)}\n")
     }
     if shared { out.push("safe folders need the network too if you delete the package cache they rebuild from\n") }
     out

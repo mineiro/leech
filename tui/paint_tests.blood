@@ -77,7 +77,8 @@ test "a long message and the left-out counts don't overlap" {
     s.lair.note = "asked your terminal to copy. they also print."
     s.lair.guarded = 2
     s.lair.kept = 1
-    assert row_text(paint(s, 100, 24), 21).contains("also print.   2 protected, 1 left out for git")
+    s.lair.synced = 3
+    assert row_text(paint(s, 120, 24), 21).contains("also print.   2 protected, 1 left out for git, 3 synced, not searched")
 }
 
 test "the cursor moves inside the window before the list scrolls" {

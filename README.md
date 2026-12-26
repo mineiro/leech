@@ -135,6 +135,8 @@ leech --tui ~/Code --sim runtimes.json
 
 Folders holding files that git tracks, or a git repo of their own, are left out and counted. So are folders in a repo whose index `leech` can't read. Package managers clone repos into `.build`, `DerivedData`, Terraform's `modules` and package caches, so a repo inside those doesn't count.
 
+Folders that sync to other devices aren't searched, because deleting a build folder there deletes it on every device, and reading one can download files kept only online. These are iCloud Drive, `~/Library/CloudStorage` (Dropbox, Google Drive, OneDrive and others on recent macOS), Desktop and Documents when they're in iCloud, and the Dropbox, OneDrive, Google Drive, Box, MEGA, Nextcloud and pCloud folders in your home folder. `leech` lists each one it skipped.
+
 The rest of `.terraform` is never listed, because it records which backend and workspace you use. The rest of `.turbo` can hold your remote cache settings.
 
 Lean's dependencies each have a build of their own in `.lake/packages`, and those are listed too. Mathlib's is several gigabytes; `lake exe cache get` downloads it again faster than `lake build` makes it.
@@ -170,6 +172,7 @@ Age is the time since the newest file in the folder, or the folder itself, was m
 | `caches.blood` | where package caches are |
 | `disk.blood` | the only file access, which cannot write or delete |
 | `guard.blood` | the protected list |
+| `sync.blood` | which folders sync to other devices |
 | `git.blood` | which files git tracks |
 | `scan.blood` | the disk scan |
 | `ahead.blood` | reading folders on four threads |

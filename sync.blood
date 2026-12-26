@@ -1,0 +1,39 @@
+namespace leech
+
+/// Folders in `home` that a sync service copies to other devices. Deleting a build folder
+/// in one deletes it on all of them, and reading one can download files kept only online,
+/// so leech never looks inside.
+pub fn synced_folders(home: str) -> Vec<str> needs { Disk } {
+    let found: Vec<str> = []
+    if home.is_empty() { return found }
+    // iCloud Drive, and the services built on Apple's File Provider, such as Dropbox and OneDrive.
+    for name in ["Library/Mobile Documents", "Library/CloudStorage"] {
+        let path = "$home/$name"
+        if Disk.exists(path) ?? false { found.push(path) }
+    }
+    // With Desktop & Documents in iCloud, iCloud Drive links to the ones in the home folder.
+    let drive = "$home/Library/Mobile Documents/com~apple~CloudDocs"
+    for name in ["Desktop", "Documents"] {
+        let path = "$home/$name"
+        let linked = try {
+            Disk.resolve("$drive/$name")? == Disk.resolve(path)?
+        } catch {
+            std.sys.IoError { .. } => false,
+        }
+        if linked { found.push(path) }
+    }
+    // Older sync apps, and those on Linux, keep their folder in the home folder.
+    for e in entries_of(home) {
+        if e.kind == std.sys.FileKind.Dir && is_sync_app_folder(e.name) { found.push(std.path.join(home, e.name)) }
+    }
+    found
+}
+
+fn is_sync_app_folder(name: str) -> bool {
+    let n = std.text.lower(name)
+    // Dropbox names a second account's folder like `Dropbox (Work)`, and OneDrive and
+    // Google Drive add the account or organization after their name.
+    n == "dropbox" || n.starts_with("dropbox (") || n.starts_with("onedrive") || n.starts_with("google drive")
+        || n == "my drive" || n == "box" || n == "box sync" || n == "mega" || n == "megasync" || n == "nextcloud"
+        || n == "pclouddrive"
+}

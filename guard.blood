@@ -60,6 +60,37 @@ pub fn is_guarded(guards: Guards, path: str) -> bool needs { Disk } {
     false
 }
 
+/// Folders to match against, without a list file behind them.
+pub fn guards_of(paths: Vec<str>) -> Guards needs { Disk } {
+    let guards = Guards { file: "", paths: [], missing: [] }
+    for path in paths { guards.paths.push(guard_of(path)) }
+    guards
+}
+
+/// Whether `path` is one of `guards` or somewhere in one.
+pub fn is_within(guards: Guards, path: str) -> bool needs { Disk } {
+    if guards.paths.is_empty() { return false }
+    let it = guard_of(path)
+    for g in guards.paths {
+        if holds(g, it) { return true }
+    }
+    false
+}
+
+/// Whether `path`, whose last part is `name`, is one of `guards` itself. Only a folder
+/// with a matching name is looked up, so it is cheap to ask about every folder.
+pub fn is_one_of(guards: Guards, name: str, path: str) -> bool needs { Disk } {
+    if guards.paths.is_empty() { return false }
+    let tail = "/${std.text.lower(name)}"
+    for g in guards.paths {
+        if !g.name.ends_with(tail) { continue }
+        if std.text.lower(path) == g.name { return true }
+        let id = try { Disk.lstat(path)?.file_id() } catch { std.sys.IoError { .. } => .None }
+        if !g.ids.is_empty() && id == .Some(g.ids[0]) { return true }
+    }
+    false
+}
+
 /// Whether `inner` is `outer` or somewhere in it.
 fn holds(outer: Guard, inner: Guard) -> bool {
     let name = if outer.name == "/" { "/" } else { "${outer.name}/" }

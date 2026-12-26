@@ -356,6 +356,7 @@ pub fn paint(s: Stage, cols: u64, rows: u64) -> Canvas {
     let aside: Vec<str> = []
     if s.lair.guarded > 0 { aside.push("${s.lair.guarded} protected") }
     if s.lair.kept > 0 { aside.push("${s.lair.kept} left out for git") }
+    if s.lair.synced > 0 { aside.push("${s.lair.synced} synced, not searched") }
     if s.lair.unreadable > 0 { aside.push("${s.lair.unreadable} folders could not be read") }
     // A long message pushes these along.
     if !s.lair.help { let _ = put(mut c, std.num.max(list, said + 3), foot + 4, right, std.text.join(aside, ", "), DIM) }
