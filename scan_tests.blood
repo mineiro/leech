@@ -3,7 +3,7 @@ namespace leech
 fn nowhere() -> Stores { Stores { home: "", cargo: "", gradle: "" } }
 
 test "finds a cargo target and leaves a lookalike alone" {
-    provide { std.sys.MemFs, Disk.Live } {
+    provide { std.sys.MemFs, Disk.Live, std.tasks.PoolTasks } {
         std.sys.Fs.make_dir_all("/w/app/target")?
         std.sys.Fs.make_dir_all("/w/docs/target")?
         std.sys.write_text("/w/app/Cargo.toml", "[package]")?
@@ -31,7 +31,7 @@ test "ages read naturally" {
     assert age(day, 1001 * day) == "2y"
 }
 
-fn found_paths(places: Places) -> Vec<str> needs { Disk } {
+fn found_paths(places: Places) -> Vec<str> needs { Disk, std.tasks.Tasks } {
     let paths: Vec<str> = []
     for f in scan(places).found {
         paths.push(f.path.clone())
@@ -41,7 +41,7 @@ fn found_paths(places: Places) -> Vec<str> needs { Disk } {
 }
 
 test "each folder type needs its manifest" {
-    provide { std.sys.MemFs, Disk.Live } {
+    provide { std.sys.MemFs, Disk.Live, std.tasks.PoolTasks } {
         for dir in ["web/.next", "app/build", "py/.venv", "tool/venv", "x/.next", "x/build", "x/.venv", "js/build"] {
             std.sys.Fs.make_dir_all("/w/$dir")?
         }
@@ -54,7 +54,7 @@ test "each folder type needs its manifest" {
 }
 
 test "DerivedData is found once, by flag or inside the root" {
-    provide { std.sys.MemFs, Disk.Live } {
+    provide { std.sys.MemFs, Disk.Live, std.tasks.PoolTasks } {
         std.sys.Fs.make_dir_all("/h/code")?
         std.sys.Fs.make_dir_all("/h/dd/App-abc/Build")?
         std.sys.Fs.make_dir_all("/h/dd/ModuleCache.noindex")?
@@ -63,5 +63,33 @@ test "DerivedData is found once, by flag or inside the root" {
         assert found_paths(Places { root: "/h/code", derived: "/h/dd", xcode: true, stores: nowhere(), caches: false }) == all
         assert found_paths(Places { root: "/h", derived: "/h/dd", xcode: false, stores: nowhere(), caches: false }) == all
         assert found_paths(Places { root: "/h", derived: "/h/dd", xcode: true, stores: nowhere(), caches: false }) == all
+    }
+}
+
+test "batches keep the order of a one-folder-at-a-time search" {
+    provide { std.sys.MemFs, Disk.Live, std.tasks.PoolTasks } {
+        let expected: Vec<str> = []
+        // More folders than a batch holds, with finds at two depths.
+        for i in 0..100 {
+            let app = "/w/${100 + i}"
+            std.sys.Fs.make_dir_all("$app/sub/target/deep")?
+            std.sys.Fs.make_dir_all("$app/target")?
+            std.sys.write_text("$app/Cargo.toml", "")?
+            std.sys.write_text("$app/sub/Cargo.toml", "")?
+            std.sys.write_text("$app/sub/target/deep/bin", "123")?
+        }
+        for i in 0..100 {
+            expected.push("/w/${199 - i}/target")
+            expected.push("/w/${199 - i}/sub/target")
+        }
+        let report = scan(Places { root: "/w", derived: "", xcode: false, stores: nowhere(), caches: false })
+        let paths: Vec<str> = []
+        let bytes: u64 = 0
+        for f in report.found {
+            paths.push(f.path.clone())
+            bytes += f.bytes
+        }
+        assert paths == expected
+        assert bytes == 300
     }
 }

@@ -2,7 +2,7 @@ namespace leech
 
 /// The only way leech touches files: it can look, and has no operation that writes or
 /// deletes. `std.sys.Fs` can do both, so nothing outside this file may use it.
-pub service Disk default Disk.Live {
+pub shareable service Disk default Disk.Live {
     fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError };
     fn lstat(path: str) -> std.sys.Stat fails { std.sys.IoError };
     fn exists(path: str) -> bool fails { std.sys.IoError };

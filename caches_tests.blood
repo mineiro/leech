@@ -6,7 +6,7 @@ fn at_home(root: str, caches: bool) -> Places {
 }
 
 test "caches are listed by flag, without the installed programs beside them" {
-    provide { std.sys.MemFs, Disk.Live } {
+    provide { std.sys.MemFs, Disk.Live, std.tasks.PoolTasks } {
         for dir in [".cargo/registry", ".cargo/bin", ".bun/install/cache", ".bun/install/global", "Library/pnpm/global", "code"] {
             std.sys.Fs.make_dir_all("/h/$dir")?
         }
@@ -18,7 +18,7 @@ test "caches are listed by flag, without the installed programs beside them" {
 }
 
 test "a project inside a cache is not counted twice" {
-    provide { std.sys.MemFs, Disk.Live } {
+    provide { std.sys.MemFs, Disk.Live, std.tasks.PoolTasks } {
         std.sys.Fs.make_dir_all("/h/.npm/_npx/1/node_modules")?
         std.sys.write_text("/h/.npm/_npx/1/package.json", "")?
         assert found_paths(at_home("/h", true)) == ["/h/.npm/_npx"]
@@ -27,7 +27,7 @@ test "a project inside a cache is not counted twice" {
 }
 
 test "a pnpm store that projects run from is left out" {
-    provide { std.sys.MemFs, Disk.Live } {
+    provide { std.sys.MemFs, Disk.Live, std.tasks.PoolTasks } {
         std.sys.Fs.make_dir_all("/h/code")?
         std.sys.Fs.make_dir_all("/h/Library/pnpm/store/v3/files")?
         std.sys.Fs.make_dir_all("/h/Library/pnpm/store/v10/links")?
@@ -37,7 +37,7 @@ test "a pnpm store that projects run from is left out" {
 }
 
 test "a cargo target is only safe while the cargo cache exists" {
-    provide { std.sys.MemFs, Disk.Live } {
+    provide { std.sys.MemFs, Disk.Live, std.tasks.PoolTasks } {
         std.sys.Fs.make_dir_all("/h/code/target")?
         std.sys.write_text("/h/code/Cargo.toml", "")?
         assert scan(at_home("/h/code", false)).found[0].risk == Risk.Review

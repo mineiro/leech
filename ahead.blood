@@ -1,0 +1,36 @@
+namespace leech
+
+/// How many folders to read at once. More threads cost CPU and save little time.
+const LANES: u64 = 4
+/// How many folders to hand out in one go.
+const BATCH: u64 = 32
+
+/// What one folder holds. `stats` lines up with `entries`, and is empty unless asked for.
+pub struct Reading {
+    pub entries: Vec<std.sys.DirEntry>,
+    pub stats: Vec<Option<std.sys.Stat>>,
+    pub failed: bool,
+}
+
+/// Reads `dirs` on several threads. The answers are in the order of `dirs`.
+pub fn read_folders(dirs: Vec<str>, stat_files: bool) -> Vec<Reading> needs { Disk, std.tasks.Tasks } {
+    std.tasks.for_n_bounded(dirs.len(), LANES, |i| read_folder(dirs[i], stat_files))
+}
+
+fn read_folder(dir: str, stat_files: bool) -> Reading needs { Disk } {
+    let entries = try { Disk.list(dir)? } catch {
+        std.sys.IoError { .. } => return Reading { entries: [], stats: [], failed: true }
+    }
+    let stats: Vec<Option<std.sys.Stat>> = []
+    if stat_files {
+        for e in entries {
+            let is_file = e.kind == std.sys.FileKind.File
+            stats.push(if is_file { stat_of(std.path.join(dir, e.name)) } else { .None })
+        }
+    }
+    Reading { entries, stats, failed: false }
+}
+
+fn stat_of(path: str) -> Option<std.sys.Stat> needs { Disk } {
+    try { .Some(Disk.lstat(path)?) } catch { std.sys.IoError { .. } => .None }
+}

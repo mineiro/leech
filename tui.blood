@@ -6,7 +6,7 @@ const SCAN_NS: u64 = 24000000
 
 /// Scans `places` while showing them, along with `extra`, then browses until `q`.
 pub fn haunt(places: Places, extra: Vec<Host>, still: bool)
-    needs { std.sys.Clock, std.sys.Env, Disk, std.sys.Poll, std.sys.Stdio, std.sys.Tty }
+    needs { std.sys.Clock, std.sys.Env, Disk, std.sys.Poll, std.sys.Stdio, std.sys.Tty, std.tasks.Tasks }
     fails { cli.Usage, std.sys.IoError } {
     let lair = Lair.new()
     for h in extra {
@@ -32,7 +32,7 @@ pub fn haunt(places: Places, extra: Vec<Host>, still: bool)
 }
 
 /// Reads folders until the frame's share of time is spent. Returns false when done.
-fn sniff(mut stage: Stage, mut s: Scan) -> bool needs { std.sys.Clock, Disk } {
+fn sniff(mut stage: Stage, mut s: Scan) -> bool needs { std.sys.Clock, Disk, std.tasks.Tasks } {
     let until = std.sys.Clock.now() + SCAN_NS
     let more = true
     // Sorting may have moved the host being measured since the last frame.
@@ -76,7 +76,7 @@ fn forget_deleted(mut lair: Lair) -> u64 needs { Disk } {
 
 /// Repeats the scan behind the current list, which changes only once it is complete.
 /// Returns false when done.
-fn sniff_again(mut stage: Stage, mut s: Scan) -> bool needs { std.sys.Clock, Disk } {
+fn sniff_again(mut stage: Stage, mut s: Scan) -> bool needs { std.sys.Clock, Disk, std.tasks.Tasks } {
     let until = std.sys.Clock.now() + SCAN_NS
     loop {
         if !step(mut s) { break }
@@ -101,7 +101,7 @@ pub struct Look { pub still: bool, pub truecolor: bool }
 
 /// The interactive loop. The terminal is restored on every way out.
 fn dwell(mut stage: Stage, places: Places, look: Look)
-    needs { std.sys.Clock, Disk, std.sys.Poll, std.sys.Stdio, std.sys.Tty }
+    needs { std.sys.Clock, Disk, std.sys.Poll, std.sys.Stdio, std.sys.Tty, std.tasks.Tasks }
     fails { cli.Usage, std.sys.IoError } {
     let stdin: std.os.Fd = std.os.from_raw(0i32)
     defer { let _ = std.os.into_raw(move stdin) }

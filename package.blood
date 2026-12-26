@@ -2,7 +2,8 @@ Package {
     name: "leech"
     version: "0.1.0"
     entry: "leech.main"
-    // No `.Process` or `.Net`. `.Fs` is for `Disk.Live`, which only reads.
-    caps: [.Clock, .Env, .Fs, .Stdio, .Tty]
+    // No `.Process` or `.Net`. `.Fs` is for `Disk.Live`, which only reads. `.Scheduler` is
+    // for reading folders on several threads.
+    caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio, .Tty]
     deps: [Dep { name: "motion", source: .Blood }]
 }

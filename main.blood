@@ -23,7 +23,8 @@ pub struct Cli {
 /// `caps` in `package.blood` rules out running other programs.
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, Disk, std.sys.Poll, std.sys.Stdio, std.sys.Tty } {
     try {
-        run(read_args(std.os.args())?)?
+        let c = read_args(std.os.args())?
+        provide { std.tasks.PoolTasks } { run(c)? }
         0
     } catch {
         std.sys.IoError { path, kind } => complain("$path: $kind"),
@@ -47,7 +48,7 @@ pub fn read_args(args: Vec<str>) -> Cli fails { cli.Usage } {
     c
 }
 
-fn run(c: Cli) needs { std.sys.Clock, std.sys.Env, Disk, std.sys.Poll, std.sys.Stdio, std.sys.Tty }
+fn run(c: Cli) needs { std.sys.Clock, std.sys.Env, Disk, std.sys.Poll, std.sys.Stdio, std.sys.Tty, std.tasks.Tasks }
     fails { cli.Usage, std.sys.IoError, std.Malformed, std.json.Bad } {
     let runtimes = match c.sim {
         .None => "",

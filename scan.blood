@@ -24,11 +24,18 @@ pub struct Scan {
     /// Package caches, which are findings of their own and not searched.
     caches: Vec<str>,
     stores: Stores,
-    todo: Vec<str>,
+    todo: Vec<Lead>,
     queue: Vec<Finding>,
     next: u64,
     sizing: Vec<str>,
     seen: Set<str>,
+}
+
+/// What the search has left to do, in order from the top of the stack.
+enum Lead {
+    Unread(str),
+    /// Findings from a folder that was read early, waiting for their turn.
+    Found(Vec<Finding>),
 }
 
 /// Where to look. Paths are absolute, without a trailing slash.
@@ -44,11 +51,11 @@ pub struct Places {
 }
 
 pub fn Scan.new(places: Places) -> Scan needs { Disk } {
-    let todo: Vec<str> = []
+    let todo: Vec<Lead> = []
     let root = places.root.clone()
     let inside = root == "/" || places.derived == root || places.derived.starts_with("$root/")
-    if places.xcode && !places.derived.is_empty() && !inside { todo.push(places.derived.clone()) }
-    todo.push(root.clone())
+    if places.xcode && !places.derived.is_empty() && !inside { todo.push(Lead.Unread(places.derived.clone())) }
+    todo.push(Lead.Unread(root.clone()))
     let caches: Vec<str> = []
     // Measured first, so a file hard-linked into a project is charged to the cache:
     // deleting the project's copy alone frees nothing.
@@ -75,7 +82,7 @@ pub fn Scan.new(places: Places) -> Scan needs { Disk } {
 }
 
 /// Walks `places` without following symlinks and collects rebuildable folders.
-pub fn scan(places: Places) -> Report needs { Disk } {
+pub fn scan(places: Places) -> Report needs { Disk, std.tasks.Tasks } {
     let s = Scan.new(places)
     loop {
         if !step(mut s) { break }
@@ -83,10 +90,10 @@ pub fn scan(places: Places) -> Report needs { Disk } {
     s.report
 }
 
-/// Reads one folder. Returns false once there is nothing left to read.
-pub fn step(mut s: Scan) -> bool needs { Disk } {
-    if (try s.sizing.pop()) is .Ok(dir) {
-        measure_dir(mut s, dir)
+/// Reads a batch of folders, or starts measuring one finding. Returns false once there is nothing left to read.
+pub fn step(mut s: Scan) -> bool needs { Disk, std.tasks.Tasks } {
+    if !s.sizing.is_empty() {
+        measure_batch(mut s)
         return true
     }
     if s.next < s.queue.len() {
@@ -100,54 +107,90 @@ pub fn step(mut s: Scan) -> bool needs { Disk } {
     }
     s.queue.clear()
     s.next = 0
-    let dir = s.todo.pop() catch { NotFound => return false }
-    search_dir(mut s, dir)
-    s.at = move dir
+    let lead = s.todo.pop() catch { NotFound => return false }
+    match lead {
+        Lead.Found(found) => s.queue = found,
+        Lead.Unread(dir) => {
+            s.todo.push(Lead.Unread(dir))
+            search_batch(mut s)
+        },
+    }
     true
 }
 
-fn search_dir(mut s: Scan, dir: str) needs { Disk } {
-    let entries = try { Disk.list(dir)? } catch {
-        std.sys.IoError { .. } => {
-            s.report.unreadable += 1
-            return
+/// Reads the next unread folders and puts what they hold back in their place, so
+/// findings come up in the same order as if folders were read one at a time.
+fn search_batch(mut s: Scan) needs { Disk, std.tasks.Tasks } {
+    let leads: Vec<Lead> = []
+    let dirs: Vec<str> = []
+    loop {
+        if dirs.len() == BATCH { break }
+        let lead = s.todo.pop() catch { NotFound => break }
+        if lead is .Unread(dir) { dirs.push(dir.clone()) }
+        leads.push(move lead)
+    }
+    s.at = dirs[0].clone()
+    let readings = read_folders(dirs, false)
+    loop {
+        let lead = leads.pop() catch { NotFound => break }
+        match lead {
+            Lead.Found(found) => s.todo.push(Lead.Found(found)),
+            Lead.Unread(dir) => {
+                let reading = readings.pop() catch { NotFound => break }
+                search_dir(mut s, dir, reading)
+            },
         }
     }
-    for e in entries {
+}
+
+fn search_dir(mut s: Scan, dir: str, reading: Reading) needs { Disk } {
+    if reading.failed { s.report.unreadable += 1 }
+    let found: Vec<Finding> = []
+    for e in reading.entries {
         if e.kind != std.sys.FileKind.Dir || e.name == ".git" { continue }
         let path = std.path.join(dir, e.name)
         if s.caches.contains(path) { continue }
-        let kind: Option<Kind> = if dir == s.derived { .Some(Kind.XcodeDerived) } else { classify(e.name, entries.view_of()) }
+        let kind: Option<Kind> = if dir == s.derived { .Some(Kind.XcodeDerived) } else { classify(e.name, reading.entries.view_of()) }
         let .Some(k) = kind else {
-            s.todo.push(move path)
+            s.todo.push(Lead.Unread(move path))
             continue
         }
         let danger = if lost_source(k, s.stores) { Risk.Review } else { risk(k) }
-        s.queue.push(Finding { path: move path, kind: k, bytes: 0, built: 0, risk: danger, source: source_of(k, s.stores) })
+        found.push(Finding { path: move path, kind: k, bytes: 0, built: 0, risk: danger, source: source_of(k, s.stores) })
+    }
+    if !found.is_empty() { s.todo.push(Lead.Found(move found)) }
+}
+
+/// Measures the next folders of the newest finding, in no particular order.
+fn measure_batch(mut s: Scan) needs { Disk, std.tasks.Tasks } {
+    let dirs: Vec<str> = []
+    loop {
+        if dirs.len() == BATCH { break }
+        dirs.push(s.sizing.pop() catch { NotFound => break })
+    }
+    let readings = read_folders(dirs, true)
+    for i in 0..dirs.len() {
+        measure_dir(mut s, dirs[i], readings[i])
     }
 }
 
 /// Adds the file lengths in `dir` to the newest finding, counting each hard-linked file
 /// once per scan, so a shared file is charged to whichever folder is walked first.
 /// Overcounts sparse files and APFS clones.
-fn measure_dir(mut s: Scan, dir: str) needs { Disk } {
-    let entries = try { Disk.list(dir)? } catch {
-        std.sys.IoError { .. } => {
-            s.report.unreadable += 1
-            return
-        }
+fn measure_dir(mut s: Scan, dir: str, reading: Reading) {
+    if reading.failed {
+        s.report.unreadable += 1
+        return
     }
     let last = s.report.found.len() - 1
-    for e in entries {
-        let path = std.path.join(dir, e.name)
-        if e.kind == std.sys.FileKind.Dir {
-            s.sizing.push(move path)
-        } else if e.kind == std.sys.FileKind.File {
-            let st = try { Disk.lstat(path)? } catch {
-                std.sys.IoError { .. } => {
-                    s.report.unreadable += 1
-                    continue
-                }
+    for i in 0..reading.entries.len() {
+        let kind = reading.entries[i].kind
+        if kind == std.sys.FileKind.Dir {
+            s.sizing.push(std.path.join(dir, reading.entries[i].name))
+        } else if kind == std.sys.FileKind.File {
+            let .Some(st) = reading.stats[i] else {
+                s.report.unreadable += 1
+                continue
             }
             s.report.found[last].built = std.num.max(s.report.found[last].built, st.modified.ns)
             if st.nlink > 1 && st.file_id().is_some() {

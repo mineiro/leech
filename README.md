@@ -82,6 +82,7 @@ Age is the time since the newest file in the folder, or the folder itself, was m
 | `caches.blood` | where package caches are |
 | `disk.blood` | the only file access, which cannot write or delete |
 | `scan.blood` | the disk scan |
+| `ahead.blood` | reading folders on four threads |
 | `sim.blood` | simulator runtimes |
 | `tui.blood` | terminal loop |
 | `tui/` | state, layout, drawing and the leech |
