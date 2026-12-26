@@ -1,0 +1,68 @@
+# leech
+
+Finds build folders you can rebuild, shows how much space they take, and gives you the commands to delete them. It never deletes anything itself.
+
+![leech draining build folders](docs/leech.gif)
+
+## Build
+
+Needs [Blood](https://github.com/anomalyco/blood) 0.0.23.
+
+```sh
+blood build -o leech
+```
+
+## Use
+
+```sh
+./leech ~/Code          # plain report
+./leech --tui ~/Code    # interactive
+```
+
+| Key | Does |
+|---|---|
+| `↑` `↓` `j` `k` | move |
+| `space` | latch or release a folder |
+| `y` | confirm a `review` folder |
+| `c` | copy the delete commands |
+| `q` | quit and print the delete commands |
+
+`--still` turns off the animation.
+
+On a Mac, `leech` can also list simulator runtimes:
+
+```sh
+xcrun simctl runtime list -j | ./leech --sim
+
+xcrun simctl runtime list -j > runtimes.json
+./leech --tui ~/Code --sim runtimes.json
+```
+
+## What it finds
+
+| Folder | Next to | Risk |
+|---|---|---|
+| `target` | `Cargo.toml` | safe |
+| `node_modules` | `package.json` | review |
+| `.build` | `Package.swift` | review |
+
+`safe` folders rebuild from sources cached on your machine. `review` ones may need the network or come back with different versions.
+
+Sizes are file lengths. Hard links are counted once, but sparse files and APFS clones are overcounted, so deleting can free less than shown.
+
+## Code
+
+| Path | Holds |
+|---|---|
+| `main.blood` | command line |
+| `rules.blood` | which folders count, and their risk |
+| `scan.blood` | the disk scan |
+| `sim.blood` | simulator runtimes |
+| `tui.blood` | terminal loop |
+| `tui/` | state, layout, drawing and the leech |
+
+```sh
+blood test
+blood check
+blood lint
+```
