@@ -198,6 +198,42 @@ test "more build tools are found beside their manifests, and lookalikes are not"
     }
 }
 
+fn tag(by: str) -> str {
+    "Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by $by.\n# For information about cache directory tags see https://bford.info/cachedir/\n"
+}
+
+test "build folders with names of their own are found by Cargo's and SwiftPM's tags" {
+    provide { std.sys.MemFs, Disk.Live, std.tasks.PoolTasks } {
+        let dirs = [
+            "ws/out/debug", "sp/scratch", "rs/target", "py/.pytest_cache", "nosig/out", "big/out", "app/DerivedData",
+            "app/App.xcodeproj", "loose/DerivedData",
+        ]
+        for dir in dirs { std.sys.Fs.make_dir_all("/w/$dir")? }
+        std.sys.write_text("/w/ws/out/CACHEDIR.TAG", tag("cargo"))?
+        std.sys.write_text("/w/sp/scratch/CACHEDIR.TAG", tag("(Swift Package Manager)"))?
+        std.sys.write_text("/w/rs/Cargo.toml", "")?
+        std.sys.write_text("/w/rs/target/CACHEDIR.TAG", tag("cargo"))?
+        std.sys.write_text("/w/py/.pytest_cache/CACHEDIR.TAG", tag("pytest"))?
+        std.sys.write_text("/w/nosig/out/CACHEDIR.TAG", "# This file is a cache directory tag created by cargo.\n")?
+        let padded = tag("cargo")
+        for _ in 0..20 { padded.push("# padding padding padding padding padding padding padding\n") }
+        std.sys.write_text("/w/big/out/CACHEDIR.TAG", padded)?
+        let report = scan(Places { root: "/w", derived: "", xcode: false, stores: nowhere(), caches: false, guards: unguarded() })
+        let paths: Vec<str> = []
+        for f in report.found { paths.push(f.path.clone()) }
+        paths.sort()
+        assert paths == ["/w/app/DerivedData", "/w/rs/target", "/w/sp/scratch", "/w/ws/out"]
+        for f in report.found {
+            if f.path == "/w/ws/out" { assert f.kind == Kind.CargoTarget && f.risk == Risk.Safe }
+            if f.path == "/w/sp/scratch" { assert f.kind == Kind.SwiftBuild }
+            if f.path == "/w/app/DerivedData" { assert f.kind == Kind.XcodeProjectDerived && f.risk == Risk.Review }
+        }
+        // A tagged folder given as the root is searched, not offered whole.
+        let inside = scan(Places { root: "/w/ws/out", derived: "", xcode: false, stores: nowhere(), caches: false, guards: unguarded() })
+        assert inside.found.is_empty()
+    }
+}
+
 test "Gradle's home is not taken for a project's .gradle" {
     provide { std.sys.MemFs, Disk.Live, std.tasks.PoolTasks } {
         std.sys.Fs.make_dir_all("/w/home/.gradle/caches")?

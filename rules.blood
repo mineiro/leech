@@ -32,6 +32,7 @@ pub enum Kind {
     StackWork,
     MixBuild,
     UnityLibrary,
+    XcodeProjectDerived,
 }
 
 @derive(Copy, std.Eq)
@@ -100,12 +101,14 @@ pub fn risk(kind: Kind) -> Risk {
         Kind.MixBuild => Risk.Safe,
         // Its package cache is a download, and importing again takes long.
         Kind.UnityLibrary => Risk.Review,
+        // Like Xcode's own DerivedData, it holds the packages Xcode checked out.
+        Kind.XcodeProjectDerived => Risk.Review,
     }
 }
 
 /// Whether this kind normally holds git repos of its own, cloned by a package manager.
 pub fn holds_clones(kind: Kind) -> bool {
-    kind == Kind.SwiftBuild || kind == Kind.XcodeDerived || kind == Kind.TerraformInit || kind == Kind.PackageCache
+    kind == Kind.SwiftBuild || kind == Kind.XcodeDerived || kind == Kind.XcodeProjectDerived || kind == Kind.TerraformInit || kind == Kind.PackageCache
 }
 
 pub fn restore_hint(kind: Kind) -> str {
@@ -140,6 +143,7 @@ pub fn restore_hint(kind: Kind) -> str {
         Kind.StackWork => "stack build",
         Kind.MixBuild => "mix compile",
         Kind.UnityLibrary => "open the project in Unity",
+        Kind.XcodeProjectDerived => "build again in Xcode",
     }
 }
 
@@ -189,6 +193,10 @@ pub fn classify(name: str, siblings: [std.sys.DirEntry]) -> Option<Kind> {
     }
     if name == ".stack-work" && has_file(siblings, "stack.yaml") { return .Some(Kind.StackWork) }
     if name == "_build" && has_file(siblings, "mix.exs") { return .Some(Kind.MixBuild) }
+    // Where Xcode builds when its DerivedData location is set to relative.
+    if name == "DerivedData" && has_ending(siblings, [".xcodeproj", ".xcworkspace"]) {
+        return .Some(Kind.XcodeProjectDerived)
+    }
     if name == "Library" && has_file(siblings, "Assets") && has_file(siblings, "ProjectSettings") {
         return .Some(Kind.UnityLibrary)
     }
@@ -272,4 +280,20 @@ fn has_ending(entries: [std.sys.DirEntry], endings: Vec<str>) -> bool {
         }
     }
     false
+}
+
+/// The signature every cache directory tag starts with, from https://bford.info/cachedir/.
+const TAG_SIGNATURE: str = "Signature: 8a477f597d28d172789f06886806bc55"
+
+/// What made a folder, from the text of its `CACHEDIR.TAG`. Only Cargo's and SwiftPM's
+/// tags count: pytest, mypy, ruff, uv and ccache write them too, in folders that are
+/// either small or not build output.
+pub fn tagged_kind(tag: str) -> Option<Kind> {
+    if !tag.starts_with(TAG_SIGNATURE) { return .None }
+    // Both name themselves on the line after the signature.
+    let lines = tag.lines()
+    if lines.len() < 2 { return .None }
+    if lines[1] == "# This file is a cache directory tag created by cargo." { return .Some(Kind.CargoTarget) }
+    if lines[1] == "# This file is a cache directory tag created by (Swift Package Manager)." { return .Some(Kind.SwiftBuild) }
+    .None
 }

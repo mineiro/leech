@@ -129,6 +129,8 @@ leech --tui ~/Code --sim runtimes.json
 | `.stack-work` | `stack.yaml` | safe |
 | `_build` | `mix.exs` | safe |
 | `Library` | Unity's `Assets` and `ProjectSettings` | review |
+| `DerivedData` | `*.xcodeproj` or `*.xcworkspace` | review |
+| any folder with Cargo's or SwiftPM's `CACHEDIR.TAG` in it | | as `target` or `.build` |
 | `providers` and `modules` in `.terraform` | `*.tf` or `*.tofu` | review |
 | each folder in Xcode's `DerivedData` | | review |
 | package caches | | review |
@@ -140,6 +142,8 @@ Folders that sync to other devices aren't searched, because deleting a build fol
 The rest of `.terraform` is never listed, because it records which backend and workspace you use. The rest of `.turbo` can hold your remote cache settings.
 
 Lean's dependencies each have a build of their own in `.lake/packages`, and those are listed too. Mathlib's is several gigabytes; `lake exe cache get` downloads it again faster than `lake build` makes it.
+
+Cargo and SwiftPM tag their build folders with a `CACHEDIR.TAG` file, which finds them under other names, such as one set by `CARGO_TARGET_DIR` or `--scratch-path`. pytest, mypy, ruff, uv and ccache write that tag too, and are ignored.
 
 `dist` and `zig-out` can hold packaged releases as well as build output, so look inside before deleting them. It isn't listed outside a git repo or under `vendor`, where it may have been downloaded that way.
 

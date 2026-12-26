@@ -28,6 +28,7 @@ pub struct Scan {
     pub report: Report,
     /// The folder looked at most recently.
     pub at: str,
+    root: str,
     /// Xcode's DerivedData folder, whose every subfolder is a finding.
     derived: str,
     /// Package caches, which are findings of their own and not searched.
@@ -90,6 +91,7 @@ pub fn Scan.new(places: Places) -> Scan needs { Disk } {
     Scan {
         report: Report { found: [], kept: [], guarded, synced: skipped, unreadable: 0 },
         at: root.clone(),
+        root: root.clone(),
         derived: places.derived.clone(),
         caches,
         stores: places.stores.clone(),
@@ -169,6 +171,12 @@ fn search_batch(mut s: Scan) needs { Disk, std.tasks.Tasks } {
 
 fn search_dir(mut s: Scan, dir: str, reading: Reading) needs { Disk } {
     if reading.failed { s.report.unreadable += 1 }
+    // A build folder under a name of its own, such as Cargo's with `CARGO_TARGET_DIR`,
+    // which only its tag gives away. The root itself is never offered.
+    if dir != s.root && has_tag(reading.entries.view_of()) && tag_of(dir) is .Some(k) {
+        if judge(mut s, std.path.parent(dir) ?? "", dir, k) is .Some(f) { s.todo.push(Lead.Found([f])) }
+        return
+    }
     let found: Vec<Finding> = []
     let holder = if dir.ends_with("/.terraform") {
         ".terraform"
@@ -202,18 +210,44 @@ fn search_dir(mut s: Scan, dir: str, reading: Reading) needs { Disk } {
             s.todo.push(Lead.Unread(move path))
             continue
         }
-        if is_guarded(s.guards, path) {
-            s.report.guarded.push(move path)
-            continue
-        }
-        if repo_of(mut s.repos, dir) is .Some(i) && may_track(s.repos[i], path) {
-            s.report.kept.push(move path)
-            continue
-        }
-        let danger = if lost_source(k, s.stores) { Risk.Review } else { risk(k) }
-        found.push(Finding { path: move path, kind: k, bytes: 0, built: 0, risk: danger, source: source_of(k, s.stores) })
+        if judge(mut s, dir, path, k) is .Some(f) { found.push(f) }
     }
     if !found.is_empty() { s.todo.push(Lead.Found(move found)) }
+}
+
+/// The finding for `path`, which is in `dir`, unless it is protected or git may track it.
+fn judge(mut s: Scan, dir: str, path: str, k: Kind) -> Option<Finding> needs { Disk } {
+    if is_guarded(s.guards, path) {
+        s.report.guarded.push(path.clone())
+        return .None
+    }
+    if repo_of(mut s.repos, dir) is .Some(i) && may_track(s.repos[i], path) {
+        s.report.kept.push(path.clone())
+        return .None
+    }
+    let danger = if lost_source(k, s.stores) { Risk.Review } else { risk(k) }
+    .Some(Finding { path: path.clone(), kind: k, bytes: 0, built: 0, risk: danger, source: source_of(k, s.stores) })
+}
+
+fn has_tag(entries: [std.sys.DirEntry]) -> bool {
+    for e in entries {
+        if e.name == "CACHEDIR.TAG" && e.kind == std.sys.FileKind.File { return true }
+    }
+    false
+}
+
+/// The kind of build folder `dir` is by its `CACHEDIR.TAG`. Real tags are about 200 bytes.
+fn tag_of(dir: str) -> Option<Kind> needs { Disk } {
+    let tag = std.path.join(dir, "CACHEDIR.TAG")
+    let text = try {
+        let st = Disk.lstat(tag)?
+        if st.kind != std.sys.FileKind.File || st.len > 1024 { return .None }
+        Disk.read_text(tag)?
+    } catch {
+        std.sys.IoError { .. } => return .None,
+        std.Malformed { .. } => return .None,
+    }
+    tagged_kind(text)
 }
 
 /// Whether the `dist` in `dir` is a build of the project there. Outside a git repo, or in
