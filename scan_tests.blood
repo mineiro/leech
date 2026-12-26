@@ -107,3 +107,29 @@ test "terraform downloads are found, but not its settings or linked providers" {
         assert paths == ["/w/a/.terraform/modules", "/w/a/.terraform/providers"]
     }
 }
+
+test "dist needs a build script, a git repo that doesn't track it, and no vendor folder" {
+    provide { std.sys.MemFs, Disk.Live, std.tasks.PoolTasks } {
+        let builds = r#"{"name":"x","scripts":{"build":"vite build"},"private":true}"#
+        let packages = [("r/app", builds.clone()), ("r/kept", builds.clone()), ("r/vendor/lib", builds.clone()), ("r/none", "{}"), ("r/bad", "{"), ("loose", builds)]
+        for (dir, json) in packages {
+            std.sys.Fs.make_dir_all("/w/$dir/dist")?
+            std.sys.write_text("/w/$dir/package.json", json)?
+        }
+        std.sys.Fs.make_dir_all("/w/r/.git")?
+        std.sys.Fs.write_atomic("/w/r/.git/index", index_of(["kept/dist/logo.svg"]))?
+        let report = scan(Places { root: "/w", derived: "", xcode: false, stores: nowhere(), caches: false })
+        assert report.found.len() == 1 && report.found[0].path == "/w/r/app/dist"
+        assert report.found[0].risk == Risk.Review
+        assert report.kept == ["/w/r/kept/dist"]
+    }
+}
+
+test "only turbo's cache is found, not its settings" {
+    provide { std.sys.MemFs, Disk.Live, std.tasks.PoolTasks } {
+        for dir in ["a/.turbo/cache", "a/.turbo/cookies", "b/.turbo/cache"] { std.sys.Fs.make_dir_all("/w/$dir")? }
+        std.sys.write_text("/w/a/turbo.json", "{}")?
+        std.sys.write_text("/w/a/.turbo/config.json", "{}")?
+        assert found_paths(Places { root: "/w", derived: "", xcode: false, stores: nowhere(), caches: false }) == ["/w/a/.turbo/cache"]
+    }
+}

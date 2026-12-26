@@ -154,19 +154,20 @@ fn search_batch(mut s: Scan) needs { Disk, std.tasks.Tasks } {
 fn search_dir(mut s: Scan, dir: str, reading: Reading) needs { Disk } {
     if reading.failed { s.report.unreadable += 1 }
     let found: Vec<Finding> = []
-    let in_terraform = dir.ends_with("/.terraform")
-    let project = if in_terraform { entries_of(std.path.parent(dir) ?? "") } else { [] }
+    let holder = if dir.ends_with("/.terraform") { ".terraform" } else if dir.ends_with("/.turbo") { ".turbo" } else { "" }
+    let project = if holder.is_empty() { [] } else { entries_of(std.path.parent(dir) ?? "") }
     for e in reading.entries {
         if e.kind != std.sys.FileKind.Dir || e.name == ".git" { continue }
         let path = std.path.join(dir, e.name)
         if s.caches.contains(path) { continue }
         let kind: Option<Kind> = if dir == s.derived {
             .Some(Kind.XcodeDerived)
-        } else if in_terraform {
-            classify_terraform(e.name, project.view_of())
+        } else if !holder.is_empty() {
+            classify_inside(holder, e.name, project.view_of())
         } else {
             classify(e.name, reading.entries.view_of())
         }
+        if kind == .Some(Kind.DistBuild) && !makes_dist(mut s, dir) { kind = .None }
         let .Some(k) = kind else {
             s.todo.push(Lead.Unread(move path))
             continue
@@ -179,6 +180,17 @@ fn search_dir(mut s: Scan, dir: str, reading: Reading) needs { Disk } {
         found.push(Finding { path: move path, kind: k, bytes: 0, built: 0, risk: danger, source: source_of(k, s.stores) })
     }
     if !found.is_empty() { s.todo.push(Lead.Found(move found)) }
+}
+
+/// Whether the `dist` in `dir` is a build of the project there. Outside a git repo, or in
+/// a vendored package, it may have come that way.
+fn makes_dist(mut s: Scan, dir: str) -> bool needs { Disk } {
+    if "$dir/".contains("/vendor/") || repo_of(mut s.repos, dir).is_none() { return false }
+    let json = Disk.read_text(std.path.join(dir, "package.json")) catch {
+        std.sys.IoError { .. } => return false,
+        std.Malformed { .. } => return false,
+    }
+    has_build_script(json)
 }
 
 /// Measures the next folders of the newest finding, in no particular order.

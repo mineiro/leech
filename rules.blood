@@ -1,7 +1,7 @@
 namespace leech
 
 @derive(Copy, std.Eq)
-pub enum Kind { CargoTarget, NodeModules, SwiftBuild, NextBuild, GradleBuild, PythonVenv, XcodeDerived, TerraformInit, PackageCache }
+pub enum Kind { CargoTarget, NodeModules, SwiftBuild, NextBuild, GradleBuild, PythonVenv, XcodeDerived, TerraformInit, TurboCache, DistBuild, PackageCache }
 
 @derive(Copy, std.Eq)
 pub enum Risk {
@@ -31,6 +31,10 @@ pub fn risk(kind: Kind) -> Risk {
         Kind.XcodeDerived => Risk.Review,
         // Providers and modules are downloads, and may resolve to newer versions.
         Kind.TerraformInit => Risk.Review,
+        // Built from the project's own sources.
+        Kind.TurboCache => Risk.Safe,
+        // May hold packaged releases, which don't come back identical.
+        Kind.DistBuild => Risk.Review,
         // Everything in it is a download.
         Kind.PackageCache => Risk.Review,
     }
@@ -51,6 +55,8 @@ pub fn restore_hint(kind: Kind) -> str {
         Kind.PythonVenv => "recreate the venv and reinstall",
         Kind.XcodeDerived => "build again in Xcode",
         Kind.TerraformInit => "terraform init, or tofu init",
+        Kind.TurboCache => "turbo run build",
+        Kind.DistBuild => "run the build script, but keep any releases you need",
         Kind.PackageCache => "downloads again when needed",
     }
 }
@@ -63,6 +69,8 @@ pub fn classify(name: str, siblings: [std.sys.DirEntry]) -> Option<Kind> {
     }
     if name == ".build" && has_file(siblings, "Package.swift") { return .Some(Kind.SwiftBuild) }
     if name == ".next" && has_file(siblings, "package.json") { return .Some(Kind.NextBuild) }
+    // Many projects commit or ship theirs, so the scan checks further.
+    if name == "dist" && has_file(siblings, "package.json") { return .Some(Kind.DistBuild) }
     // `build` is too common a name to trust beside anything but Gradle.
     if name == "build" && (has_file(siblings, "build.gradle") || has_file(siblings, "build.gradle.kts")) {
         return .Some(Kind.GradleBuild)
@@ -73,16 +81,32 @@ pub fn classify(name: str, siblings: [std.sys.DirEntry]) -> Option<Kind> {
     .None
 }
 
-/// Classifies a folder inside `.terraform`, where `project` is what sits beside that.
-/// The rest of `.terraform` records the backend and workspace in use, so it stays.
-pub fn classify_terraform(name: str, project: [std.sys.DirEntry]) -> Option<Kind> {
-    if name != "providers" && name != "modules" { return .None }
-    for e in project {
-        if e.name.ends_with(".tf") || e.name.ends_with(".tofu") || e.name.ends_with(".tf.json") {
-            return .Some(Kind.TerraformInit)
+/// Classifies a folder inside `holder`, a folder that mixes downloads or caches with
+/// settings to keep. `project` is what sits beside `holder`.
+pub fn classify_inside(holder: str, name: str, project: [std.sys.DirEntry]) -> Option<Kind> {
+    // `config.json` beside the cache links the project to a remote one.
+    if holder == ".turbo" && name == "cache" && (has_file(project, "turbo.json") || has_file(project, "turbo.jsonc")) {
+        return .Some(Kind.TurboCache)
+    }
+    // The rest of `.terraform` records the backend and workspace in use.
+    if holder == ".terraform" && (name == "providers" || name == "modules") {
+        for e in project {
+            if e.name.ends_with(".tf") || e.name.ends_with(".tofu") || e.name.ends_with(".tf.json") {
+                return .Some(Kind.TerraformInit)
+            }
         }
     }
     .None
+}
+
+@derive(std.Json)
+struct Package { scripts: Option<Map<str, str>> }
+
+/// Whether a `package.json` has a script that can make `dist` again.
+pub fn has_build_script(json: str) -> bool {
+    let package = std.json.decode<Package>(json) catch { std.json.Bad { .. } => return false }
+    let .Some(scripts) = package.scripts else { return false }
+    scripts.lookup("build").is_some()
 }
 
 /// Whether something here says what to install in a new venv.
