@@ -1,0 +1,11 @@
+namespace leech
+
+test "renders simctl runtimes and ignores extra fields" {
+    let out = render_runtimes(r#"{"A":{"build":"24C64","version":"27.3","platformIdentifier":"com.apple.platform.iphonesimulator","sizeBytes":8000000,"state":"Ready"}}"#)?
+    assert out.contains("8 MB\treview\tiOS 27.3")
+    assert out.contains("total 8 MB")
+}
+
+test "rejects input that is not simctl JSON" {
+    assert (try render_runtimes("nope")).is_err()
+}

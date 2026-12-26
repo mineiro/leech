@@ -1,0 +1,123 @@
+namespace leech
+
+pub struct Finding { pub path: str, pub kind: Kind, pub bytes: u64 }
+
+pub struct Report { pub found: Vec<Finding>, pub unreadable: u64 }
+
+/// A scan that can stop between folders. While `sizing` or `queue` holds anything,
+/// the last entry of `report.found` is still being measured.
+pub struct Scan {
+    pub report: Report,
+    /// The folder looked at most recently.
+    pub at: str,
+    todo: Vec<str>,
+    queue: Vec<Finding>,
+    next: u64,
+    sizing: Vec<str>,
+    seen: Set<str>,
+}
+
+pub fn Scan.new(root: str) -> Scan {
+    let todo: Vec<str> = []
+    todo.push(root.clone())
+    Scan {
+        report: Report { found: [], unreadable: 0 },
+        at: root.clone(),
+        todo,
+        queue: [],
+        next: 0,
+        sizing: [],
+        seen: Set.new(),
+    }
+}
+
+/// Walks `root` without following symlinks and collects rebuildable folders.
+pub fn scan(root: str) -> Report needs { std.sys.Fs } {
+    let s = Scan.new(root)
+    loop {
+        if !step(mut s) { break }
+    }
+    s.report
+}
+
+/// Reads one folder. Returns false once there is nothing left to read.
+pub fn step(mut s: Scan) -> bool needs { std.sys.Fs } {
+    if (try s.sizing.pop()) is .Ok(dir) {
+        measure_dir(mut s, dir)
+        return true
+    }
+    if s.next < s.queue.len() {
+        let path = s.queue[s.next].path.clone()
+        let kind = s.queue[s.next].kind
+        s.next += 1
+        s.sizing.push(path.clone())
+        s.report.found.push(Finding { path: move path, kind, bytes: 0 })
+        return true
+    }
+    s.queue.clear()
+    s.next = 0
+    let dir = s.todo.pop() catch { NotFound => return false }
+    search_dir(mut s, dir)
+    s.at = move dir
+    true
+}
+
+fn search_dir(mut s: Scan, dir: str) needs { std.sys.Fs } {
+    let entries = try { std.sys.Fs.list(dir)? } catch {
+        std.sys.IoError { .. } => {
+            s.report.unreadable += 1
+            return
+        }
+    }
+    for e in entries {
+        if e.kind != std.sys.FileKind.Dir || e.name == ".git" { continue }
+        let path = std.path.join(dir, e.name)
+        if classify(e.name, entries.view_of()) is .Some(kind) {
+            s.queue.push(Finding { path: move path, kind, bytes: 0 })
+        } else {
+            s.todo.push(move path)
+        }
+    }
+}
+
+/// Adds the file lengths in `dir` to the newest finding, counting each hard-linked file
+/// once per scan, so a shared file is charged to whichever folder is walked first.
+/// Overcounts sparse files and APFS clones.
+fn measure_dir(mut s: Scan, dir: str) needs { std.sys.Fs } {
+    let entries = try { std.sys.Fs.list(dir)? } catch {
+        std.sys.IoError { .. } => {
+            s.report.unreadable += 1
+            return
+        }
+    }
+    let last = s.report.found.len() - 1
+    for e in entries {
+        let path = std.path.join(dir, e.name)
+        if e.kind == std.sys.FileKind.Dir {
+            s.sizing.push(move path)
+        } else if e.kind == std.sys.FileKind.File {
+            let st = try { std.sys.Fs.lstat(path)? } catch {
+                std.sys.IoError { .. } => {
+                    s.report.unreadable += 1
+                    continue
+                }
+            }
+            if st.nlink > 1 && st.file_id().is_some() {
+                if !s.seen.insert("${st.dev}:${st.inode}:${st.inode_hi}") { continue }
+            }
+            s.report.found[last].bytes += st.len
+        }
+    }
+}
+
+pub fn render(report: Report) -> str {
+    let out = ""
+    let total: u64 = 0
+    for f in report.found {
+        total += f.bytes
+        let tag = if risk(f.kind) == Risk.Safe { "safe" } else { "review" }
+        out.push("${f.bytes / 1000000} MB\t$tag\t${f.path}\t(restore: ${restore_hint(f.kind)})\n")
+    }
+    out.push("total ${total / 1000000} MB (apparent size), ${report.unreadable} unreadable\n")
+    out
+}

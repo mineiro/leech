@@ -1,0 +1,20 @@
+namespace leech
+
+/// Never deletes: `needs` has no `std.os.Libc` or `std.sys.Process`. `std.sys.Fs`
+/// could still write files; nothing here calls those operations.
+pub fn main() needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Poll, std.sys.Stdio, std.sys.Tty }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let args = std.os.args()
+    if args.len() > 0 && args[0] == "--tui" {
+        haunt(args.view_of())?
+        return
+    }
+    if args.len() > 0 && args[0] == "--sim" {
+        let input = std.sys.Stdio.read_all_bytes(1000000)?.to_str()?
+        std.sys.Stdio.write_out(render_runtimes(input))?
+        return
+    }
+    let root = if args.len() > 0 { args[0].clone() } else { "." }
+    let report = scan(root)
+    std.sys.Stdio.write_out(render(report))?
+}

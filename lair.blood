@@ -1,0 +1,170 @@
+namespace leech
+
+/// One deletable thing the leech can latch on to. `command` is empty when the
+/// name is unsafe to paste into a shell.
+pub struct Host {
+    pub name: str,
+    /// What the list shows: `label`, then `tail` in a quieter colour.
+    pub label: str,
+    pub tail: str,
+    pub bytes: u64,
+    pub risk: Risk,
+    pub revive: str,
+    pub command: str,
+    pub latched: bool,
+    /// How much blood its bar shows, from 0 to 1. Latching drains it.
+    pub level: motion.Value,
+}
+
+pub struct Lair {
+    pub hosts: Vec<Host>,
+    pub cursor: u64,
+    /// The cursor row is `review` and is waiting for `y`.
+    pub warded: bool,
+    /// Set by the first keypress. Until then the cursor stays on the largest host.
+    pub touched: bool,
+    pub unreadable: u64,
+    pub note: str,
+}
+
+pub fn Lair.new() -> Lair {
+    Lair { hosts: [], cursor: 0, warded: false, touched: false, unreadable: 0, note: "" }
+}
+
+@derive(Copy)
+pub enum Deed { Stay, Copy, Leave }
+
+@derive(Copy)
+pub enum Key { Up, Down, Latch, Confirm, Copy, Quit, Other }
+
+/// Applies one key. A `review` host is latched only by `Latch` then `Confirm`.
+pub fn press(mut lair: Lair, key: Key) -> Deed {
+    let warded = lair.warded
+    lair.touched = true
+    lair.warded = false
+    lair.note = ""
+    let n = lair.hosts.len()
+    match key {
+        Key.Up => if lair.cursor > 0 { lair.cursor -= 1 },
+        Key.Down => if lair.cursor + 1 < n { lair.cursor += 1 },
+        Key.Latch => if n > 0 {
+            let i = lair.cursor
+            if lair.hosts[i].latched {
+                lair.hosts[i].latched = false
+            } else if lair.hosts[i].risk == Risk.Safe {
+                lair.hosts[i].latched = true
+            } else {
+                lair.warded = true
+            }
+        },
+        Key.Confirm => if warded { lair.hosts[lair.cursor].latched = true },
+        Key.Copy => return Deed.Copy,
+        Key.Quit => return Deed.Leave,
+        Key.Other => {},
+    }
+    Deed.Stay
+}
+
+/// Splits one terminal read into keys. Arrows arrive as `ESC [ A` and `ESC [ B`.
+pub fn keys(input: [u8]) -> Vec<Key> {
+    let out: Vec<Key> = []
+    let i: u64 = 0
+    loop {
+        if i >= input.len() { break }
+        let b = input[i]
+        if b == 27 && i + 2 < input.len() && input[i + 1] == '[' {
+            let code = input[i + 2]
+            out.push(if code == 'A' { Key.Up } else if code == 'B' { Key.Down } else { Key.Other })
+            i += 3
+            continue
+        }
+        let key = if b == 'k' {
+            Key.Up
+        } else if b == 'j' {
+            Key.Down
+        } else if b == ' ' {
+            Key.Latch
+        } else if b == 'y' {
+            Key.Confirm
+        } else if b == 'c' {
+            Key.Copy
+        } else if b == 'q' || b == 3 || b == 4 {
+            Key.Quit
+        } else {
+            Key.Other
+        }
+        out.push(move key)
+        i += 1
+    }
+    out
+}
+
+/// False for control and direction-override characters, which could forge what
+/// the screen shows or what a pasted command does.
+fn is_plain(c: u32) -> bool {
+    !(c < 32 || (c >= 127 && c < 160) || (c >= 8234 && c <= 8238) || (c >= 8294 && c <= 8297))
+}
+
+pub fn printable(s: str) -> str {
+    let out = ""
+    for c in s.chars() {
+        std.text.push_scalar(mut out, if is_plain(c) { c } else { 63 })
+    }
+    out
+}
+
+fn shell_quote(s: str) -> str {
+    let escaped = s.replace("'", "'\\''")
+    "'$escaped'"
+}
+
+/// `prefix` followed by the quoted target, or empty if the target is not plain text.
+pub fn rite(prefix: str, target: str) -> str {
+    if printable(target) != target { return "" }
+    "$prefix ${shell_quote(target)}"
+}
+
+/// The shell commands for every latched host, one per line.
+pub fn rites(hosts: [Host]) -> str {
+    let out = ""
+    for h in hosts {
+        if h.latched && !h.command.is_empty() { out.push("${h.command}\n") }
+    }
+    out
+}
+
+pub fn folder_host(f: Finding, root: str) -> Host {
+    let parent = std.path.parent(f.path) ?? ""
+    let below = "$root/"
+    Host {
+        name: f.path.clone(),
+        label: if parent.starts_with(below) { parent[below.len()..parent.len()].clone() } else { "." },
+        tail: f.path[parent.len()..f.path.len()].clone(),
+        bytes: f.bytes,
+        risk: risk(f.kind),
+        revive: restore_hint(f.kind).clone(),
+        command: rite("rm -rf --", f.path),
+        latched: false,
+        level: motion.rest(0.0),
+    }
+}
+
+/// Sets the size of host `i` and moves it up to its place, largest first. The cursor
+/// stays on the host the person chose. Returns where the host ended up.
+pub fn grow(mut lair: Lair, i: u64, bytes: u64) -> u64 {
+    lair.hosts[i].bytes = bytes
+    let at = i
+    loop {
+        if at == 0 || lair.hosts[at - 1].bytes >= bytes { break }
+        lair.hosts.swap(at - 1, at)
+        if lair.touched {
+            if lair.cursor == at {
+                lair.cursor = at - 1
+            } else if lair.cursor == at - 1 {
+                lair.cursor = at
+            }
+        }
+        at -= 1
+    }
+    at
+}

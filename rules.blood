@@ -1,0 +1,49 @@
+namespace leech
+
+@derive(Copy, std.Eq)
+pub enum Kind { CargoTarget, NodeModules, SwiftBuild }
+
+@derive(Copy, std.Eq)
+pub enum Risk {
+    /// Rebuilt locally from files you already have.
+    Safe,
+    /// Needs the network, or may not come back identical.
+    Review,
+}
+
+/// How much a person should think before deleting this kind of folder.
+pub fn risk(kind: Kind) -> Risk {
+    match kind {
+        // Dependency sources live in `~/.cargo`, outside `target`.
+        Kind.CargoTarget => Risk.Safe,
+        // Reinstalling usually downloads, and may resolve different versions.
+        Kind.NodeModules => Risk.Review,
+        // `.build` holds the dependency checkouts themselves.
+        Kind.SwiftBuild => Risk.Review,
+    }
+}
+
+pub fn restore_hint(kind: Kind) -> str {
+    match kind {
+        Kind.CargoTarget => "cargo build",
+        Kind.NodeModules => "reinstall packages",
+        Kind.SwiftBuild => "swift build",
+    }
+}
+
+/// The folder name a kind uses, and the manifest that must sit beside it.
+pub fn classify(name: str, siblings: [std.sys.DirEntry]) -> Option<Kind> {
+    if name == "target" && has_file(siblings, "Cargo.toml") { return .Some(Kind.CargoTarget) }
+    if name == "node_modules" && has_file(siblings, "package.json") {
+        return .Some(Kind.NodeModules)
+    }
+    if name == ".build" && has_file(siblings, "Package.swift") { return .Some(Kind.SwiftBuild) }
+    .None
+}
+
+fn has_file(entries: [std.sys.DirEntry], name: str) -> bool {
+    for e in entries {
+        if e.name == name { return true }
+    }
+    false
+}

@@ -1,0 +1,69 @@
+namespace leech
+
+fn specimen(risk: Risk) -> Lair {
+    let hosts: Vec<Host> = []
+    hosts.push(Host {
+        name: "/w/x",
+        label: "x",
+        tail: "",
+        bytes: 5,
+        risk,
+        revive: "reinstall",
+        command: rite("rm -rf --", "/w/x"),
+        latched: false,
+        level: motion.rest(0.0),
+    })
+    let lair = Lair.new()
+    lair.hosts = move hosts
+    lair
+}
+
+test "a review host needs y after space" {
+    let lair = specimen(Risk.Review)
+    let _ = press(mut lair, Key.Latch)
+    assert !lair.hosts[0].latched
+    let _ = press(mut lair, Key.Latch)
+    assert !lair.hosts[0].latched
+    let _ = press(mut lair, Key.Confirm)
+    assert lair.hosts[0].latched
+}
+
+test "another key cancels the ward" {
+    let lair = specimen(Risk.Review)
+    let _ = press(mut lair, Key.Latch)
+    let _ = press(mut lair, Key.Down)
+    let _ = press(mut lair, Key.Confirm)
+    assert !lair.hosts[0].latched
+}
+
+test "a safe host latches and releases with space" {
+    let lair = specimen(Risk.Safe)
+    let _ = press(mut lair, Key.Latch)
+    assert lair.hosts[0].latched
+    let _ = press(mut lair, Key.Latch)
+    assert !lair.hosts[0].latched
+}
+
+test "rites quote hostile paths and refuse control characters" {
+    assert rite("rm -rf --", "/a b/it's") == "rm -rf -- '/a b/it'\\''s'"
+    assert rite("rm -rf --", "/a\nrm -rf ~") == ""
+}
+
+test "arrows and letters parse" {
+    let bytes = std.bytes.of_str("\u{1b}[Bjy")
+    let parsed = keys(bytes.view_of())
+    assert parsed.len() == 3
+    assert parsed[0] is .Down
+}
+
+test "a growing host rises past the cursor without stealing it" {
+    let lair = specimen(Risk.Safe)
+    let small = lair.hosts[0].clone()
+    small.name = "/w/small"
+    small.bytes = 1
+    lair.hosts.push(move small)
+    let _ = press(mut lair, Key.Other)
+    assert grow(mut lair, 1, 9) == 0
+    assert lair.hosts[0].name == "/w/small"
+    assert lair.hosts[lair.cursor].name == "/w/x"
+}

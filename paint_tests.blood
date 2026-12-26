@@ -1,0 +1,75 @@
+namespace leech
+
+fn staged(lair: Lair) -> Stage {
+    Stage {
+        lair: lair.clone(),
+        beast: Beast.new(10.0, 10.0),
+        root: "/w",
+        sniffing: "",
+        meter: motion.rest(0.0),
+    }
+}
+
+fn row_text(c: Canvas, y: u64) -> str {
+    let out = ""
+    for x in 0..c.cols {
+        let ch = c.cells[y * c.cols + x].ch
+        if ch != 0 { std.text.push_scalar(mut out, ch) }
+    }
+    out
+}
+
+test "every size paints, while the leech is thrown around" {
+    let lair = specimen(Risk.Review)
+    lair.hosts[0].latched = true
+    for size in [(1u64, 1u64), (72, 20), (73, 21), (110, 32), (240, 70)] {
+        let s = staged(lair)
+        for n in 0..40 {
+            s.lair.warded = n % 3 == 0
+            s.beast.gulps.push(Gulp { age: 0.0, out: n % 2 == 0 })
+            animate(mut s, size.0, size.1, 0.05, false)
+            let c = paint(s, size.0, size.1)
+            assert c.cells.len() == size.0 * size.1
+        }
+    }
+}
+
+test "a warded host asks for y in its own row" {
+    let s = staged(specimen(Risk.Review))
+    let _ = press(mut s.lair, Key.Latch)
+    animate(mut s, 80, 24, 0.0, true)
+    assert row_text(paint(s, 80, 24), TOP).contains("x  y to latch")
+}
+
+test "latching drains the bar and fills the gut" {
+    let s = staged(specimen(Risk.Safe))
+    animate(mut s, 80, 24, 0.0, true)
+    assert s.lair.hosts[0].level.x == 1.0
+    assert s.beast.gut.x == 0.0
+    let _ = press(mut s.lair, Key.Latch)
+    animate(mut s, 80, 24, 0.0, true)
+    assert s.lair.hosts[0].level.x == 0.0
+    assert s.beast.gut.x == 1.0
+}
+
+test "an unchanged screen sends no cells, and one changed cell sends one" {
+    let a = Canvas.new(20, 4)
+    let b = a.clone()
+    assert encode(a, b, true) == "\u{1b}[?2026h\u{1b}[?2026l"
+    let _ = put(mut b, 3, 2, 20, "x", CREAM)
+    let sent = encode(a, b, true)
+    assert sent.contains("\u{1b}[3;4H")
+    assert sent.contains("mx\u{1b}[?2026l")
+}
+
+test "cut text is marked and fits, wide characters included" {
+    assert keep_end("abcdef", 4) == "…def"
+    assert keep_start("abcdef", 4) == "abc…"
+    assert std.text.str_width(keep_end("漢字漢字", 5)) <= 5
+    assert std.text.str_width(keep_start("漢字漢字", 5)) <= 5
+}
+
+test "without truecolor, crimson is red and greys stay visible" {
+    assert palette(BLOOD) == 160
+    assert palette(DIM) > palette(PAPER) + 4
+}

@@ -1,0 +1,58 @@
+namespace leech
+
+/// One entry of `xcrun simctl runtime list -j`; other fields are ignored.
+@derive(std.Json)
+pub struct Runtime {
+    pub build: str,
+    pub version: str,
+    pub platformIdentifier: str,
+    pub sizeBytes: u64,
+}
+
+/// Renders the simctl JSON, which is an object keyed by image UUID.
+pub fn render_runtimes(json: str) -> str fails { std.json.Bad } {
+    let runtimes = std.json.decode<Map<str, Runtime>>(json)?
+    let out = ""
+    let total: u64 = 0
+    for id in runtimes.keys_view() {
+        let .Some(r) = runtimes.lookup(id) else { continue }
+        total += r.sizeBytes
+        let name = platform_name(r.platformIdentifier)
+        out.push("${r.sizeBytes / 1000000} MB\treview\t$name ${r.version}\t(restore: xcodebuild -downloadPlatform $name -buildVersion ${r.build})\n")
+    }
+    out.push("total ${total / 1000000} MB in simulator runtimes\n")
+    out
+}
+
+/// The name `xcodebuild -downloadPlatform` takes, or the raw identifier if unknown.
+fn platform_name(identifier: str) -> str {
+    match identifier {
+        "com.apple.platform.iphonesimulator" => "iOS",
+        "com.apple.platform.appletvsimulator" => "tvOS",
+        "com.apple.platform.watchsimulator" => "watchOS",
+        "com.apple.platform.xrsimulator" => "visionOS",
+        _ => identifier.clone(),
+    }
+}
+
+/// Simulator runtimes as hosts. All are `review`: getting one back is a download.
+pub fn runtime_hosts(json: str) -> Vec<Host> fails { std.json.Bad } {
+    let runtimes = std.json.decode<Map<str, Runtime>>(json)?
+    let hosts: Vec<Host> = []
+    for id in runtimes.keys_view() {
+        let .Some(r) = runtimes.lookup(id) else { continue }
+        let platform = platform_name(r.platformIdentifier)
+        hosts.push(Host {
+            name: "$platform ${r.version} simulator",
+            label: "$platform ${r.version}",
+            tail: " simulator",
+            bytes: r.sizeBytes,
+            risk: Risk.Review,
+            revive: "xcodebuild -downloadPlatform $platform -buildVersion ${r.build}",
+            command: rite("xcrun simctl runtime delete", id),
+            latched: false,
+            level: motion.rest(0.0),
+        })
+    }
+    hosts
+}

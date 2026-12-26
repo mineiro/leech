@@ -1,0 +1,289 @@
+namespace leech
+
+/// Everything one frame is drawn from.
+pub struct Stage {
+    pub lair: Lair,
+    pub beast: Beast,
+    pub root: str,
+    /// The folder being searched, or empty once the scan is over.
+    pub sniffing: str,
+    /// The swallowed total as shown, which rolls towards the real one.
+    pub meter: motion.Value,
+}
+
+const LEVEL: motion.Spring = motion.Spring { duration: 0.8, bounce: 0.0 }
+const TOP: u64 = 4
+/// Rows the tank starts above the list, so the head has room at the first host.
+const HEADROOM: u64 = 2
+/// Rows under the list: a gap, three of details, a gap, the voice, a gap and the keys.
+const FOOT: u64 = 8
+
+pub fn fits(cols: u64, rows: u64) -> bool {
+    cols >= 72 && rows >= 20
+}
+
+fn tank_cols(cols: u64) -> u64 { std.num.clamp(cols * 34 / 100, 26, 46) }
+
+/// The first host on screen, keeping the cursor in view.
+fn first_shown(lair: Lair, rows: u64) -> u64 {
+    let height = rows - TOP - FOOT
+    if lair.cursor >= height { lair.cursor - height + 1 } else { 0 }
+}
+
+pub fn swallowed(lair: Lair) -> u64 {
+    let sum: u64 = 0
+    for h in lair.hosts {
+        if h.latched { sum += h.bytes }
+    }
+    sum
+}
+
+pub fn sensed(lair: Lair) -> u64 {
+    let sum: u64 = 0
+    for h in lair.hosts {
+        sum += h.bytes
+    }
+    sum
+}
+
+/// Moves everything on stage `dt` seconds. With `still` it settles at once.
+pub fn animate(mut s: Stage, cols: u64, rows: u64, dt: f32, still: bool) {
+    if !fits(cols, rows) { return }
+    let widest: u64 = 1
+    for h in s.lair.hosts {
+        widest = std.num.max(widest, h.bytes)
+    }
+    for h in mut s.lair.hosts {
+        let share = h.bytes.to_f32() / widest.to_f32()
+        settle(mut h.level, if h.latched { 0.0 } else { share }, dt, still)
+    }
+    let full = swallowed(s.lair)
+    settle(mut s.meter, full.to_f32(), dt, still)
+
+    let w = (tank_cols(cols) * 2).to_f32()
+    let share = full.to_f32() / std.num.max(sensed(s.lair), 1).to_f32()
+    let urge = if s.lair.hosts.is_empty() {
+        // Nothing to hold on to yet: cast about for a scent.
+        let t = s.beast.time
+        Urge {
+            x: w * (0.72 + 0.12 * std.f32.sin(t * 1.3)),
+            y: ((rows - TOP - FOOT) * 4).to_f32() * (0.42 + 0.3 * std.f32.sin(t * 0.83)),
+            gut: 0.0,
+            wary: false,
+        }
+    } else {
+        let row = s.lair.cursor - first_shown(s.lair, rows)
+        // The square root lets a small meal show.
+        Urge { x: w - 5.0, y: ((row + HEADROOM) * 4).to_f32() + 2.0, gut: std.f32.sqrt(share), wary: s.lair.warded }
+    }
+    live(mut s.beast, urge, dt, still)
+}
+
+fn settle(mut v: motion.Value, to: f32, dt: f32, still: bool) {
+    if still {
+        v = motion.rest(to)
+        return
+    }
+    motion.retarget(mut v, to)
+    let _ = motion.advance(mut v, LEVEL, dt, 0.002)
+}
+
+/// A size as its number and its unit.
+fn parts(bytes: u64) -> (str, str) {
+    if bytes >= 1000000000 {
+        return ("${bytes / 1000000000}.${bytes % 1000000000 / 100000000}", "GB")
+    }
+    if bytes >= 1000000 { return ("${bytes / 1000000}", "MB") }
+    if bytes >= 1000 { return ("${bytes / 1000}", "kB") }
+    ("$bytes", "B")
+}
+
+pub fn measure(bytes: u64) -> str {
+    let (number, unit) = parts(bytes)
+    "$number $unit"
+}
+
+/// Digits three dots wide and five tall, a row per octal digit, top row first.
+const FIGURES: [u32; 10] = [
+    0o75557, 0o26227, 0o71747, 0o71717, 0o55711, 0o74717, 0o74757, 0o71122, 0o75757, 0o75717,
+]
+
+/// Writes a number three rows tall and returns the column after it.
+fn put_figures(mut c: Canvas, x: u64, y: u64, number: str, color: u32) -> u64 {
+    let at = x
+    for ch in number.chars() {
+        if ch == 46 {
+            set(mut c, at, y + 2, Cell { ch: 0x2580, fg: color, bg: PAPER })
+            at += 2
+            continue
+        }
+        let shape = FIGURES[(ch - 48).to_u64()] << 3
+        for row in 0..3 {
+            for col in 0..3 {
+                let bit = 2 - col.to_u32()
+                let upper = (shape >> ((5 - row.to_u32() * 2) * 3 + bit)) & 1
+                let lower = (shape >> ((4 - row.to_u32() * 2) * 3 + bit)) & 1
+                let block: u32 = if upper == 1 && lower == 1 {
+                    0x2588
+                } else if upper == 1 {
+                    0x2580
+                } else if lower == 1 {
+                    0x2584
+                } else {
+                    32
+                }
+                set(mut c, at + col, y + row, Cell { ch: block, fg: color, bg: PAPER })
+            }
+        }
+        at += 4
+    }
+    at
+}
+
+/// The host's blood as a bar from the leech's mouth, over a trace of its full size.
+fn put_bar(mut c: Canvas, x: u64, y: u64, width: u64, h: Host, share: f32, here: bool) {
+    let halves = (std.f32.clamp(h.level.x, 0.0, 1.0) * (width * 2).to_f32() + 0.5).to_u64()
+    let trace = std.num.max((share * width.to_f32() + 0.5).to_u64(), 1)
+    let color = if here { BLOOD } else { 0x8c1a2c }
+    for i in 0..width {
+        if i * 2 + 1 < halves {
+            set(mut c, x + i, y, Cell { ch: 0x2501, fg: color, bg: PAPER })
+        } else if i * 2 < halves {
+            set(mut c, x + i, y, Cell { ch: 0x2578, fg: color, bg: PAPER })
+        } else if i < trace {
+            set(mut c, x + i, y, Cell { ch: 0x2508, fg: DIM, bg: PAPER })
+        }
+    }
+}
+
+/// Whether the leech is at a host, and whether it is waiting for an answer there.
+@derive(Copy, Eq)
+enum Focus { Away, Here, Warded }
+
+fn put_host(mut c: Canvas, x: u64, y: u64, right: u64, h: Host, share: f32, focus: Focus) {
+    let here = focus != Focus.Away
+    let warded = focus == Focus.Warded
+    let bar = std.num.clamp((right - x) / 5, 8, 18)
+    put_bar(mut c, x, y, bar, h, share, here)
+
+    let mark = if h.latched { "●" } else { "○" }
+    let mark_x = x + bar + 1
+    let _ = put(mut c, mark_x, y, right, mark, if h.latched { BLOOD } else { DIM })
+
+    // Right to left: risk, size, and the name takes what is left.
+    let size = measure(h.bytes)
+    let size_x = right - 8 - size.len()
+    let name_x = mark_x + 3
+    let room = right - 18 - name_x
+    // When space is short the project keeps most of it, not `node_modules`.
+    let label_width = std.text.str_width(printable(h.label))
+    let spare = std.num.max(room - std.num.min(room, label_width), std.num.min(room / 2, 13))
+    let tail = keep_start(printable(h.tail), spare)
+    let label = keep_end(printable(h.label), room - std.text.str_width(tail))
+    if here {
+        let end = put_on(mut c, name_x - 1, y, right, " $label$tail ", PAPER, if warded { CREAM } else { BLOOD })
+        if warded {
+            let _ = put(mut c, end + 1, y, right, "y to latch", CREAM)
+            return
+        }
+    } else {
+        let color = if h.latched { BLOOD } else { CREAM }
+        let end = put(mut c, name_x, y, right, label, color)
+        let _ = put(mut c, end, y, right, tail, MUTE)
+    }
+    let _ = put(mut c, size_x, y, right, size, if here { CREAM } else { MUTE })
+    let safe = h.risk == Risk.Safe
+    let _ = put(mut c, right - 6, y, right, if safe { "safe" } else { "review" }, if safe { DIM } else { MUTE })
+}
+
+/// What the leech has to say for itself.
+fn voice(s: Stage) -> str {
+    if s.lair.warded { return "careful. this one may not come back the same." }
+    if !s.lair.note.is_empty() { return s.lair.note.clone() }
+    let full = swallowed(s.lair)
+    if full == 0 {
+        if !s.sniffing.is_empty() { return "sniffing..." }
+        return if s.lair.hosts.is_empty() { "nothing to drink here." } else { "hungry." }
+    }
+    let of = sensed(s.lair)
+    if full == of { return "so full." }
+    if full > of / 2 { "that's the stuff." } else { "mm. more." }
+}
+
+fn put_detail(mut c: Canvas, x: u64, y: u64, name: str, value: str) {
+    let right = c.cols - 2
+    let _ = put(mut c, x, y, right, name, DIM)
+    let _ = put(mut c, x + 9, y, right, value, MUTE)
+}
+
+pub fn paint(s: Stage, cols: u64, rows: u64) -> Canvas {
+    let c = Canvas.new(cols, rows)
+    if !fits(cols, rows) {
+        let _ = put(mut c, 1, 0, cols, "the leech needs 72x20. q leaves.", CREAM)
+        return c
+    }
+    let tank = tank_cols(cols)
+    let list = tank + 1
+    // On a wide screen the sizes stay near the names they belong to.
+    let right = std.num.min(cols - 2, list + 92)
+    let height = rows - TOP - FOOT
+
+    // Header: who, where, and how much there is.
+    let at = put_on(mut c, 2, 1, right, " LEECH ", PAPER, BLOOD)
+    let n = s.lair.hosts.len()
+    let places = if n == 1 { "1 place" } else { "$n places" }
+    let summary = "${measure(sensed(s.lair))} in $places"
+    let sum_x = right - summary.len()
+    let where_ = if s.sniffing.is_empty() { s.root.clone() } else { s.sniffing.clone() }
+    let _ = put(mut c, at + 2, 1, sum_x - 2, keep_end(printable(where_), sum_x - at - 4), DIM)
+    let _ = put(mut c, sum_x, 1, right, summary, CREAM)
+
+    let first = first_shown(s.lair, rows)
+    let widest: u64 = 1
+    for h in s.lair.hosts {
+        widest = std.num.max(widest, h.bytes)
+    }
+    for row in 0..height {
+        let i = first + row
+        if i >= n { break }
+        let focus = if i != s.lair.cursor {
+            Focus.Away
+        } else if s.lair.warded {
+            Focus.Warded
+        } else {
+            Focus.Here
+        }
+        let share = s.lair.hosts[i].bytes.to_f32() / widest.to_f32()
+        put_host(mut c, list, TOP + row, right, s.lair.hosts[i], share, focus)
+    }
+    draw_beast(mut c, s.beast, 1, TOP - HEADROOM, tank - 1, height + HEADROOM)
+
+    // Under the tail: the meal so far. Beside it: the host in question.
+    let foot = rows - FOOT + 1
+    let shown = std.f32.max(s.meter.x, 0.0).to_u64()
+    if shown > 0 {
+        let (number, unit) = parts(shown)
+        let end = put_figures(mut c, 3, foot, number, BLOOD)
+        let _ = put(mut c, end, foot + 2, list, unit, BLOOD)
+    }
+    if s.lair.cursor < n {
+        let i = s.lair.cursor
+        let wide = cols - 2 - list - 9
+        put_detail(mut c, list, foot, "path", keep_end(printable(s.lair.hosts[i].name), wide))
+        put_detail(mut c, list, foot + 1, "restore", keep_start(printable(s.lair.hosts[i].revive), wide))
+        let command = s.lair.hosts[i].command.clone()
+        let shown_command = if command.is_empty() { "unprintable name, remove it by hand" } else { command }
+        put_detail(mut c, list, foot + 2, "delete", keep_start(shown_command, wide))
+    }
+    let _ = put(mut c, 3, foot + 4, right, voice(s), if s.lair.warded { CREAM } else { MUTE })
+    if s.lair.unreadable > 0 {
+        let _ = put(mut c, list, foot + 4, right, "${s.lair.unreadable} folders could not be read", DIM)
+    }
+
+    let pen: u64 = 3
+    for hint in [("↑↓", "move"), ("space", "latch"), ("c", "copy commands"), ("q", "leave")] {
+        pen = put(mut c, pen, rows - 1, right, hint.0, MUTE) + 1
+        pen = put(mut c, pen, rows - 1, right, hint.1, DIM) + 3
+    }
+    c
+}

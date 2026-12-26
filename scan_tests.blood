@@ -1,0 +1,20 @@
+namespace leech
+
+test "finds a cargo target and leaves a lookalike alone" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/w/app/target")?
+        std.sys.Fs.make_dir_all("/w/docs/target")?
+        std.sys.write_text("/w/app/Cargo.toml", "[package]")?
+        std.sys.write_text("/w/app/target/bin", "12345")?
+        let report = scan("/w")
+        assert report.found.len() == 1
+        assert report.found[0].path == "/w/app/target"
+        assert report.found[0].bytes == 5
+    }
+}
+
+test "only a cargo target is safe to rebuild offline" {
+    assert risk(Kind.CargoTarget) == Risk.Safe
+    assert risk(Kind.NodeModules) == Risk.Review
+    assert risk(Kind.SwiftBuild) == Risk.Review
+}
