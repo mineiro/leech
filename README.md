@@ -153,6 +153,10 @@ git config core.hooksPath .githooks
 
 To release, raise the version in `package.blood` and `main.blood`, push, and run `scripts/release.sh`. GitHub then checks the tag again, builds it and publishes the release. Otherwise GitHub only checks pull requests.
 
+## Contribute
+
+Issues are welcome: bugs, folders leech should find, and ideas. Pull requests aren't accepted, so describe the change in an issue instead. Report security problems privately, as [SECURITY.md](SECURITY.md) explains.
+
 ## License
 
 [MIT](LICENSE). The program also contains parts of Blood, under the licenses in [`licenses/blood`](licenses/blood).
