@@ -115,3 +115,40 @@ int64_t leech_gui_choose_folder(uint8_t *out, size_t cap) {
         return copy_out(panel.URL.path, out, cap);
     }
 }
+
+// The disk `path` is on: its name, as the Finder shows it, and its size and free space in
+// megabytes. Free space is what the Finder calls available, purgeable space included.
+static NSDictionary *leech_volume(const uint8_t *path, size_t len) {
+    NSString *p = [[NSString alloc] initWithBytes:path length:len encoding:NSUTF8StringEncoding];
+    if (p == nil) return nil;
+    NSArray *keys = @[ NSURLVolumeLocalizedNameKey, NSURLVolumeTotalCapacityKey, NSURLVolumeAvailableCapacityForImportantUsageKey, NSURLVolumeAvailableCapacityKey ];
+    return [[NSURL fileURLWithPath:p] resourceValuesForKeys:keys error:nil];
+}
+
+int64_t leech_gui_disk_name(const uint8_t *path, size_t len, uint8_t *out, size_t cap) {
+    @autoreleasepool {
+        NSString *name = leech_volume(path, len)[NSURLVolumeLocalizedNameKey];
+        const char *s = name.UTF8String;
+        if (s == NULL) return -1;
+        size_t n = strlen(s);
+        if (n > cap) return -1;
+        memcpy(out, s, n);
+        return (int64_t)n;
+    }
+}
+
+int64_t leech_gui_disk_total_mb(const uint8_t *path, size_t len) {
+    @autoreleasepool {
+        NSNumber *t = leech_volume(path, len)[NSURLVolumeTotalCapacityKey];
+        return t == nil ? -1 : (int64_t)(t.longLongValue / 1000000);
+    }
+}
+
+int64_t leech_gui_disk_free_mb(const uint8_t *path, size_t len) {
+    @autoreleasepool {
+        NSDictionary *v = leech_volume(path, len);
+        NSNumber *f = v[NSURLVolumeAvailableCapacityForImportantUsageKey];
+        if (f == nil || f.longLongValue <= 0) f = v[NSURLVolumeAvailableCapacityKey];
+        return f == nil ? -1 : (int64_t)(f.longLongValue / 1000000);
+    }
+}

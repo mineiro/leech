@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 
 // share/leech beside the program's bin folder, or -1 if the program can't be found.
@@ -49,4 +50,28 @@ int32_t leech_gui_dark(void) {
     if (strstr(line, "prefer-dark") != NULL) return 1;
     if (strstr(line, "prefer-light") != NULL || strstr(line, "default") != NULL) return 0;
     return -1;
+}
+
+// The disk `path` is on, by statvfs: no name here (the window says "Disk"), and its size and
+// the space a normal user may still write, in megabytes.
+static int leech_statvfs(const uint8_t *path, size_t len, struct statvfs *st) {
+    char buf[4096];
+    if (len >= sizeof buf) return -1;
+    memcpy(buf, path, len);
+    buf[len] = 0;
+    return statvfs(buf, st);
+}
+
+int64_t leech_gui_disk_name(const uint8_t *path, size_t len, uint8_t *out, size_t cap) { (void)path; (void)len; (void)out; (void)cap; return -1; }
+
+int64_t leech_gui_disk_total_mb(const uint8_t *path, size_t len) {
+    struct statvfs st;
+    if (leech_statvfs(path, len, &st) != 0) return -1;
+    return (int64_t)((unsigned long long)st.f_blocks * st.f_frsize / 1000000ULL);
+}
+
+int64_t leech_gui_disk_free_mb(const uint8_t *path, size_t len) {
+    struct statvfs st;
+    if (leech_statvfs(path, len, &st) != 0) return -1;
+    return (int64_t)((unsigned long long)st.f_bavail * st.f_frsize / 1000000ULL);
 }

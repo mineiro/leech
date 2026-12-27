@@ -1,4 +1,5 @@
-/// What the system does for the window: Touch ID, the Finder, and finding the pictures.
+/// What the system does for the window: Touch ID, the Finder, the disk's free space, and
+/// finding the pictures.
 /// On Linux there is no Touch ID or Finder, and these say so.
 namespace gui
 
@@ -12,6 +13,21 @@ pub extern service Native {
     priv fn reduce_motion() -> i32 = "leech_gui_reduce_motion";
     priv fn dark() -> i32 = "leech_gui_dark";
     priv fn choose_folder(mut out: [u8]) -> i64 = "leech_gui_choose_folder";
+    priv fn disk_name(path: [u8], mut out: [u8]) -> i64 = "leech_gui_disk_name";
+    priv fn disk_total_mb(path: [u8]) -> i64 = "leech_gui_disk_total_mb";
+    priv fn disk_free_mb(path: [u8]) -> i64 = "leech_gui_disk_free_mb";
+}
+
+/// The disk `path` is on: its name ("Disk" where the system has none to give), and its
+/// size and free space in MB, both 0 when it can't be read.
+pub fn disk_of(path: str) -> (str, u64, u64) needs { Native } {
+    let p = std.bytes.of_str(path)
+    let buf: Vec<u8> = Vec.filled(512, 0u8)
+    let n = Native.disk_name(p.view_of(), mut buf.items.slice_mut(0, 512))
+    let name = text_of(buf, n)
+    let total = Native.disk_total_mb(p.view_of())
+    let free = Native.disk_free_mb(p.view_of())
+    (if name.is_empty() { "Disk" } else { name }, if total > 0 { total.to_u64() } else { 0 }, if free > 0 { free.to_u64() } else { 0 })
 }
 
 /// Where the app keeps its pictures: in Leech.app, in `share/leech` beside the program on

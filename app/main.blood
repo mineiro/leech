@@ -394,6 +394,15 @@ fn run() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui
         let lively = focused && !a.reduced
         if lively || busy || shooting { w.invalidate() }
         a.win_h = w.vp().h
+        a.win_w = w.vp().w
+        // The disk's free space, every few seconds: deleting and emptying the Trash change it.
+        if !s.places.root.is_empty() && (a.t - a.disk_at > 4.0 || a.disk_at < 0.0) {
+            let (name, total, free) = disk_of(s.places.root)
+            a.disk_name = name
+            a.disk_total_mb = total
+            a.disk_free_mb = free
+            a.disk_at = a.t
+        }
         a.rv_scrolled = a.sheet && w.scroll_of(ui.key("root").child("review-page").child("frame").child("review").child("manifest")) > 0.5
         let kind = w.step_host_with(a, mut sh, draw)
         // Keep the review's keyboard focus in view: when it moved, scroll the list as a wheel
