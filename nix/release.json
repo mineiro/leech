@@ -6,5 +6,9 @@
     "linux-x86_64": "cc9b47653e1117db242d3cebaf14ceeaaa41af9d0572f002f6de0adfca22ec4c",
     "linux-arm64": "5b64ad1ca0f6a5ebe41d30651461830594ef17c4ac572dfc2ea8790d81f4b78f"
   },
-  "app": "3acc55b7a1b09de84ef281ac458d5ea1e171fcd4674f0b532471e55c6941c904"
+  "app": "3acc55b7a1b09de84ef281ac458d5ea1e171fcd4674f0b532471e55c6941c904",
+  "app-linux": {
+    "linux-x86_64": "66e7b552a4ba87469e90c0dbde4e138c26f6137d5e3a8abf7f48483f294024fe",
+    "linux-arm64": "272f59cdad78eb427e2d34e307e11fb17d7157a5d788186198860eef92a2ea50"
+  }
 }
