@@ -53,7 +53,7 @@ Use `--device CUDA`, `METAL`, `CPU`, or `AUTO` as appropriate. Add `--only jar_f
 
 ## The light set
 
-`src/jar-light.blend` is the same jar in a bright-field studio, for the app's light look. Only its glass (`jar_back`, `jar_stopper`, `jar_front`) is used, in `app/assets/jar-light/`: glass shows the room, but its liquid renders went grey at the base. The light look's liquids are the dark set's with their shadows lifted instead, by `src/grade_light.sh` (gamma 1.3 for the blood, 1.24 for the ash), since a bright room lights what sits in it.
+`src/jar-light.blend` is the same jar in a bright-field studio, for the app's light look. Only its glass (`jar_back`, `jar_stopper`, `jar_front`) is used, in `app/assets/jar-light/`: glass shows the room, but its liquid renders went grey at the base. The light look's liquids are the dark set's with their shadows lifted instead, by `src/derive.sh` (gamma 1.3 for the blood, 1.24 for the ash), since a bright room lights what sits in it.
 
 - `whiteroom()`: a warm white world (0.86, 0.85, 0.82) at strength 1, the plum and rose fills made neutral and halved, two black flags (hidden from the camera) beyond the frame's left and right so the walls keep crisp dark edges, and the acid etch frosted grey instead of glowing.
 - `flag_reflections(0.15)`: glossy rays see the room at 0.15 of its strength, as flags above the set would, so the blood's surface stays crimson instead of mirroring the ceiling.
@@ -65,5 +65,6 @@ blender -b src/jar-light.blend --python-exit-code 1 -P src/render_layers.py -- -
 
 ## How the app departs from the paint order
 
-- With ash over blood, the app skips the ash base, the blood meniscus and its popping bubbles. The ash is opaque, so the seam is the near edge's arc: the ash column carries its stripes down to it, drawn as 16 clipped copies, one per pixel of dip, each as wide as the arc at that depth.
+- With ash over blood, the app skips the ash base and the blood meniscus, and draws `ash_belly_K.png` at (66, B): the ash's rounded underside down to the near edge's arc, antialiased, with K = round(t mod 19.8) so its stripes carry on from the column. Bubbles rise only to clear of that arc and go without popping.
+- `src/derive.sh` makes the belly strips for both sets, the light set's liquids, and the blood column, whose wall highlight it carries down to the bottom (the render stopped it 40 px short, leaving a dark block at the foot; the render is kept as `liquid_blood_col.orig.png`). Run it after rendering either set.
 - A moving surface deepens (its ellipse grows taller, up to 30%) but never widens, so it stays inside the glass.
