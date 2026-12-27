@@ -1,6 +1,6 @@
 # Leech specimen jar
 
-The final set was rendered in Blender 5.3.1, Cycles OptiX on an RTX 5090, with 1,024 samples and OpenImageDenoise. All 11 frames took 17.777 s in one Blender process, excluding transfer.
+The first set was rendered in Blender 5.3.1, Cycles OptiX on an RTX 5090, with 1,024 samples and OpenImageDenoise; all 11 frames took 17.777 s in one Blender process, excluding transfer. The current set, after the key strip was lengthened, was rendered on a Mac with Metal at 512 samples, denoised, into `app/assets/jar` (`--out ../../app/assets/jar`, then `preview.png` moved here).
 
 All coordinates are 2× pixels, measured from the top left. The canvas is **352 × 440** (176 × 220 points at 2×). PNGs contain straight-alpha sRGB RGBA. Use normal source-over blending. Premultiply once on upload if the renderer expects premultiplied textures.
 
@@ -57,14 +57,14 @@ Use `--device CUDA`, `METAL`, `CPU`, or `AUTO` as appropriate. Add `--only jar_f
 
 - `whiteroom()`: a warm white world (0.86, 0.85, 0.82) at strength 1, the plum and rose fills made neutral and halved, two black flags (hidden from the camera) beyond the frame's left and right so the walls keep crisp dark edges, and the acid etch frosted grey instead of glowing.
 - `flag_reflections(0.15)`: glossy rays see the room at 0.15 of its strength, as flags above the set would, so the blood's surface stays crimson instead of mirroring the ceiling.
-- The contact card is 0.04 higher (z = −2.311) so its shadow meets the foot. The dark set's `jar_back.png` had its shadow lifted the same 4 px after rendering.
+- In both scenes the contact card is 0.04 higher (z = −2.311) so its shadow meets the foot, and the key strip is 1.2 longer at the bottom (5.9, its power raised to match), so its reflection runs down the left wall to the foot; it used to end in a hard edge at y ≈ 358. `src/lengthen_key.py` made both changes.
 
 ```sh
-blender -b src/jar-light.blend --python-exit-code 1 -P src/render_layers.py -- --out ../../app/assets/jar-light --device METAL --samples 512 --only jar_back jar_stopper jar_front
+blender -b src/jar-light.blend --python-exit-code 1 -P src/render_layers.py -- --out ../../app/assets/jar-light --device METAL --samples 512 --only jar_back jar_stopper jar_front preview
 ```
 
 ## How the app departs from the paint order
 
 - With ash over blood, the blood's crimson surface and its popping bubbles show over the ash's bottom, as in the paint order above.
-- `src/derive.sh` makes the light set's liquids and the blood column, whose wall highlight it carries down to the bottom (the render stopped it 40 px short, leaving a dark block at the foot; the render is kept as `liquid_blood_col.orig.png`). Run it after rendering either set.
+- `src/derive.sh` makes the light set's liquids from the dark set's. Run it after rendering the dark set.
 - A moving surface deepens (its ellipse grows taller, up to 30%) but never widens, so it stays inside the glass.
