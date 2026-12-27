@@ -323,7 +323,8 @@ fn table_d(a: App, mut v: ui.View<Msg>) {
                             if !one_fate { swatch(hue, mut v, "k", if frees_now(f) { BLOOD } else { TRASHED }) }
                             let note = if one_note { "" } else { fate_note(f) }
                             v.row("w", ui.Box { gap: 0.0, align: .Center }) { mut v =>
-                                if !one_fate { txt(hue, mut v, "t", fate(f), TEXT2, 12.5, 0) }
+                                // With a note beside it, the fate takes one word, so the cell never wraps.
+                                if !one_fate { txt(hue, mut v, "t", if note.is_empty() { fate(f) } else if frees_now(f) { "Deleted" } else { "Trash" }, TEXT2, 12.5, 0) }
                                 if !note.is_empty() { txt(hue, mut v, "n", if one_fate { note } else { " · $note" }, AMBER, 12.5, 1) }
                             }
                         }
@@ -377,9 +378,12 @@ fn jar_d(a: App, mut v: ui.View<Msg>) {
     v.col("jar", ui.Box { w: .Fixed(208.0), h: .Fill, gap: 10.0, pad: ui.Insets { left: 16.0, top: 16.0, right: 16.0, bottom: 16.0 } }) { mut v =>
         // The count and figures stand together right over the jar they describe.
         v.spacer("room", .Fill, .Fill)
-        v.col("head", ui.Box { gap: 1.0 }) { mut v =>
-            txt(hue, mut v, "t", "Selected", TEXT2, 11.0, 2)
-            txt(hue, mut v, "n", if dn + tn == 0 { "Nothing selected" } else { "${dn + tn} folder${if dn + tn == 1 { "" } else { "s" }}" }, CREAM, 17.0, 3)
+        // With nothing selected, the line under the jar says so; nothing here repeats it.
+        if dn + tn > 0 {
+            v.col("head", ui.Box { gap: 1.0 }) { mut v =>
+                txt(hue, mut v, "t", "Selected", TEXT2, 11.0, 2)
+                txt(hue, mut v, "n", "${dn + tn} folder${if dn + tn == 1 { "" } else { "s" }}", CREAM, 17.0, 3)
+            }
         }
         if dn + tn > 0 {
             figure(hue, mut v, "now", BLOOD, "Frees now", dm, dn, "")
