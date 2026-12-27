@@ -1,6 +1,6 @@
 /// The main window: the folders by project, each saying where it goes, and a jar whose two
-/// tones are what frees now and what waits in the Trash. One clinical voice; the creature
-/// lives in the chrome and its animations. Selection is the Mac's accent, never blood.
+/// tones are what frees now and what waits in the Trash. One clinical voice.
+/// Selection is the Mac's accent, never blood.
 namespace gui
 
 /// Room for the macOS window buttons, which sit over the content with a unified toolbar.
@@ -214,7 +214,7 @@ pub fn ledger_d(a: App, mut v: ui.View<Msg>) {
 fn sidebar_d(a: App, mut v: ui.View<Msg>) {
     let hue = a.tone
     // As in the Finder: no name or logo, the places start under the window buttons, level
-    // with the panel. The creature lives on the jar.
+    // with the panel.
     v.col("side", ui.Box { w: .Fixed(220.0), h: .Fill, gap: 1.0, pad: ui.Insets { left: 10.0, top: TOOLBAR, right: 10.0, bottom: 12.0 } }) { mut v =>
         side_item(a, mut v, 0, "folder")
         side_header(hue, mut v, "h1", "Where it goes")
@@ -360,10 +360,6 @@ fn table_d(a: App, mut v: ui.View<Msg>) {
     }
 }
 
-/// The creature on the jar's lid: its size, and how far above the jar's top its box starts.
-const CREATURE: f32 = 72.0
-const PERCH: f32 = 59.0
-
 /// The disk the scanned folder is on: how much is free now, a bar of how it's used with
 /// what the selection frees in its colours, and how much will be free after.
 fn disk_gauge(a: App, mut v: ui.View<Msg>, dm: u64, tm: u64) {
@@ -432,22 +428,9 @@ fn jar_d(a: App, mut v: ui.View<Msg>) {
             figure(hue, mut v, "later", TRASHED, "To the Trash", tm, tn, "Frees when you empty it")
         }
         let t = a.t
-        // The creature sits on the jar's lid, where what it does means something: it watches
-        // the list, flinches at a risky pick, and swallows as the jar drains.
-        v.stack("glass", ui.Box { w: .Fill, h: .Fixed(PERCH + 220.0), pad: ui.Insets { bottom: 10.0 } }) { mut v =>
-            v.col("jar", ui.Box { w: .Fill, align: .Center, pad: ui.Insets { top: PERCH } }) { mut v =>
-                if a.jar.len() == JAR_LAYERS { jar_3d(a, mut v) } else {
-                    v.canvas("jar", ui.Size { w: 176.0, h: 220.0 }) { mut c, _ => slim_jar(hue, mut c, 176.0, 220.0, dm.to_f32() / total, tm.to_f32() / total, t) }
-                }
-            }
-            if !a.frames.is_empty() {
-                let box = CREATURE * 1.28
-                // Where it is in the window, for its gaze: the jar column's middle, over the lid.
-                let cx = a.win_w - 10.0 - 104.0
-                let cy = a.win_h - 10.0 - 16.0 - 30.0 - 10.0 - 10.0 - 220.0 - PERCH + box / 2.0
-                v.col("perch", ui.Box { w: .Fill, align: .Center, pad: ui.Insets { top: 0.0 } }) { mut v =>
-                    mascot(a, mut v, "creature", CREATURE, cx, cy)
-                }
+        v.col("glass", ui.Box { w: .Fill, align: .Center, pad: ui.Insets { top: 4.0, bottom: 10.0 } }) { mut v =>
+            if a.jar.len() == JAR_LAYERS { jar_3d(a, mut v) } else {
+                v.canvas("jar", ui.Size { w: 176.0, h: 220.0 }) { mut c, _ => slim_jar(hue, mut c, 176.0, 220.0, dm.to_f32() / total, tm.to_f32() / total, t) }
             }
         }
         // The primary button in ink, so the only colour here is the jar's. With nothing
@@ -486,7 +469,7 @@ fn column(mut v: ui.View<Msg>, key: str, id: ui.ImageId, y: f32, rows: f32, bott
 }
 
 /// The rendered jar, its two liquids at their sprung levels, bubbles rising in the blood,
-/// and the stopper popping as the creature swallows.
+/// and the stopper popping after a deletion.
 fn jar_3d(a: App, mut v: ui.View<Msg>) {
     // Glass lit for the look it sits in: it shows the room around it.
     let jar = if a.tone.light && a.jar_light.len() == JAR_LAYERS { a.jar_light.clone() } else { a.jar.clone() }

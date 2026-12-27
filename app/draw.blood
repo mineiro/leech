@@ -1,0 +1,20 @@
+/// A few canvas helpers, and an easing curve.
+namespace gui
+
+pub fn at(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x, y) }
+
+pub fn stroke(c: ui.Color, w: f32) -> ui.canvas.StrokeStyle { ui.canvas.StrokeStyle { ink: c, width: w } }
+
+/// A filled rectangle, as one thick stroke, which is antialiased where triangles aren't.
+pub fn block(mut c: ui.canvas.Ctx, x: f32, y: f32, w: f32, h: f32, col: ui.Color) {
+    if w <= 0.0 || h <= 0.0 { return }
+    c.line(at(x, y + h / 2.0), at(x + w, y + h / 2.0), stroke(col, h))
+}
+
+/// A filled disc.
+pub fn disc(mut c: ui.canvas.Ctx, cx: f32, cy: f32, r: f32, col: ui.Color, _n: u64) {
+    c.arc(at(cx, cy), r / 2.0, 0.0, 2.0 * std.f32.PI, stroke(col, r))
+}
+
+/// `x` from 0 to 1 eased out and back: up then down, for hops and swells.
+pub fn arch(x: f32) -> f32 { if x <= 0.0 || x >= 1.0 { 0.0 } else { std.f32.sin(std.f32.PI * x) } }

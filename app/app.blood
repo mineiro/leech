@@ -34,28 +34,11 @@ pub struct App {
     pub done: u64,
     pub doing: u64,
     pub effects: Vec<Effect>,
-    /// Seconds since start, for the creature.
+    /// Seconds since start, for what moves: the jar, the sheet, the hold.
     pub t: f32,
-    /// The creature: idle loop, the swallow after deleting, the recoil at a risky pick,
-    /// and a still for after a big meal.
-    pub frames: Vec<ui.ImageId>,
-    pub gulp: Vec<ui.ImageId>,
-    pub flinch: Vec<ui.ImageId>,
-    pub sated: ui.ImageId,
-    /// Looking towards 7 columns by 5 rows of directions, column first, and blinking.
-    pub gaze: Vec<ui.ImageId>,
-    pub blink: ui.ImageId,
-    pub flinch_at: f32,
-    /// The pointer, eased so the creature turns rather than snaps, and how much it is
-    /// paying attention: 1 while the pointer moves, fading to 0 when it rests.
+    /// The pointer, put back after the review scrolls a row into view.
     pub px: f32,
     pub py: f32,
-    pub eased_x: f32,
-    pub eased_y: f32,
-    pub moved_at: f32,
-    pub attention: f32,
-    /// When something was last picked, for an eager hop.
-    pub hop_at: f32,
     pub sheet: bool,
     /// Hold to confirm instead of Touch ID: on Linux, or on a Mac that can't ask.
     pub linux: bool,
@@ -72,7 +55,7 @@ pub struct App {
     pub key_seen: f32,
     pub key_repeated: bool,
     pub keys_lift: bool,
-    /// What was "deleted", and when, for the creature's gulp.
+    /// What was deleted, and when, for the jar's stopper popping.
     pub fed_mb: u64,
     pub fed_at: f32,
     pub picked: u64,
@@ -106,7 +89,7 @@ pub struct App {
     pub res: Outcome,
     pub res_shown: bool,
     pub res_details: bool,
-    /// The system asks for less motion: the creature holds still, the jar's levels snap, and
+    /// The system asks for less motion: the jar's levels snap, and
     /// the review appears without sliding.
     pub reduced: bool,
     pub jar: Vec<ui.ImageId>,
@@ -120,7 +103,6 @@ pub struct App {
     pub win_h: f32,
     /// The review's list is scrolled, so its top edge needs a line under the title.
     pub rv_scrolled: bool,
-    pub win_w: f32,
     /// The disk the scanned folder is on: its name, size and free space in MB, and when
     /// they were last read.
     pub disk_name: str,
@@ -134,11 +116,10 @@ pub fn App.empty(hold: bool) -> App {
     App {
         folders: [], projects: [], root_shown: "", scanning: false, scan_at: "", scan_found: 0, scanned_at: -10.0, left_out: 0,
         deleting: false, done: 0, doing: 0, effects: [],
-        t: 0.0, frames: [], gulp: [], flinch: [], sated: ui.ImageId.none(), gaze: [], blink: ui.ImageId.none(),
-        flinch_at: -10.0, px: 590.0, py: 380.0, eased_x: 590.0, eased_y: 380.0, moved_at: -10.0, attention: 0.0, hop_at: -10.0, sheet: false,
+        t: 0.0, px: 590.0, py: 380.0, sheet: false,
         linux: hold,
         tone: Tone { light: false }, holding: false, held: 0.0, shift: false, key_hold: false, key_seen: 0.0, key_repeated: false, keys_lift: std.os.macos(), fed_mb: 0, fed_at: -10.0, picked: 0, note: "", filter: 0, search: "", sort: 0, closed: [], rv_open: [], sheet_at: -10.0, rv_pos: 0, on_go: false, rv_all: false, auth: false, dropped: [], rv_note: "", res: no_outcome(), res_shown: false, res_details: false,
-        reduced: false, jar: [], jar_light: [], jar_b: 0.0, jar_t: 0.0, jar_bv: 0.0, jar_tv: 0.0, win_h: 760.0, rv_scrolled: false, win_w: 1180.0, disk_name: "", disk_total_mb: 0, disk_free_mb: 0, disk_at: -10.0,
+        reduced: false, jar: [], jar_light: [], jar_b: 0.0, jar_t: 0.0, jar_bv: 0.0, jar_tv: 0.0, win_h: 760.0, rv_scrolled: false, disk_name: "", disk_total_mb: 0, disk_free_mb: 0, disk_at: -10.0,
     }
 }
 
@@ -159,42 +140,6 @@ pub fn App.total_mb(a: App) -> u64 {
     for f in a.folders { n += f.mb }
     n
 }
-
-/// Whether the creature is in the middle of a swallow, a recoil or its rest after a meal,
-/// which looking at the pointer doesn't interrupt.
-pub fn App.busy(a: App) -> bool {
-    let fed = a.t - a.fed_at
-    if fed >= 0.0 && (fed * 15.0).to_u64() < a.gulp.len() { return true }
-    if fed >= 0.0 && a.fed_mb >= 1000 && fed < 8.0 { return true }
-    let flinched = a.t - a.flinch_at
-    flinched >= 0.0 && (flinched * 16.0).to_u64() < a.flinch.len()
-}
-
-/// The creature's frame for now: a swallow just after deleting, a recoil just after a
-/// risky pick, sated for a while after a big meal, and otherwise its idle loop.
-pub fn App.frame(a: App) -> ui.ImageId {
-    let fed = a.t - a.fed_at
-    if a.reduced {
-        // A state, not a motion: sated for a while after a big meal, otherwise still.
-        if fed >= 0.0 && fed < 8.0 && a.fed_mb >= 1000 && !a.sated.is_none() { return a.sated }
-        return if a.frames.is_empty() { ui.ImageId.none() } else { a.frames[0] }
-    }
-    if fed >= 0.0 && !a.gulp.is_empty() {
-        let k = (fed * 15.0).to_u64()
-        if k < a.gulp.len() { return a.gulp[k] }
-        if a.fed_mb >= 1000 && fed < 8.0 { return a.sated }
-    }
-    let flinched = a.t - a.flinch_at
-    if flinched >= 0.0 && !a.flinch.is_empty() {
-        let k = (flinched * 16.0).to_u64()
-        if k < a.flinch.len() { return a.flinch[k] }
-    }
-    if a.frames.is_empty() { return ui.ImageId.none() }
-    a.frames[(a.t * 24.0).to_u64() % a.frames.len()]
-}
-
-/// Whether picking `f` should make it recoil: it may hold work, or needs a download.
-fn risky(f: Folder) -> bool { f.level == leech.Level.Precious || f.level == leech.Level.Cache }
 
 /// Whether `m` changes which folders are selected, which waits while deleting.
 fn selects(m: Msg) -> bool {
@@ -226,8 +171,6 @@ pub fn on(mut a: App, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             }
             a.picked = i + 1
             a.folders[i].latched = to
-            if a.folders[i].latched { a.hop_at = a.t }
-            if a.folders[i].latched && risky(a.folders[i]) { a.flinch_at = a.t }
         },
         Msg.LatchProject(p) => {
             // D only touches what its filter and search show.
@@ -237,11 +180,7 @@ pub fn on(mut a: App, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             }
             let all = true
             for i in these { if !a.folders[i].latched { all = false } }
-            if !all { a.hop_at = a.t }
-            for i in these {
-                a.folders[i].latched = !all
-                if !all && risky(a.folders[i]) { a.flinch_at = a.t }
-            }
+            for i in these { a.folders[i].latched = !all }
         },
         Msg.Pick(i) => a.picked = i,
         Msg.Search(s) => a.search = s,
@@ -253,18 +192,11 @@ pub fn on(mut a: App, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         // The suggested selection; it still goes through the review.
         Msg.Suggest => {
             for i in 0..a.folders.len() { if suggested(a.folders[i]) { a.folders[i].latched = true } }
-            a.hop_at = a.t
         },
         Msg.LatchShown => {
-            let risky_any = false
             for i in 0..a.folders.len() {
-                if passes_d(a.folders[i], a.filter, a.search) && !a.folders[i].latched {
-                    a.folders[i].latched = true
-                    if risky(a.folders[i]) { risky_any = true }
-                }
+                if passes_d(a.folders[i], a.filter, a.search) { a.folders[i].latched = true }
             }
-            a.hop_at = a.t
-            if risky_any { a.flinch_at = a.t }
         },
         Msg.Clear => for i in 0..a.folders.len() { a.folders[i].latched = false },
         // Dropped from the review: it stays, and the review closes when nothing is left.
@@ -391,8 +323,6 @@ pub fn on(mut a: App, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             a.on_go = false
             a.auth = false
             a.rv_all = false
-            // It recoils, once the review has slid in, if anything risky is going.
-            for f in a.folders { if f.latched && asks_twice_for(f) { a.flinch_at = a.t + 0.2 } }
             a.dropped = []
             a.rv_note = ""
             a.rv_open = []
@@ -562,7 +492,7 @@ pub fn feed(mut a: App) {
 }
 
 /// What deleting did, once it is done: those deleted and trashed leave the list, the
-/// skipped stay, no longer selected, and the creature swallows what it got.
+/// skipped stay, no longer selected, and the jar's stopper pops.
 pub fn fed(mut a: App, move o: Outcome) {
     let left: Vec<Folder> = []
     for f in a.folders {
