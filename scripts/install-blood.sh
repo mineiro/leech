@@ -8,15 +8,15 @@ dir=${1:?usage: install-blood.sh DIR}
 
 version=$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' "$(dirname "$0")/../workspace.blood")
 case "$version $(uname -sm)" in
-    "0.0.24 Darwin arm64")
+    "0.0.25 Darwin arm64")
         host=macos-arm64
-        hash=092cfc0b1a1b47b59e237d0ccf419a0c39ccc57e2f88b348fea947490574fac7 ;;
-    "0.0.24 Linux x86_64")
+        hash=d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566 ;;
+    "0.0.25 Linux x86_64")
         host=linux-x86_64
-        hash=e17a873659d8efbc8b772a50fdfda5d4caa34918f03d69b7bbc519028aceda94 ;;
-    "0.0.24 Linux aarch64")
+        hash=0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84 ;;
+    "0.0.25 Linux aarch64")
         host=linux-arm64
-        hash=668b100fa33ad18a6ecd06977bf758c0c24eccdcdf2ea8f813d37d83c7f483d9 ;;
+        hash=68a0dd09f4386ee8a39c4120857e015fc94afa1830ca98341bb7a0fb294b2249 ;;
     *)
         echo "no hash for Blood '$version' on $(uname -sm)" >&2
         exit 1 ;;

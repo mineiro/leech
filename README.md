@@ -38,7 +38,7 @@ gh release download -R mineiro/leech -p 'leech-macos-arm64.tar.gz' -O - | tar -x
 
 `~/.local/bin` has to be on your `PATH`.
 
-Or build it with [Blood](https://github.com/anomalyco/blood) 0.0.24:
+Or build it with [Blood](https://github.com/anomalyco/blood) 0.0.25:
 
 ```sh
 blood pkg fetch

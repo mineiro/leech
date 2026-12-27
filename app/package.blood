@@ -2,7 +2,7 @@
 // reads or changes folders is the `leech` package's; this one draws, and asks the system
 // for Touch ID and the Finder.
 Package {
-    name: "leech_app"
+    name: "leech-app"
     version: "0.1.9"
     entry: "gui.main"
     // `.Fs` reads the app's pictures, and is what leech's `Disk.Live` and `Reaper.Live`
