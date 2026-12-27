@@ -52,6 +52,8 @@ fn glyph(name: str) -> str {
     if name == "clock" { return "◷" }
     if name == "checkmark.circle" { return "◉" }
     if name == "sparkles" { return "✦" }
+    if name == "minus.circle" { return "⊖" }
+    if name == "exclamationmark.triangle.fill" { return "⚠" }
     "•"
 }
 

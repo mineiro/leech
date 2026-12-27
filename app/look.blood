@@ -11,6 +11,8 @@ pub const BLOOD: u32 = 0xdc1f3a
 /// The confirm button when everything goes to the Trash: active, but not blood.
 pub const ASH_BUTTON: u32 = 0x7f6f67
 pub const GLASS: u32 = 0x3a3434
+/// A list's surface, a step up from the window: lighter in the dark, white in the light.
+pub const CARD: u32 = 0x1d1b1a
 
 /// The light or dark look. Colours are written as they are in the dark, and `of` gives their
 /// light counterpart.
@@ -40,6 +42,7 @@ pub fn Tone.of(k: Tone, rgb: u32) -> u32 {
         0x6b5d57 => 0x9c8d86,
         0x7f6f67 => 0x6f5f57,
         0x92817a => 0x7d6c65,
+        0x1d1b1a => 0xfdfcfb,
         // Text that sits on blood or ash stays white.
         0xffffff => 0xffffff,
         _ => flip_lightness(rgb),
