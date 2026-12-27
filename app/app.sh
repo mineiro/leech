@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds Leech.app in build/, with all it needs inside. With --universal, it also runs on
-# Intel Macs. Signs it ad hoc, for this Mac only: a Developer ID build is still to come.
+# Intel Macs. Signs it ad hoc, for this Mac; scripts/sign.sh signs a release with a Developer ID.
 set -eu
 cd "$(dirname "$0")/.."
 targets=$(uname -m | sed s/arm64/aarch64/)

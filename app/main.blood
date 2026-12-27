@@ -2,6 +2,7 @@
 /// confirmed, asks the system for Touch ID, and draws.
 ///
 ///   leech-app [FOLDER] [--light | --dark] [--reduce-motion] [--hold]
+///   leech-app --version
 ///   LEECH_THEME=light or dark does what --light and --dark do.
 ///   For pictures: --shot out.png [--after S] [--latched N] [--review] [--focus N] [--pick N] [--scroll PT] [--window]
 namespace gui
@@ -140,6 +141,11 @@ fn pin_of(a: App, w: ui.Scene<Msg>) -> (u64, f32, f32) {
 }
 
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    // Its version, without opening a window: what a release is checked with.
+    if std.os.args().contains("--version") {
+        std.sys.Stdio.write_out("${leech.VERSION}\n") catch { std.sys.IoError { .. } => return 1 }
+        return 0
+    }
     provide { ui.WindowHost, Native, leech.Disk.Live, leech.Reaper.Live, std.tasks.PoolTasks } { run() }
 }
 

@@ -15,6 +15,41 @@
         aarch64-linux = "linux-arm64";
       };
       forEachSystem = nixpkgs.lib.genAttrs (builtins.attrNames archives);
+      # The app, as Apple signed it: building it here instead would lose the signature, and
+      # need Xcode. Only once a release carries it.
+      hasApp = system: release ? app && nixpkgs.lib.hasSuffix "darwin" system;
+      leechAppFor =
+        pkgs:
+        pkgs.stdenvNoCC.mkDerivation {
+          pname = "leech-app";
+          inherit (release) version;
+          src = pkgs.fetchurl {
+            url = "https://github.com/mineiro/leech/releases/download/v${release.version}/Leech-${release.version}.zip";
+            sha256 = release.app;
+          };
+          nativeBuildInputs = [ pkgs.unzip ];
+          sourceRoot = ".";
+          dontConfigure = true;
+          dontBuild = true;
+          # Any change would break the signature.
+          dontFixup = true;
+          installPhase = ''
+            runHook preInstall
+            mkdir -p $out/Applications
+            cp -R Leech.app $out/Applications/
+            runHook postInstall
+          '';
+          meta = {
+            description = "Finds rebuildable build folders and frees their space";
+            homepage = "https://github.com/mineiro/leech";
+            license = pkgs.lib.licenses.mit;
+            sourceProvenance = [ pkgs.lib.sourceTypes.binaryNativeCode ];
+            platforms = [
+              "aarch64-darwin"
+              "x86_64-darwin"
+            ];
+          };
+        };
       leechFor =
         pkgs:
         let
@@ -49,11 +84,23 @@
         };
     in
     {
-      packages = forEachSystem (system: rec {
-        leech = leechFor nixpkgs.legacyPackages.${system};
-        default = leech;
-      });
+      packages = forEachSystem (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+        in
+        rec {
+          leech = leechFor pkgs;
+          default = leech;
+        }
+        // nixpkgs.lib.optionalAttrs (hasApp system) { leech-app = leechAppFor pkgs; }
+      );
 
-      overlays.default = final: prev: { leech = leechFor final; };
+      overlays.default =
+        final: prev:
+        { leech = leechFor final; }
+        // nixpkgs.lib.optionalAttrs (hasApp prev.stdenv.hostPlatform.system) {
+          leech-app = leechAppFor final;
+        };
     };
 }

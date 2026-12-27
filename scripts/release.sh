@@ -1,25 +1,43 @@
 #!/usr/bin/env bash
-# Checks everything here first, then pushes the tag that makes GitHub build the release.
-# The version comes from package.blood.
+# Releases a version everywhere: release.sh 0.2.0. Checks everything here first, then pushes the
+# tag that makes GitHub build, sign and publish it, waits, and points Homebrew and Nix at it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 fail() { echo "$1" >&2; exit 1; }
 
-version=$(sed -n 's/^ *version: "\(.*\)"$/\1/p' package.blood)
+repo=mineiro/leech
+version=${1:?usage: release.sh VERSION}
 tag="v$version"
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "$version isn't a version like 0.2.0."
 [ -z "$(git status --porcelain)" ] || fail "commit or stash your changes first."
 [ "$(git branch --show-current)" = main ] || fail "releases are made from main."
 git fetch --quiet --tags origin main
-[ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || fail "main and origin/main differ. push or pull first."
-! git rev-parse --quiet --verify "refs/tags/$tag" >/dev/null || fail "$tag exists. raise the version in package.blood and main.blood."
+[ -z "$(git rev-list HEAD..origin/main)" ] || fail "origin/main has commits you don't. pull first."
+! git rev-parse --quiet --verify "refs/tags/$tag" >/dev/null || fail "$tag exists already."
 
+# The command and the app share one version.
+sed -i '' "s/^    version: \".*\"$/    version: \"$version\"/" package.blood app/package.blood
+sed -i '' "s/^pub const VERSION: str = \".*\"$/pub const VERSION: str = \"$version\"/" main.blood
 scripts/check.sh
 scripts/audit.sh
 scripts/package.sh macos-arm64
 scripts/package.sh macos-x86_64
+app/app.sh --universal
+[ "$(build/Leech.app/Contents/MacOS/Leech --version)" = "$version" ] || fail "the app doesn't say it is $version."
 
+if [ -n "$(git status --porcelain)" ]; then git commit -q -m "Release $version" package.blood app/package.blood main.blood; fi
 git tag -a "$tag" -m "$tag"
 # The checks just ran on this commit.
-git push --no-verify origin "$tag"
-echo "pushed $tag. follow it with: gh run watch"
+git push --no-verify --atomic origin main "$tag"
+
+echo "pushed $tag. GitHub builds it now, and Apple checks the app, which takes a few minutes."
+run=
+for _ in {1..30}; do
+    run=$(gh run list -R "$repo" --workflow release.yml --branch "$tag" --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+    [ -z "$run" ] || break
+    sleep 2
+done
+[ -n "$run" ] || fail "GitHub didn't start. look there, and run scripts/publish.sh once it is done."
+gh run watch "$run" -R "$repo" --exit-status --compact || fail "it failed. see: gh run view $run --log-failed"
+scripts/publish.sh
