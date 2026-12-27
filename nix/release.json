@@ -1,10 +1,10 @@
 {
-  "version": "0.1.12",
+  "version": "0.1.13",
   "sha256": {
-    "macos-arm64": "869860fe339edcf83b7377bc7afc25201398c36f5161956ba79f664ca4dc3bd4",
-    "macos-x86_64": "011fe962c3b6344eafffc188d9ccd0b43e2c4bd0bfa5f537ef733e3a475b1d14",
-    "linux-x86_64": "678e61db6f42b41bcbb7499dd15eaed0c990168bb8d20b03dd845f21b6567f39",
-    "linux-arm64": "e160a951555ade262c06341b1d909828833c3cef9469d5fe49179c07705218b8"
+    "macos-arm64": "cf21d6c229e85c6a1fa2cdf28db4686c1200e8c2b6484caa2f481238d48fb9ce",
+    "macos-x86_64": "5f47db745693df7962627e99c21ba1c3b93ca50244f046de728290c912e694fc",
+    "linux-x86_64": "cc9b47653e1117db242d3cebaf14ceeaaa41af9d0572f002f6de0adfca22ec4c",
+    "linux-arm64": "5b64ad1ca0f6a5ebe41d30651461830594ef17c4ac572dfc2ea8790d81f4b78f"
   },
-  "app": "985964d10f3b43ecaac83eabddcb1eb4eb6ce4a39a2d2e372da7c3aa32c44168"
+  "app": "3acc55b7a1b09de84ef281ac458d5ea1e171fcd4674f0b532471e55c6941c904"
 }
