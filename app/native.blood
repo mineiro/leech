@@ -15,6 +15,8 @@ pub extern service Native {
     priv fn choose_begin() -> i32 = "leech_gui_choose_begin";
     priv fn choose_poll(mut out: [u8]) -> i64 = "leech_gui_choose_poll";
     priv fn can_choose() -> i32 = "leech_gui_can_choose";
+    priv fn add_about() = "leech_gui_add_about";
+    priv fn open_site() = "leech_gui_open_site";
     priv fn disk_name(path: [u8], mut out: [u8]) -> i64 = "leech_gui_disk_name";
     priv fn disk_total_mb(path: [u8]) -> i64 = "leech_gui_disk_total_mb";
     priv fn disk_free_mb(path: [u8]) -> i64 = "leech_gui_disk_free_mb";
@@ -42,6 +44,12 @@ pub fn resources() -> str needs { Native } {
 
 /// Whether the system has a folder picker: always on a Mac; on Linux, zenity or kdialog.
 pub fn can_choose() -> bool needs { Native } { Native.can_choose() == 1 }
+
+/// Puts About Leech at the top of the app menu, where the system has one.
+pub fn add_about() needs { Native } { Native.add_about() }
+
+/// Opens the project's page in the browser.
+pub fn open_site() needs { Native } { Native.open_site() }
 
 /// Puts up the system's folder picker. False if there is none.
 pub fn choose_begin() -> bool needs { Native } { Native.choose_begin() == 1 }

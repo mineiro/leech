@@ -400,3 +400,17 @@ test "on the first window, a place or a typed path is scanned, and nothing else 
     match a.effects[0] { Effect.Scan(p) => assert p == "/u", _ => assert false }
     match a.effects[1] { Effect.Scan(p) => assert p == "~/work", _ => assert false }
 }
+
+test "About opens and closes by its button or Esc, but not over the review" {
+    let a = App.empty(true)
+    send(mut a, Msg.About)
+    assert a.about
+    send(mut a, Msg.Esc)
+    assert !a.about
+    send(mut a, Msg.About)
+    send(mut a, Msg.About)
+    assert !a.about
+    a.sheet = true
+    send(mut a, Msg.About)
+    assert !a.about
+}

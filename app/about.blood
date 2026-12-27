@@ -1,0 +1,47 @@
+/// About Leech, where there is no menu bar to hold the system's own: the mascot, the version,
+/// what it does, whose it is, and what it's built with. On a Mac the app menu has the
+/// standard About panel instead.
+namespace gui
+
+pub fn about(a: App, mut v: ui.View<Msg>) {
+    let hue = a.tone
+    let k = if a.reduced { 1.0 } else { std.f32.clamp((a.t - a.about_at) / 0.22, 0.0, 1.0) }
+    let ease = 1.0 - (1.0 - k) * (1.0 - k) * (1.0 - k)
+    let scrim = (if hue.light { 0.18 } else { 0.4 }) * ease
+    // As the review: an overlay that takes the pointer, so nothing under it answers.
+    let dim = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x000000, scrim)) })
+    v.col("about-page", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.xy(40.0, 40.0), style: dim }) { mut v =>
+        let frame = v.style(ui.Style {
+            overlay: true, blocks_input: true, radius: 22.0, bg: .Some(ink(hue, CHROME)),
+            border: .Some(ink(hue, HAIRLINE_STRONG)), border_w: 1.0,
+            shadow_blur: 50.0, shadow_dy: 20.0, shadow_alpha: if hue.light { 0.35 } else { 0.6 },
+            opacity: ease, scale: 0.97 + 0.03 * ease, pad: ui.Insets { top: 28.0, left: 32.0, right: 32.0, bottom: 22.0 },
+        })
+        v.col("about", ui.Box { w: .Fixed(380.0), h: .Hug, gap: 0.0, align: .Center, style: frame }) { mut v =>
+            if !a.mascot.is_none() {
+                let pic = v.style(ui.Style { radius: 22.0, clip_children: true })
+                v.col("pic", ui.Box { w: .Fixed(112.0), h: .Fixed(112.0), style: pic }) { mut v => v.image("i", ui.Size { w: 112.0, h: 112.0 }, a.mascot) }
+                v.spacer("g0", .Fixed(1.0), .Fixed(14.0))
+            }
+            txt(hue, mut v, "name", "Leech", CREAM, 22.0, 2)
+            v.spacer("g1", .Fixed(1.0), .Fixed(2.0))
+            txt(hue, mut v, "version", "Version ${leech.VERSION}", TEXT2, 12.5, 0)
+            v.spacer("g2", .Fixed(1.0), .Fixed(14.0))
+            let centred = v.style(ui.Style { color: .Some(ink(hue, CREAM)), font: font(13.0, 0), text_align: .Some(.Center) })
+            v.text("what", "Finds the build folders you can rebuild, and gives you the space back.", centred)
+            v.spacer("g3", .Fixed(1.0), .Fixed(12.0))
+            // The project's page, opened in the browser.
+            let link = v.style(ui.Style { radius: 6.0, pad: ui.Insets.xy(6.0, 2.0), hover_bg: .Some(ink(hue, ACCENT_SOFT)) })
+            v.row("where", ui.Box { w: .Hug, style: link }) { mut v =>
+                v.on_click(Msg.Site)
+                txt(hue, mut v, "t", "github.com/mineiro/leech", ACCENT, 12.5, 0)
+            }
+            v.spacer("g4", .Fixed(1.0), .Fixed(14.0))
+            let small = v.style(ui.Style { color: .Some(ink(hue, MUTE)), font: font(11.5, 0), text_align: .Some(.Center) })
+            v.text("who", "© 2026 José Tiburcio Ribeiro Netto. MIT License.", small)
+            v.text("with", "Written in Blood. Draws with wgpu-native. Their licences are in share/licenses/leech.", small)
+            v.spacer("g5", .Fixed(1.0), .Fixed(18.0))
+            capsule(hue, mut v, "close", "", "Close", Msg.About)
+        }
+    }
+}

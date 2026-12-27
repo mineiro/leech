@@ -2,7 +2,7 @@
 /// disk or the system: it asks the loop in `main.blood`, through `effects`.
 namespace gui
 
-pub enum Msg { Latch(u64), LatchProject(u64), Ask, Keep, Confirm, HoldStart, HoldEnd, Pick(u64), Filter(u64), Search(str), Sort(u64), Fold(u64), LatchShown, Clear, Drop(u64), DropRisky(u64), DropProject(u64, u64), ReviewFold(u64, u64), Undo, Focus(u64), Fold1(bool), DropFocused, Enter, Tab, Esc, ShowAll, DropBunch(u64, u64, u64), BunchFold(u64, u64, u64), ResultDetails, ResultClose, OpenTrash, PutBack(u64), Rescan, Suggest, Reveal(u64), Choose, Start(u64), Typed(str), StartTyped }
+pub enum Msg { Latch(u64), LatchProject(u64), Ask, Keep, Confirm, HoldStart, HoldEnd, Pick(u64), Filter(u64), Search(str), Sort(u64), Fold(u64), LatchShown, Clear, Drop(u64), DropRisky(u64), DropProject(u64, u64), ReviewFold(u64, u64), Undo, Focus(u64), Fold1(bool), DropFocused, Enter, Tab, Esc, ShowAll, DropBunch(u64, u64, u64), BunchFold(u64, u64, u64), ResultDetails, ResultClose, OpenTrash, PutBack(u64), Rescan, Suggest, Reveal(u64), Choose, Start(u64), Typed(str), StartTyped, About, Site }
 
 /// What the window asks of the loop, which can reach the system and the disk.
 pub enum Effect {
@@ -15,6 +15,8 @@ pub enum Effect {
     Rescan,
     /// Let the person pick another folder to scan.
     Choose,
+    /// Open the project's page in the browser.
+    Site,
     /// Scan this folder, as typed or picked, and remember it for next time.
     Scan(str),
 }
@@ -113,6 +115,11 @@ pub struct App {
     pub typed: str,
     /// The system's folder picker is up.
     pub choosing: bool,
+    /// About Leech is shown, since when, and the mascot it shows. Only where there's no
+    /// menu bar for the system's own.
+    pub about: bool,
+    pub about_at: f32,
+    pub mascot: ui.ImageId,
     /// The review's list is scrolled, so its top edge needs a line under the title.
     pub rv_scrolled: bool,
     /// The project whose header is pinned over the list (its index plus one, 0 for none), how
@@ -136,7 +143,7 @@ pub fn App.empty(hold: bool) -> App {
         t: 0.0, px: 590.0, py: 380.0, sheet: false,
         linux: hold,
         tone: Tone { light: false }, holding: false, held: 0.0, shift: false, key_hold: false, key_seen: 0.0, key_repeated: false, keys_lift: std.os.macos(), fed_mb: 0, fed_at: -10.0, picked: 0, note: "", filter: 0, search: "", sort: 0, closed: [], rv_open: [], sheet_at: -10.0, rv_pos: 0, on_go: false, rv_all: false, auth: false, dropped: [], rv_note: "", res: no_outcome(), res_shown: false, res_details: false,
-        reduced: false, jar: [], jar_light: [], jar_b: 0.0, jar_t: 0.0, jar_bv: 0.0, jar_tv: 0.0, win_h: 760.0, welcome: false, starts: [], starts_shown: [], can_choose: std.os.macos(), typed: "", choosing: false, rv_scrolled: false, pin: 0, pin_y: 0.0, pin_h: 0.0, disk_name: "", disk_total_mb: 0, disk_free_mb: 0, disk_at: -10.0,
+        reduced: false, jar: [], jar_light: [], jar_b: 0.0, jar_t: 0.0, jar_bv: 0.0, jar_tv: 0.0, win_h: 760.0, welcome: false, starts: [], starts_shown: [], can_choose: std.os.macos(), typed: "", choosing: false, about: false, about_at: 0.0, mascot: ui.ImageId.none(), rv_scrolled: false, pin: 0, pin_y: 0.0, pin_h: 0.0, disk_name: "", disk_total_mb: 0, disk_free_mb: 0, disk_at: -10.0,
     }
 }
 
@@ -334,7 +341,12 @@ pub fn on(mut a: App, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         Msg.StartTyped => if !a.deleting && !a.sheet && !a.typed.trim().is_empty() { a.effects.push(Effect.Scan(a.typed.trim())) },
         Msg.Reveal(i) => if i < a.folders.len() { a.effects.push(Effect.Reveal(a.folders[i].finding.path.clone())) },
         Msg.PutBack(k) => if k < a.res.trashed.len() { a.effects.push(Effect.PutBack(k)) },
-        Msg.Esc => if a.auth { settle(mut a) } else { close_review(mut a) },
+        Msg.Esc => if a.about { a.about = false } else if a.auth { settle(mut a) } else { close_review(mut a) },
+        Msg.Site => if a.about { a.effects.push(Effect.Site) },
+        Msg.About => if a.about { a.about = false } else if !a.sheet && !a.deleting {
+            a.about = true
+            a.about_at = a.t
+        },
         Msg.Filter(k) => a.filter = k,
         Msg.Ask => if a.latched() > 0 && !a.deleting && !a.scanning {
             a.sheet = true
@@ -565,5 +577,6 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
         // The review is a sheet over the window, which stays under it, dimmed.
         ledger_d(a, mut v)
         if a.sheet { review(a, mut v) }
+        if a.about { about(a, mut v) }
     }
 }

@@ -5,7 +5,7 @@
 ///   Without FOLDER it opens the folder chosen last time, or asks for one the first time.
 ///   leech-app --version
 ///   LEECH_THEME=light or dark does what --light and --dark do.
-///   For pictures: --shot out.png [--after S] [--latched N] [--review] [--focus N] [--pick N] [--scroll PT] [--welcome] [--window]
+///   For pictures: --shot out.png [--after S] [--latched N] [--review] [--focus N] [--pick N] [--scroll PT] [--welcome] [--about] [--window]
 namespace gui
 
 pub struct Options {
@@ -29,6 +29,8 @@ pub struct Options {
     scroll: u64 = 0
     /// As the first time: no folder remembered.
     welcome: bool = false
+    /// With About Leech shown.
+    about: bool = false
 }
 
 fn options() -> Options needs { std.sys.Env } {
@@ -59,6 +61,8 @@ fn options() -> Options needs { std.sys.Env } {
             i += 1
         } else if a == "--welcome" {
             o.welcome = true
+        } else if a == "--about" {
+            o.about = true
         } else if a == "--review" {
             o.review = true
         } else if a == "--window" {
@@ -380,6 +384,10 @@ fn run() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui
     a.reduced = o.reduce || wants_less_motion()
     a.jar = load_jar(mut sh, dir, "jar")
     a.jar_light = load_jar(mut sh, dir, "jar-light")
+    a.mascot = load_one(mut sh, "$dir/mascot.png")
+    a.about = o.about
+    // On a Mac, About Leech is the system's, in the app menu.
+    add_about()
     let s = Scanner { scan: .None, places: leech.Places { root: "", derived: "", xcode: false, stores: leech.Stores { home: "", cargo: "", gradle: "" }, caches: false, guards: leech.guards_of([]) }, home: std.sys.Env.var("HOME") ?? "", now: 0 }
     a.can_choose = can_choose()
     // A folder given is scanned this once. Else the one chosen last time, or, the first time,
@@ -439,6 +447,7 @@ fn run() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui
                 Effect.Reveal(path) => { let _ = reveal(path) },
                 Effect.Rescan => start_scan(mut a, mut s, s.places.root.clone()),
                 Effect.Choose => a.choosing = choose_begin(),
+                Effect.Site => { if !shooting { open_site() } },
                 Effect.Scan(path) => begin(mut a, mut s, expand(path, s.home), shooting),
             }
         }

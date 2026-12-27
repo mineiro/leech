@@ -105,6 +105,21 @@ int32_t leech_gui_reduce_motion(void) {
 // none was chosen.
 int32_t leech_gui_can_choose(void) { return 1; }
 
+// About Leech, first in the app menu, as every Mac app has it: the standard panel, which
+// shows the icon, the version and copyright from Info.plist, and Credits.html.
+void leech_gui_add_about(void) {
+    NSMenu *app = NSApp.mainMenu.itemArray.firstObject.submenu;
+    if (app == nil || [app indexOfItemWithTitle:@"About Leech"] >= 0) return;
+    NSMenuItem *about = [[NSMenuItem alloc] initWithTitle:@"About Leech" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""];
+    about.target = NSApp;
+    [app insertItem:about atIndex:0];
+    [app insertItem:[NSMenuItem separatorItem] atIndex:1];
+}
+
+void leech_gui_open_site(void) {
+    [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"https://github.com/mineiro/leech"]];
+}
+
 // The panel runs the app's events itself while it's up, so the window goes on drawing:
 // begin waits for it, and poll hands over the folder chosen.
 static NSString *chosen;

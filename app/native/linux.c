@@ -1,6 +1,8 @@
 // What Leech asks of the system on Linux. There is no Touch ID or Finder here: confirming
 // is a hold, and the Trash is the freedesktop.org one, which leech writes itself.
 #include <errno.h>
+#include <spawn.h>
+#include <sys/wait.h>
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -8,6 +10,8 @@
 #include <string.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
+
+extern char **environ;
 
 // share/leech beside the program's bin folder, or -1 if the program can't be found.
 int64_t leech_gui_resources(uint8_t *out, size_t cap) {
@@ -35,6 +39,20 @@ void leech_gui_auth_cancel(void) {}
 int32_t leech_gui_open_trash(void) { return 0; }
 int32_t leech_gui_reveal(const uint8_t *path, size_t len) { (void)path; (void)len; return 0; }
 int32_t leech_gui_reduce_motion(void) { return 0; }
+// No menu bar: the window draws About Leech itself.
+void leech_gui_add_about(void) {}
+
+// The project's page, through xdg-open, which a shell leaves running on its own: the shell
+// returns at once and is waited for here, so nothing is left to collect, and the picker's
+// own waiting is untouched. The command line is fixed here.
+void leech_gui_open_site(void) {
+    char *const argv[] = { "sh", "-c", "xdg-open https://github.com/mineiro/leech >/dev/null 2>&1 &", NULL };
+    pid_t pid;
+    if (posix_spawn(&pid, "/bin/sh", NULL, NULL, argv, environ) == 0) {
+        int status;
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    }
+}
 // The folder picker: the desktop's own, through zenity (GNOME and most others) or kdialog
 // (KDE), whichever is installed. Their command lines are fixed here; nothing from the
 // person or the disk goes into them.

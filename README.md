@@ -127,7 +127,7 @@ Leech is also a window: the same scan and the same rules, with the folders liste
 
 It's light or dark as the system is, and follows it when it changes: on Linux, as GNOME's colour scheme or `GTK_THEME` says, else dark. `--light`, `--dark` or `LEECH_THEME=light` choose one.
 
-`⌘A` (`Ctrl+A` on Linux) selects everything shown, `⌘⌫` reviews the selection, `⌘R` scans again and `⌘O` picks another folder.
+`⌘A` (`Ctrl+A` on Linux) selects everything shown, `⌘⌫` reviews the selection, `⌘R` scans again and `⌘O` picks another folder. About Leech is in the app menu, or behind the ⓘ button on Linux.
 
 The first time, it asks which folder to clean: it offers the usual places for code that you have, such as `~/Code`, `~/Developer` or `~/Projects`, and your home folder, or lets you pick any other. On Linux the picker is zenity or kdialog, whichever is installed; without either, you type the path. After that it opens the folder you chose last, kept in `~/Library/Application Support/Leech` on a Mac and `~/.config/leech` on Linux. A folder given on the command line is scanned that once.
 

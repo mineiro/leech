@@ -40,6 +40,7 @@ fn glyph(name: str) -> str {
     if name == "checkmark" { return "✓" }
     if name == "minus" { return "–" }
     if name == "folder" { return "▤" }
+    if name == "info.circle" { return "ⓘ" }
     if name == "xmark.bin" { return "✕" }
     if name == "trash" { return "⌦" }
     if name == "exclamationmark.shield" { return "!" }
@@ -144,6 +145,8 @@ pub fn toolbar_d(a: App, mut v: ui.View<Msg>) {
             icon_button(hue, mut v, "rescan", "arrow.clockwise", 28.0, Msg.Rescan)
         }
         v.spacer("g", .Fill, .Fixed(1.0))
+        // Without a menu bar, About Leech is here, as GNOME's apps have it in their header bar.
+        if a.linux { icon_button(hue, mut v, "about", "info.circle", 28.0, Msg.About) }
         // Before any folder is chosen there is no list, so its controls stay away.
         if a.welcome { return }
         // The list's controls, dimmed while there's no list to order, select or search.
