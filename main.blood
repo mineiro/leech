@@ -2,7 +2,8 @@ namespace leech
 
 const VERSION: str = "0.1.7"
 
-/// Finds build folders you can rebuild and the commands to delete them. Never deletes.
+/// Finds build folders you can rebuild, and prints the commands to delete them, or with
+/// `--delete` deletes them after asking.
 @derive(cli.Command)
 pub struct Cli {
     @cli.Command(positional: true, value_name: "ROOT", help: "folder to scan (default: the current one)")
@@ -17,15 +18,20 @@ pub struct Cli {
     pub sim: Option<str>,
     @cli.Command(help: "turn off animation in --tui")
     pub still: bool,
+    @cli.Command(help: "delete what it finds after asking: folders that rebuild from this machine for good, the rest to the Trash")
+    pub delete: bool,
+    @cli.Command(help: "with --delete, delete for good what would go to the Trash (asks twice)")
+    pub permanent: bool,
+    @cli.Command(help: "with --delete, don't ask, and delete only folders that rebuild from this machine")
+    pub yes: bool,
 }
 
-/// Never deletes: `needs` names only `Disk` for files, which cannot write or delete, and
-/// `caps` in `package.blood` rules out running other programs.
-pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, Disk, std.sys.Poll, std.sys.Stdio, std.sys.Tty } {
+/// Only `Reaper` can change files, and only `--delete` reaches it. `caps` in
+/// `package.blood` rules out running other programs.
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, Disk, Reaper, std.sys.Poll, std.sys.Stdio, std.sys.Tty } {
     try {
         let c = read_args(std.os.args())?
         provide { std.tasks.PoolTasks } { run(c)? }
-        0
     } catch {
         std.sys.IoError { path, kind } => complain("${printable(path)}: $kind"),
         std.Malformed { .. } => complain("the --sim input is not text"),
@@ -45,10 +51,14 @@ pub fn read_args(args: Vec<str>) -> Cli fails { cli.Usage } {
     if c.tui && (c.sim ?? "") == "-" {
         fail cli.refuse("error: --tui reads the keyboard, so give --sim a file instead of -")
     }
+    if (c.permanent || c.yes) && !c.delete { fail cli.refuse("error: --permanent and --yes only work with --delete") }
+    if c.delete && c.tui { fail cli.refuse("error: --delete doesn't work with --tui yet") }
+    if c.delete && c.sim.is_some() { fail cli.refuse("error: --delete can't delete simulator runtimes, so leave out --sim") }
     c
 }
 
-fn run(c: Cli) needs { std.sys.Clock, std.sys.Env, Disk, std.sys.Poll, std.sys.Stdio, std.sys.Tty, std.tasks.Tasks }
+/// Returns the exit code: 1 when `--delete` left something alone.
+fn run(c: Cli) -> u8 needs { std.sys.Clock, std.sys.Env, Disk, Reaper, std.sys.Poll, std.sys.Stdio, std.sys.Tty, std.tasks.Tasks }
     fails { cli.Usage, std.sys.IoError, std.Malformed, std.json.Bad } {
     let runtimes = match c.sim {
         .None => "",
@@ -63,15 +73,18 @@ fn run(c: Cli) needs { std.sys.Clock, std.sys.Env, Disk, std.sys.Poll, std.sys.S
     }
     if c.tui {
         let hosts: Vec<Host> = if c.sim.is_some() { runtime_hosts(runtimes)? } else { [] }
-        return haunt(find_places(c.root ?? "", c.xcode, c.caches)?, hosts, c.still)?
+        haunt(find_places(c.root ?? "", c.xcode, c.caches)?, hosts, c.still)?
+        return 0
     }
     if c.sim.is_some() {
         std.sys.Stdio.write_out(render_runtimes(runtimes)?)?
         // On its own, --sim lists only runtimes.
-        if c.root.is_none() && !c.xcode && !c.caches { return }
+        if c.root.is_none() && !c.xcode && !c.caches { return 0 }
     }
     let places = find_places(c.root ?? "", c.xcode, c.caches)?
+    if c.delete { return if cull(places, c.permanent, c.yes)? { 0 } else { 1 } }
     std.sys.Stdio.write_out(render(scan(places), std.sys.Clock.wall().ns))?
+    0
 }
 
 /// Makes `root` absolute, since commands are pasted into some other shell. Empty means

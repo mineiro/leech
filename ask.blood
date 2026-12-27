@@ -1,0 +1,153 @@
+namespace leech
+
+/// A folder about to be deleted, and what deleting it could cost.
+pub struct Doomed { pub f: Finding, pub level: Level }
+
+pub fn doom(found: [Finding], now: i64) -> Vec<Doomed> {
+    let out: Vec<Doomed> = []
+    for f in found { out.push(Doomed { f: f.clone(), level: level_of(f, now) }) }
+    out
+}
+
+/// Whether `d` goes to the Trash, given whether deleting for good was asked for.
+fn trashed(d: Doomed, permanent: bool) -> bool { to_trash(d.level) && !permanent }
+
+/// What `--delete` is about to do, grouped by where each folder goes, and why it asks twice.
+pub fn plan_text(items: [Doomed], permanent: bool, now: i64) -> str {
+    let out = ""
+    let freed: u64 = 0
+    let held: u64 = 0
+    let sections = [
+        ("Deleted for good, rebuilds from this machine:", 0u64),
+        ("Deleted for good, downloads again when needed:", 1u64),
+        ("Moved to the Trash:", 2u64),
+    ]
+    for (title, which) in sections {
+        let lines = ""
+        for d in items {
+            let section = if trashed(d, permanent) { 2u64 } else if d.level == Level.Rebuild { 0u64 } else { 1u64 }
+            if section != which { continue }
+            if which == 2 { held += d.f.bytes } else { freed += d.f.bytes }
+            lines.push("  ${measure(d.f.bytes)}\t${age(d.f.built, now)}\t${escaped(d.f.path)}\t(restore: ${restore_hint(d.f.kind)})\n")
+        }
+        if !lines.is_empty() { out.push("$title\n$lines") }
+    }
+    out.push("${folders(items.len())}: frees ${measure(freed)} now")
+    if held > 0 { out.push(", and ${measure(held)} more once you empty the Trash") }
+    out.push(".\n")
+    let why = second_reasons(items, permanent)
+    if !why.is_empty() { out.push("Asks twice, since this includes ${std.text.join(why, ", ")}.\n") }
+    out
+}
+
+/// Why a second confirmation is needed, in words, or nothing when one is enough.
+fn second_reasons(items: [Doomed], permanent: bool) -> Vec<str> {
+    let why: Vec<str> = []
+    let caches = false
+    let precious = false
+    let forced = false
+    for d in items {
+        if d.level == Level.Cache { caches = true }
+        if d.level == Level.Precious { precious = true }
+        if permanent && to_trash(d.level) { forced = true }
+    }
+    if caches { why.push("package caches") }
+    if precious { why.push("folders that may hold releases, logs or work in cloned repos") }
+    if forced { why.push("deleting for good what would go to the Trash") }
+    if items.len() >= MANY { why.push("$MANY folders or more") }
+    why
+}
+
+pub fn is_yes(answer: str) -> bool {
+    let a = std.text.lower(answer.trim())
+    a == "y" || a == "yes"
+}
+
+pub fn is_count(answer: str, n: u64) -> bool { answer.trim() == "$n" }
+
+pub fn outcome_line(d: Doomed, o: Outcome) -> str {
+    let path = escaped(d.f.path)
+    match o {
+        Outcome.Deleted => "deleted\t${measure(d.f.bytes)}\t$path\n",
+        Outcome.Trashed(to) => "trashed\t${measure(d.f.bytes)}\t$path\t-> ${escaped(to)}\n",
+        Outcome.Skipped(why) => "skipped\t${measure(d.f.bytes)}\t$path\t($why)\n",
+    }
+}
+
+/// Deletes what a scan of `places` finds, after showing it and asking, twice when needed,
+/// on the terminal. With `yes` it asks nothing and deletes only what rebuilds from this
+/// machine. Returns whether everything it set out to delete was deleted.
+priv fn cull(places: Places, permanent: bool, yes: bool) -> bool
+    needs { std.sys.Clock, Disk, Reaper, std.sys.Stdio, std.sys.Tty, std.tasks.Tasks }
+    fails { cli.Usage, std.sys.IoError } {
+    let at = std.sys.Clock.wall()
+    let report = scan(places)
+    let items: Vec<Doomed> = []
+    let left: Vec<Doomed> = []
+    for d in doom(report.found.view_of(), at.ns) {
+        if yes && d.level != Level.Rebuild { left.push(d.clone()) } else { items.push(d.clone()) }
+    }
+    if !left.is_empty() {
+        let lines = "Left alone, since --yes only deletes what rebuilds from this machine:\n"
+        for d in left { lines.push("  ${measure(d.f.bytes)}\t${escaped(d.f.path)}\n") }
+        std.sys.Stdio.write_out(lines)?
+    }
+    if items.is_empty() {
+        std.sys.Stdio.write_out("Nothing to delete.\n")?
+        return true
+    }
+    std.sys.Stdio.write_out(plan_text(items.view_of(), permanent, at.ns))?
+    if !yes {
+        let stdin: std.os.Fd = std.os.from_raw(0i32)
+        let terminal = (try std.sys.Tty.winsize(stdin)).is_ok()
+        let _ = std.os.into_raw(move stdin)
+        if !terminal {
+            fail cli.refuse("error: --delete asks before deleting, so run it in a terminal, or add --yes to delete only folders that rebuild from this machine")
+        }
+        std.sys.Stdio.write_out("Delete ${if items.len() == 1 { "this folder" } else { "these ${items.len()} folders" }}? [y/N] ")?
+        if !is_yes(read_line()?) {
+            std.sys.Stdio.write_out("Nothing deleted.\n")?
+            return true
+        }
+        let levels: Vec<Level> = []
+        for d in items { levels.push(d.level) }
+        if needs_second(levels.view_of(), permanent) {
+            std.sys.Stdio.write_out("To be sure, type ${items.len()}, the number of folders: ")?
+            if !is_count(read_line()?, items.len()) {
+                std.sys.Stdio.write_out("Nothing deleted.\n")?
+                return true
+            }
+        }
+    }
+    let freed: u64 = 0
+    let held: u64 = 0
+    let skipped: u64 = 0
+    for d in items {
+        let o = reap(places, d.f, d.level, permanent, at)
+        match o {
+            Outcome.Deleted => freed += d.f.bytes,
+            Outcome.Trashed(_) => held += d.f.bytes,
+            Outcome.Skipped(_) => skipped += 1,
+        }
+        std.sys.Stdio.write_out(outcome_line(d, o))?
+    }
+    let end = "Freed ${measure(freed)}"
+    if held > 0 { end.push(". ${measure(held)} is in the Trash until you empty it") }
+    if skipped > 0 { end.push(". $skipped left alone") }
+    if !places.log.is_empty() { end.push(". Logged in ${escaped(places.log)}") }
+    std.sys.Stdio.write_out("$end.\n")?
+    skipped == 0
+}
+
+/// One line typed on the terminal, without reading past it.
+fn read_line() -> str needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let got = std.bytes.Bytes.new()
+    loop {
+        let n = std.sys.Stdio.read_in(mut got)?
+        let text = got.to_str() ?? ""
+        if n == 0 || text.contains("\n") || got.len() > 256 { return text }
+    }
+    ""
+}
+
+fn folders(n: u64) -> str { if n == 1 { "1 folder" } else { "$n folders" } }

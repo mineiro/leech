@@ -1,6 +1,6 @@
 # leech
 
-Finds build folders you can rebuild, shows how much space they take and how long ago they changed, and gives you the commands to delete them. It never deletes anything itself.
+Finds build folders you can rebuild, shows how much space they take and how long ago they changed, and gives you the commands to delete them. With `--delete` it deletes them itself, after asking.
 
 ![leech draining build folders](docs/leech.gif)
 
@@ -52,6 +52,7 @@ leech ~/Code          # plain report
 leech --tui ~/Code    # interactive
 leech --xcode ~/Code  # also look in Xcode's DerivedData
 leech --caches ~/Code # also list package caches
+leech --delete ~/Code # delete what it finds, after asking
 ```
 
 | Key | Does |
@@ -76,6 +77,21 @@ The filter matches words in each row, plus `safe`, `review` and `latched`. `!` e
 Folders hidden by the filter stay latched, and the filter line says how many there are.
 
 `leech --help` lists every option. `--still` turns off the animation, and `--xcode` and `--caches` work with `--tui` too.
+
+### Delete
+
+`leech --delete` shows what it found, grouped by where each folder goes, and asks before deleting anything:
+
+- Folders that rebuild from what is on your machine, and haven't changed in the last day, are deleted for good.
+- Folders that would need a download to come back, or changed in the last day, go to the Trash. That frees nothing until you empty it.
+- Package caches are deleted for good, and `dist`, `zig-out`, `.build`, `DerivedData` and Terraform's folders go to the Trash. Both ask a second time: type the number of folders.
+- Fifty folders or more ask a second time too, whatever they are.
+
+`--permanent` deletes for good what would go to the Trash, and always asks twice. A folder on another disk from the Trash can only be deleted for good. `--yes` asks nothing and deletes only the first kind, listing what it left alone. Without a terminal and without `--yes`, nothing is deleted.
+
+Just before deleting each folder, `leech` checks it again: it must be the same folder it found, still look like the same build folder, and still not be protected, synced or tracked by git. A repo cloned into it with files newer than its index counts as having work in it. Folders that fail are left alone and listed. Folders are deleted through directory handles, never following links. Each one is first moved aside under a hidden name, so whatever replaces it meanwhile isn't touched.
+
+Every deletion is written to `~/Library/Logs/leech/deletions.log` on a Mac, or `$XDG_STATE_HOME/leech/deletions.log` on Linux, before and after. If the log can't be written, nothing is deleted. On Linux the Trash is the freedesktop.org one in `$XDG_DATA_HOME/Trash`, which file managers can restore from.
 
 ### Protect folders
 
@@ -181,7 +197,10 @@ Age is the time since the newest file in the folder, or the folder itself, was m
 | `main.blood` | command line |
 | `rules.blood` | which folders count, and their risk |
 | `caches.blood` | where package caches are |
-| `disk.blood` | the only file access, which cannot write or delete |
+| `disk.blood` | reading files, which cannot write or delete |
+| `reap.blood` | the only file access that changes anything |
+| `delete.blood` | how much to ask, checking again, the Trash and the log |
+| `ask.blood` | `--delete` |
 | `guard.blood` | the protected list |
 | `sync.blood` | which folders sync to other devices |
 | `git.blood` | which files git tracks |

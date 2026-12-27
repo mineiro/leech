@@ -174,3 +174,28 @@ test "on a real disk, folders go to the Trash or are deleted, and nothing else i
         assert ok
     }
 }
+
+fn doomed(path: str, kind: Kind, bytes: u64, level: Level) -> Doomed {
+    Doomed { f: Finding { path: path.clone(), kind, bytes, built: DAY, risk: Risk.Safe, source: "" }, level }
+}
+
+test "the plan groups folders by where they go and says what is freed now" {
+    let items: Vec<Doomed> = [
+        doomed("/w/a/target", Kind.CargoTarget, 2000000000, Level.Rebuild),
+        doomed("/w/b/node_modules", Kind.NodeModules, 300000000, Level.Download),
+    ]
+    let text = plan_text(items.view_of(), false, 3 * DAY)
+    assert text.contains("Deleted for good, rebuilds from this machine:\n  2.0 GB\t")
+    assert text.contains("Moved to the Trash:\n  300 MB\t")
+    assert text.contains("2 folders: frees 2.0 GB now, and 300 MB more once you empty the Trash.\n")
+    assert !text.contains("Asks twice")
+    let forced = plan_text(items.view_of(), true, 3 * DAY)
+    assert !forced.contains("Moved to the Trash")
+    assert forced.contains("frees 2.3 GB now.\n")
+    assert forced.contains("Asks twice, since this includes deleting for good what would go to the Trash.\n")
+}
+
+test "answers count only when they are plainly yes, or the exact number" {
+    assert is_yes("y\n") && is_yes(" YES ") && !is_yes("") && !is_yes("yep") && !is_yes("n")
+    assert is_count("3\n", 3) && !is_count("03", 3) && !is_count("y", 3) && !is_count("", 3)
+}

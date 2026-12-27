@@ -189,7 +189,7 @@ fn into_trash(trash: Trash, f: Finding, at: std.time.Timestamp) -> Outcome needs
     let since = trash_date(at)
     let base = trash_name(f.path)
     for n in 1..1000u64 {
-        let name = if n == 1 { base.clone() } else { "$base $n" }
+        let name = if n == 1 { "$base" } else { "$base $n" }
         let dest = std.path.join(files, name)
         if Disk.exists(dest) ?? true { continue }
         let record = "$info/$name.trashinfo"
