@@ -14,10 +14,10 @@ pub const CONTROL_HI: u32 = 0x383432
 pub const HAIRLINE: u32 = 0x3a3532
 
 /// An SF Symbol, tinted. Linux has none, so it gets a character that says the same.
-pub fn symbol(mut v: ui.View<Msg>, key: str, name: str, box_pt: f32, pt: f32, weight: u8, color: u32) {
+pub fn symbol(hue: Tone, mut v: ui.View<Msg>, key: str, name: str, box_pt: f32, pt: f32, weight: u8, color: u32) {
     if !std.os.macos() && name == "magnifyingglass" {
         // Few Linux fonts have one, so it is drawn.
-        let c = ink(color)
+        let c = ink(hue, color)
         v.canvas(key, ui.Size { w: box_pt, h: box_pt }) { mut g, _ =>
             let r = pt * 0.32
             let cx = box_pt / 2.0 - r * 0.25
@@ -27,11 +27,11 @@ pub fn symbol(mut v: ui.View<Msg>, key: str, name: str, box_pt: f32, pt: f32, we
         return
     }
     if !std.os.macos() {
-        let s = v.style(ui.Style { color: .Some(ink(color)), font: font(pt, weight) })
+        let s = v.style(ui.Style { color: .Some(ink(hue, color)), font: font(pt, weight) })
         v.col(key, ui.Box { w: .Fixed(box_pt), h: .Fixed(box_pt), align: .Center, justify: .Center }) { mut v => v.text("g", glyph(name), s) }
         return
     }
-    let s = v.style(ui.Style { color: .Some(ink(color)) })
+    let s = v.style(ui.Style { color: .Some(ink(hue, color)) })
     v.system_symbol_styled(key, name, box_pt, pt, weight, ui.IconTint.StyleInk, s)
 }
 
@@ -56,43 +56,44 @@ fn glyph(name: str) -> str {
 }
 
 /// A capsule toolbar button: an optional symbol and an optional label.
-pub fn capsule(mut v: ui.View<Msg>, key: str, icon: str, label: str, move m: Msg) {
-    let s = v.style(ui.Style { radius: 15.0, bg: .Some(ink(CONTROL)), hover_bg: .Some(ink(CONTROL_HI)), border: .Some(ink(HAIRLINE)), border_w: 0.5, pad: ui.Insets.xy(if label.is_empty() { 7.0 } else { 12.0 }, 0.0) })
+pub fn capsule(hue: Tone, mut v: ui.View<Msg>, key: str, icon: str, label: str, move m: Msg) {
+    let s = v.style(ui.Style { radius: 15.0, bg: .Some(ink(hue, CONTROL)), hover_bg: .Some(ink(hue, CONTROL_HI)), border: .Some(ink(hue, HAIRLINE)), border_w: 0.5, pad: ui.Insets.xy(if label.is_empty() { 7.0 } else { 12.0 }, 0.0) })
     v.row(key, ui.Box { w: .Hug, h: .Fixed(30.0), gap: 6.0, align: .Center, style: s }) { mut v =>
         v.on_click(move m)
-        if !icon.is_empty() { symbol(mut v, "i", icon, 16.0, 13.0, 1, 0xd6d1c9) }
-        if !label.is_empty() { txt(mut v, "t", label, 0xe4dfd7, 13.0, 0) }
+        if !icon.is_empty() { symbol(hue, mut v, "i", icon, 16.0, 13.0, 1, 0xd6d1c9) }
+        if !label.is_empty() { txt(hue, mut v, "t", label, 0xe4dfd7, 13.0, 0) }
     }
 }
 
 /// A macOS checkbox: 0 off, 1 on, 2 mixed, in the cream accent.
-pub fn mac_check(mut v: ui.View<Msg>, key: str, state: u64) {
+pub fn mac_check(hue: Tone, mut v: ui.View<Msg>, key: str, state: u64) {
     let on = state > 0
-    let box = v.style(ui.Style { radius: 4.0, border_w: 0.5, border: .Some(ink(if on { SEL } else { 0x6b655e })), bg: .Some(ink(if on { SEL } else { 0x2a2725 })) })
+    let box = v.style(ui.Style { radius: 4.0, border_w: 0.5, border: .Some(ink(hue, if on { SEL } else { 0x6b655e })), bg: .Some(ink(hue, if on { SEL } else { 0x2a2725 })) })
     v.col(key, ui.Box { w: .Fixed(14.0), h: .Fixed(14.0), align: .Center, justify: .Center, style: box }) { mut v =>
-        if on { symbol(mut v, "m", if state == 1 { "checkmark" } else { "minus" }, 12.0, 9.0, 3, 0x171514) }
+        if on { symbol(hue, mut v, "m", if state == 1 { "checkmark" } else { "minus" }, 12.0, 9.0, 3, 0x171514) }
     }
 }
 
 /// A disclosure chevron, pointing down when open.
-pub fn disclosure(mut v: ui.View<Msg>, key: str, open: bool) {
-    symbol(mut v, key, if open { "chevron.down" } else { "chevron.right" }, 12.0, 9.0, 2, MUTE)
+pub fn disclosure(hue: Tone, mut v: ui.View<Msg>, key: str, open: bool) {
+    symbol(hue, mut v, key, if open { "chevron.down" } else { "chevron.right" }, 12.0, 9.0, 2, MUTE)
 }
 
 /// The window's title and subtitle in the toolbar, as macOS shows them.
-pub fn toolbar_title(mut v: ui.View<Msg>, title: str, sub: str) {
+pub fn toolbar_title(hue: Tone, mut v: ui.View<Msg>, title: str, sub: str) {
     v.col("title", ui.Box { w: .Hug, gap: 0.0 }) { mut v =>
-        txt(mut v, "t", title, 0xf0ede8, 15.0, 2)
-        if !sub.is_empty() { txt(mut v, "s", sub, MUTE, 11.0, 0) }
+        txt(hue, mut v, "t", title, 0xf0ede8, 15.0, 2)
+        if !sub.is_empty() { txt(hue, mut v, "s", sub, MUTE, 11.0, 0) }
     }
 }
 
 /// The search field: a capsule with a magnifying glass.
 pub fn search_field(a: App, mut v: ui.View<Msg>) {
-    let shell = v.style(ui.Style { radius: 15.0, bg: .Some(ink(CONTROL)), border: .Some(ink(HAIRLINE)), border_w: 0.5, pad: ui.Insets { left: 9.0, right: 4.0 } })
+    let hue = a.tone
+    let shell = v.style(ui.Style { radius: 15.0, bg: .Some(ink(hue, CONTROL)), border: .Some(ink(hue, HAIRLINE)), border_w: 0.5, pad: ui.Insets { left: 9.0, right: 4.0 } })
     v.row("search", ui.Box { w: .Fixed(210.0), h: .Fixed(30.0), gap: 4.0, align: .Center, style: shell }) { mut v =>
-        symbol(mut v, "glass", "magnifyingglass", 16.0, 12.0, 1, MUTE)
-        let field = v.style(ui.Style { color: .Some(ink(CREAM)), font: font(13.0, 0), bg: .Some(ui.Color.from_rgb(0x000000, 0.0)), border_w: 0.0 })
+        symbol(hue, mut v, "glass", "magnifyingglass", 16.0, 12.0, 1, MUTE)
+        let field = v.style(ui.Style { color: .Some(ink(hue, CREAM)), font: font(13.0, 0), bg: .Some(ui.Color.from_rgb(0x000000, 0.0)), border_w: 0.0 })
         v.col("f", ui.Box { w: .Fill }) { mut v =>
             v.field("q", "Search", a.search, ui.FieldSpec { h: .Fixed(26.0), style: field }, { move s => Msg.Search(s) })
         }
@@ -101,14 +102,15 @@ pub fn search_field(a: App, mut v: ui.View<Msg>) {
 
 /// A segmented control in a capsule.
 pub fn segmented(a: App, mut v: ui.View<Msg>) {
-    let shell = v.style(ui.Style { radius: 15.0, bg: .Some(ink(CONTROL)), border: .Some(ink(HAIRLINE)), border_w: 0.5, pad: ui.Insets.all(2.0) })
+    let hue = a.tone
+    let shell = v.style(ui.Style { radius: 15.0, bg: .Some(ink(hue, CONTROL)), border: .Some(ink(hue, HAIRLINE)), border_w: 0.5, pad: ui.Insets.all(2.0) })
     v.row("sort", ui.Box { w: .Hug, h: .Fixed(30.0), gap: 0.0, align: .Center, style: shell }) { mut v =>
         for (k, label) in [(0u64, "Size"), (1u64, "Age"), (2u64, "Path")] {
             let on = a.sort == k
-            let seg = v.style(ui.Style { radius: 13.0, pad: ui.Insets.xy(11.0, 0.0), bg: .Some(ink(if on { 0x4a4542 } else { CONTROL })), hover_bg: .Some(ink(if on { 0x4a4542 } else { CONTROL_HI })) })
+            let seg = v.style(ui.Style { radius: 13.0, pad: ui.Insets.xy(11.0, 0.0), bg: .Some(ink(hue, if on { 0x4a4542 } else { CONTROL })), hover_bg: .Some(ink(hue, if on { 0x4a4542 } else { CONTROL_HI })) })
             v.row(label, ui.Box { w: .Hug, h: .Fixed(26.0), align: .Center, style: seg }) { mut v =>
                 if !on { v.on_click(Msg.Sort(k)) }
-                txt(mut v, "t", label, if on { 0xf0ede8 } else { 0xbdb7ae }, 12.0, if on { 1 } else { 0 })
+                txt(hue, mut v, "t", label, if on { 0xf0ede8 } else { 0xbdb7ae }, 12.0, if on { 1 } else { 0 })
             }
         }
     }
@@ -116,37 +118,39 @@ pub fn segmented(a: App, mut v: ui.View<Msg>) {
 
 /// The main window's toolbar: title with the scan's scope, then the list's controls.
 pub fn toolbar_d(a: App, mut v: ui.View<Msg>) {
+    let hue = a.tone
     v.row("toolbar", ui.Box { h: .Fixed(TOOLBAR), gap: 8.0, align: .Center, pad: ui.Insets { left: 16.0, right: 14.0, top: 2.0 } }) { mut v =>
         let n = a.folders.len()
         let sub = if a.scanning { "Scanning ${a.root_shown}… ${a.scan_found} found" } else if n == 0 { a.root_shown.clone() } else { "${a.root_shown} · ${n} folder${if n == 1 { "" } else { "s" }} · ${size_text(a.total_mb())}" }
-        toolbar_title(mut v, filter_d(a.filter), sub)
-        if !a.linux { capsule(mut v, "choose", "folder", "", Msg.Choose) }
-        capsule(mut v, "rescan", "arrow.clockwise", "", Msg.Rescan)
+        toolbar_title(hue, mut v, filter_d(a.filter), sub)
+        if !a.linux { capsule(hue, mut v, "choose", "folder", "", Msg.Choose) }
+        capsule(hue, mut v, "rescan", "arrow.clockwise", "", Msg.Rescan)
         v.spacer("g", .Fill, .Fixed(1.0))
         segmented(a, mut v)
-        capsule(mut v, "all", "", "Select All", Msg.LatchShown)
-        capsule(mut v, "none", "", "Clear", Msg.Clear)
+        capsule(hue, mut v, "all", "", "Select All", Msg.LatchShown)
+        capsule(hue, mut v, "none", "", "Clear", Msg.Clear)
         search_field(a, mut v)
     }
 }
 
 /// One sidebar item: symbol, title, count, with the system's rounded selection.
 pub fn side_item(a: App, mut v: ui.View<Msg>, k: u64, icon: str) {
+    let hue = a.tone
     let count: u64 = 0
     for f in a.folders { if passes_d(f, k, "") { count += 1 } }
     let on = a.filter == k
-    let row = v.style(ui.Style { radius: 8.0, pad: ui.Insets.xy(8.0, 0.0), bg: .Some(if on { ink(0x3b3734) } else { ui.Color.from_rgb(0x000000, 0.0) }), hover_bg: .Some(ink(if on { 0x3b3734 } else { 0x2a2725 })) })
+    let row = v.style(ui.Style { radius: 8.0, pad: ui.Insets.xy(8.0, 0.0), bg: .Some(if on { ink(hue, 0x3b3734) } else { ui.Color.from_rgb(0x000000, 0.0) }), hover_bg: .Some(ink(hue, if on { 0x3b3734 } else { 0x2a2725 })) })
     v.row_ix(k, ui.Box { h: .Fixed(28.0), gap: 8.0, align: .Center, style: row }) { mut v =>
         v.on_click(Msg.Filter(k))
-        symbol(mut v, "i", icon, 18.0, 13.0, 1, if on { 0xf0ede8 } else { 0xa9a39a })
-        v.col("n", ui.Box { w: .Fill }) { mut v => txt(mut v, "t", filter_d(k), if on { 0xf0ede8 } else { 0xd6d1c9 }, 13.0, 0) }
+        symbol(hue, mut v, "i", icon, 18.0, 13.0, 1, if on { 0xf0ede8 } else { 0xa9a39a })
+        v.col("n", ui.Box { w: .Fill }) { mut v => txt(hue, mut v, "t", filter_d(k), if on { 0xf0ede8 } else { 0xd6d1c9 }, 13.0, 0) }
         // As in the Finder, an empty place shows no count.
-        if count > 0 { txt(mut v, "c", "$count", MUTE, 11.0, 6) }
+        if count > 0 { txt(hue, mut v, "c", "$count", MUTE, 11.0, 6) }
     }
 }
 
-pub fn side_header(mut v: ui.View<Msg>, key: str, label: str) {
-    v.col(key, ui.Box { pad: ui.Insets { left: 8.0, top: 12.0, bottom: 3.0 } }) { mut v => txt(mut v, "t", label, 0x7d776f, 11.0, 2) }
+pub fn side_header(hue: Tone, mut v: ui.View<Msg>, key: str, label: str) {
+    v.col(key, ui.Box { pad: ui.Insets { left: 8.0, top: 12.0, bottom: 3.0 } }) { mut v => txt(hue, mut v, "t", label, 0x7d776f, 11.0, 2) }
 }
 
 /// What leech suggests when nothing is selected: rebuild outputs left alone two weeks or more,
@@ -155,18 +159,19 @@ pub fn suggested(f: Folder) -> bool { frees_now(f) && !asks_twice_for(f) && f.da
 
 /// The suggestion above the list, with the one button that selects it.
 pub fn suggestion(a: App, mut v: ui.View<Msg>) {
+    let hue = a.tone
     let n: u64 = 0
     let mb: u64 = 0
     for f in a.folders { if suggested(f) { n += 1; mb += f.mb } }
     if n == 0 { return }
     let asks = if n >= 50 { "asks twice, as any 50 or more do" } else { "asks once" }
-    let card = v.style(ui.Style { radius: 10.0, bg: .Some(ink(0x1c1a19)), border: .Some(ink(HAIRLINE)), border_w: 0.5, pad: ui.Insets.xy(12.0, 8.0) })
+    let card = v.style(ui.Style { radius: 10.0, bg: .Some(ink(hue, 0x1c1a19)), border: .Some(ink(hue, HAIRLINE)), border_w: 0.5, pad: ui.Insets.xy(12.0, 8.0) })
     v.row("suggest", ui.Box { gap: 10.0, align: .Center, style: card }) { mut v =>
-        symbol(mut v, "i", "sparkles", 18.0, 14.0, 1, 0xbdb7ae)
+        symbol(hue, mut v, "i", "sparkles", 18.0, 14.0, 1, 0xbdb7ae)
         v.col("t", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
-            txt(mut v, "a", "${n} rebuild output${if n == 1 { "" } else { "s" }} untouched for 14 days or more", 0xf0ede8, 13.0, 1)
-            txt(mut v, "b", "${size_text(mb)} frees now · ${asks} · you review them before anything goes", MUTE, 11.0, 0)
+            txt(hue, mut v, "a", "${n} rebuild output${if n == 1 { "" } else { "s" }} untouched for 14 days or more", 0xf0ede8, 13.0, 1)
+            txt(hue, mut v, "b", "${size_text(mb)} frees now · ${asks} · you review them before anything goes", MUTE, 11.0, 0)
         }
-        capsule(mut v, "pick", "", "Select These", Msg.Suggest)
+        capsule(hue, mut v, "pick", "", "Select These", Msg.Suggest)
     }
 }

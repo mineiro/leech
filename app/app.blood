@@ -59,6 +59,8 @@ pub struct App {
     pub sheet: bool,
     /// Hold to confirm instead of Touch ID: on Linux, or on a Mac that can't ask.
     pub linux: bool,
+    /// Light or dark, as the system is.
+    pub tone: Tone,
     pub holding: bool,
     pub held: f32,
     /// Shift is down, as the last pointer or modifier event said.
@@ -122,7 +124,7 @@ pub fn App.empty(hold: bool) -> App {
         t: 0.0, frames: [], gulp: [], flinch: [], sated: ui.ImageId.none(), gaze: [], blink: ui.ImageId.none(),
         flinch_at: -10.0, px: 590.0, py: 380.0, eased_x: 590.0, eased_y: 380.0, moved_at: -10.0, attention: 0.0, hop_at: -10.0, sheet: false,
         linux: hold,
-        holding: false, held: 0.0, shift: false, key_hold: false, key_seen: 0.0, key_repeated: false, keys_lift: std.os.macos(), fed_mb: 0, fed_at: -10.0, picked: 0, note: "", filter: 0, search: "", sort: 0, closed: [], rv_open: [], sheet_at: -10.0, rv_pos: 0, on_go: false, rv_all: false, auth: false, dropped: [], rv_note: "", res: no_outcome(), res_shown: false, res_details: false,
+        tone: Tone { light: false }, holding: false, held: 0.0, shift: false, key_hold: false, key_seen: 0.0, key_repeated: false, keys_lift: std.os.macos(), fed_mb: 0, fed_at: -10.0, picked: 0, note: "", filter: 0, search: "", sort: 0, closed: [], rv_open: [], sheet_at: -10.0, rv_pos: 0, on_go: false, rv_all: false, auth: false, dropped: [], rv_note: "", res: no_outcome(), res_shown: false, res_details: false,
         reduced: false, jar: [], jar_b: 0.0, jar_t: 0.0, jar_bv: 0.0, jar_tv: 0.0,
     }
 }
@@ -571,6 +573,7 @@ pub fn fed(mut a: App, move o: Outcome) {
 fn command() -> ui.Mods { ui.Mods { cmd: true } }
 
 pub fn draw(a: App, mut v: ui.View<Msg>) {
+    let hue = a.tone
     v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.Esc)
     // As in the Finder: Cmd+A selects all shown, Cmd+Delete asks to delete the selection.
     if !a.sheet {
@@ -594,7 +597,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
         v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.Enter)
     }
     if a.sheet && !a.dropped.is_empty() { v.key(ui.KeyIn.Char('z'), command(), Msg.Undo) }
-    let root = v.style(ui.Style { bg: .Some(ink(PAPER)) })
+    let root = v.style(ui.Style { bg: .Some(ink(hue, PAPER)) })
     v.stack("root", ui.Box { h: .Fill, style: root }) { mut v =>
         // The review takes the whole window.
         if a.sheet { review(a, mut v) } else { ledger_d(a, mut v) }

@@ -12,12 +12,66 @@ pub const BLOOD: u32 = 0xdc1f3a
 pub const ASH_BUTTON: u32 = 0x7f6f67
 pub const GLASS: u32 = 0x3a3434
 
-pub fn ink(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+/// The light or dark look. Colours are written as they are in the dark, and `of` gives their
+/// light counterpart.
+@derive(Copy)
+pub struct Tone {
+    pub light: bool,
+}
+
+/// `rgb`, written for the dark look, in this tone. In the light, a grey keeps its warmth and
+/// trades lightness end for end, so the near-black window turns near-white and cream text
+/// near-black; colours that carry meaning get a counterpart that reads on white.
+pub fn Tone.of(k: Tone, rgb: u32) -> u32 {
+    if !k.light { return rgb }
+    match rgb {
+        // Blood stays blood; its lighter and darker shades move toward it.
+        0xdc1f3a | 0xd9233e | 0xc81d38 => rgb,
+        0xf02a46 => 0xc8102e,
+        0xffb0bb => 0xd94a5e,
+        // Amber, as a warning, deepens to stay legible.
+        0xd9a441 => 0xa86a05,
+        0x5c4a24 => 0xe9d3a3,
+        0x1a1408 => 0xfff6e3,
+        0x3a2a22 => 0xf3e3da,
+        // Done.
+        0x5f9e6e => 0x2f8046,
+        // The Trash's ash, and the ash button.
+        0x6b5d57 => 0x9c8d86,
+        0x7f6f67 => 0x6f5f57,
+        0x92817a => 0x7d6c65,
+        // Text that sits on blood or ash stays white.
+        0xffffff => 0xffffff,
+        _ => flip_lightness(rgb),
+    }
+}
+
+/// `rgb` with its HSL lightness turned end for end.
+fn flip_lightness(rgb: u32) -> u32 {
+    let r = ((rgb >> 16) & 0xff).to_f32() / 255.0
+    let g = ((rgb >> 8) & 0xff).to_f32() / 255.0
+    let b = (rgb & 0xff).to_f32() / 255.0
+    let hi = std.f32.max(r, std.f32.max(g, b))
+    let lo = std.f32.min(r, std.f32.min(g, b))
+    let l = (hi + lo) / 2.0
+    let to = 1.0 - l
+    // Same hue and saturation: scale the distance from grey around the new lightness.
+    let c = hi - lo
+    let s = if c == 0.0 { 0.0 } else { c / (1.0 - std.f32.abs(2.0 * l - 1.0)) }
+    let c2 = s * (1.0 - std.f32.abs(2.0 * to - 1.0))
+    let k = if c == 0.0 { 0.0 } else { c2 / c }
+    let mid = (hi + lo) / 2.0
+    channel(to + (r - mid) * k) << 16 | channel(to + (g - mid) * k) << 8 | channel(to + (b - mid) * k)
+}
+
+fn channel(x: f32) -> u32 { (std.f32.min(std.f32.max(x, 0.0), 1.0) * 255.0 + 0.5).to_u32() }
+
+pub fn ink(hue: Tone, rgb: u32) -> ui.Color { ui.Color.from_rgb(hue.of(rgb), 1.0) }
 
 pub fn font(size: f32, face: u8) -> ui.Font { ui.Font.sized(size, face) }
 
-pub fn txt(mut v: ui.View<Msg>, key: str, s: str, color: u32, size: f32, face: u8) {
-    v.text(key, s, v.style(ui.Style { color: .Some(ink(color)), font: font(size, face) }))
+pub fn txt(hue: Tone, mut v: ui.View<Msg>, key: str, s: str, color: u32, size: f32, face: u8) {
+    v.text(key, s, v.style(ui.Style { color: .Some(ink(hue, color)), font: font(size, face) }))
 }
 
 /// Whether deleting the selection asks twice, by the same rule as the command.
@@ -29,11 +83,12 @@ pub fn asks_twice(a: App) -> bool {
 
 /// Linux without a security key: press and hold until the bar fills.
 fn hold_button(a: App, mut v: ui.View<Msg>) {
+    let hue = a.tone
     // Full strength, in the color of what it does: blood when anything is deleted for good,
     // ash when everything goes to the Trash. Holding sweeps a lighter fill across.
     let (dn, _, _, _) = split(a)
     let base = if dn > 0 { BLOOD } else { ASH_BUTTON }
-    let frame = v.style(ui.Style { radius: 8.0, bg: .Some(ink(base)), border: .Some(ink(if a.on_go { SEL } else { base })), border_w: if a.on_go { 2.5 } else { 1.5 }, clip_children: true })
+    let frame = v.style(ui.Style { radius: 8.0, bg: .Some(ink(hue, base)), border: .Some(ink(hue, if a.on_go { SEL } else { base })), border_w: if a.on_go { 2.5 } else { 1.5 }, clip_children: true })
     v.stack("hold", ui.Box { w: .Fixed(250.0), h: .Fixed(32.0), style: frame }) { mut v =>
         v.on_input { move e => match e.kind {
             ui.InputKind.Down { .. } => ui.Reply.Send(Msg.HoldStart),
@@ -43,7 +98,7 @@ fn hold_button(a: App, mut v: ui.View<Msg>) {
         let fill = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xffffff, 0.28)) })
         v.rect("fill", ui.Box { w: .Fixed(250.0 * a.held), h: .Fill, style: fill })
         v.col("label", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            txt(mut v, "t", if a.holding { "Keep holding…" } else { hold_label(a) }, 0xffffff, 13.0, 2)
+            txt(hue, mut v, "t", if a.holding { "Keep holding…" } else { hold_label(a) }, 0xffffff, 13.0, 2)
         }
     }
 }
@@ -71,13 +126,13 @@ fn chars_len(s: str) -> u64 {
 
 /// A legend key: solid for what frees now, hatched ash for what goes to the Trash, an
 /// outline for what stays.
-pub fn swatch(mut v: ui.View<Msg>, key: str, color: u32) {
+pub fn swatch(hue: Tone, mut v: ui.View<Msg>, key: str, color: u32) {
     v.canvas(key, ui.Size { w: 10.0, h: 10.0 }) { mut c, _ =>
         if color == LINE {
-            block(mut c, 0.0, 0.0, 10.0, 10.0, ink(GLASS))
-            block(mut c, 1.0, 1.0, 8.0, 8.0, ink(LINE))
+            block(mut c, 0.0, 0.0, 10.0, 10.0, ink(hue, GLASS))
+            block(mut c, 1.0, 1.0, 8.0, 8.0, ink(hue, LINE))
         } else {
-            block(mut c, 0.0, 0.0, 10.0, 10.0, ink(color))
+            block(mut c, 0.0, 0.0, 10.0, 10.0, ink(hue, color))
             if color == TRASHED {
                 for k in 0..4u64 {
                     let x = k.to_f32() * 4.0 - 2.0

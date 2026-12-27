@@ -125,6 +125,8 @@ Leech is also a window: the same scan and the same rules, with the folders liste
 - On a Mac it asks for Touch ID (or your password) every time it deletes, however you confirm. Trashed folders can be put back from the window, and each folder can be shown in the Finder.
 - On Linux, under Wayland, you confirm by pressing the button: what asks twice is held down for 1.2 seconds, with the pointer or with Space, and letting go cancels.
 
+It's light or dark as the system is, and follows it when it changes: on Linux, as GNOME's colour scheme or `GTK_THEME` says, else dark. `--light`, `--dark` or `LEECH_THEME=light` choose one.
+
 `⌘A` (`Ctrl+A` on Linux) selects everything shown, `⌘⌫` reviews the selection, `⌘R` scans again and `⌘O` picks another folder. It scans the folder given to it, or else the first usual projects folder that exists, such as `~/Code`, `~/Developer` or `~/Projects`, or else your home folder.
 
 There's no release of the app yet. To build it, on a Mac:

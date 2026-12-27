@@ -1,6 +1,8 @@
 // What Leech asks of the system on Linux. There is no Touch ID or Finder here: confirming
 // is a hold, and the Trash is the freedesktop.org one, which leech writes itself.
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -31,3 +33,20 @@ int32_t leech_gui_open_trash(void) { return 0; }
 int32_t leech_gui_reveal(const uint8_t *path, size_t len) { (void)path; (void)len; return 0; }
 int32_t leech_gui_reduce_motion(void) { return 0; }
 int64_t leech_gui_choose_folder(uint8_t *out, size_t cap) { (void)out; (void)cap; return -1; }
+
+// 1 when the desktop prefers dark, 0 when it prefers light, -1 when it doesn't say. GTK_THEME
+// names a dark variant with ":dark"; else GNOME's setting, which other desktops and the
+// freedesktop.org portal mirror, decides.
+int32_t leech_gui_dark(void) {
+    const char *gtk = getenv("GTK_THEME");
+    if (gtk != NULL && strstr(gtk, ":dark") != NULL) return 1;
+    FILE *p = popen("gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null", "r");
+    if (p == NULL) return -1;
+    char line[64] = {0};
+    char *got = fgets(line, sizeof line, p);
+    pclose(p);
+    if (got == NULL) return -1;
+    if (strstr(line, "prefer-dark") != NULL) return 1;
+    if (strstr(line, "prefer-light") != NULL || strstr(line, "default") != NULL) return 0;
+    return -1;
+}

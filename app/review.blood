@@ -58,32 +58,33 @@ fn open_group(a: App, section: u64, project: str) -> bool {
 }
 
 /// Takes folders out of the selection, saying how many: "Exclude" or "Exclude 4".
-fn exclude_button(mut v: ui.View<Msg>, key: str, label: str, move m: Msg) {
+fn exclude_button(hue: Tone, mut v: ui.View<Msg>, key: str, label: str, move m: Msg) {
     v.col(key, ui.Box { w: .Fixed(82.0), align: .End }) { mut v =>
-        let s = v.style(ui.Style { radius: 5.0, pad: ui.Insets.xy(7.0, 2.0), color: .Some(ink(MUTE)), hover_color: .Some(ink(CREAM)), hover_bg: .Some(ink(GLASS)), font: font(12.0, 1) })
+        let s = v.style(ui.Style { radius: 5.0, pad: ui.Insets.xy(7.0, 2.0), color: .Some(ink(hue, MUTE)), hover_color: .Some(ink(hue, CREAM)), hover_bg: .Some(ink(hue, GLASS)), font: font(12.0, 1) })
         v.text("b", label, s)
         v.on_click(move m)
     }
 }
 
-fn badge(mut v: ui.View<Msg>, key: str, label: str, color: u32) {
-    let s = v.style(ui.Style { radius: 5.0, pad: ui.Insets.xy(7.0, 2.0), border: .Some(ui.Color.from_rgb(color, 0.6)), border_w: 1.0 })
-    v.row(key, ui.Box { w: .Hug, style: s }) { mut v => txt(mut v, "t", label, color, 11.0, 1) }
+fn badge(hue: Tone, mut v: ui.View<Msg>, key: str, label: str, color: u32) {
+    let s = v.style(ui.Style { radius: 5.0, pad: ui.Insets.xy(7.0, 2.0), border: .Some(ui.Color.from_rgb(hue.of(color), 0.6)), border_w: 1.0 })
+    v.row(key, ui.Box { w: .Hug, style: s }) { mut v => txt(hue, mut v, "t", label, color, 11.0, 1) }
 }
 
 /// The loudest badge, for what changed today.
-fn badge_fill(mut v: ui.View<Msg>, key: str, label: str) {
-    let s = v.style(ui.Style { radius: 5.0, pad: ui.Insets.xy(7.0, 2.0), bg: .Some(ink(AMBER)) })
-    v.row(key, ui.Box { w: .Hug, style: s }) { mut v => txt(mut v, "t", label, 0x1a1408, 11.0, 2) }
+fn badge_fill(hue: Tone, mut v: ui.View<Msg>, key: str, label: str) {
+    let s = v.style(ui.Style { radius: 5.0, pad: ui.Insets.xy(7.0, 2.0), bg: .Some(ink(hue, AMBER)) })
+    v.row(key, ui.Box { w: .Hug, style: s }) { mut v => txt(hue, mut v, "t", label, 0x1a1408, 11.0, 2) }
 }
 
 /// The review before deleting, in the whole window: what goes, where, why, and how it
 /// comes back. It slides in from the right, as the next step.
 pub fn review(a: App, mut v: ui.View<Msg>) {
+    let hue = a.tone
     let vp = v.vp()
     let k = if a.reduced { 1.0 } else { std.f32.clamp((a.t - a.sheet_at) / 0.18, 0.0, 1.0) }
     let ease = 1.0 - (1.0 - k) * (1.0 - k) * (1.0 - k)
-    let page = v.style(ui.Style { bg: .Some(ink(PANEL)), opacity: ease })
+    let page = v.style(ui.Style { bg: .Some(ink(hue, PANEL)), opacity: ease })
     v.col("review-page", ui.Box { h: .Fill, pad: ui.Insets { left: 28.0 * (1.0 - ease) }, style: page }) { mut v =>
         v.col("review", ui.Box { h: .Fill }) { mut v =>
             back_bar(a, mut v)
@@ -99,46 +100,49 @@ pub fn review(a: App, mut v: ui.View<Msg>) {
 
 /// The way back, beside the macOS window buttons (at the left edge on Linux).
 fn back_bar(a: App, mut v: ui.View<Msg>) {
+    let hue = a.tone
     let n = a.latched()
     v.row("bar", ui.Box { h: .Fixed(TOOLBAR), gap: 10.0, align: .Center, pad: ui.Insets { left: if a.linux { 12.0 } else { LIGHTS + 8.0 }, right: 16.0, top: 2.0 } }) { mut v =>
-        capsule(mut v, "back", "chevron.left", "Folders", Msg.Keep)
-        toolbar_title(mut v, "Review", "${n} selected")
+        capsule(hue, mut v, "back", "chevron.left", "Folders", Msg.Keep)
+        toolbar_title(hue, mut v, "Review", "${n} selected")
     }
-    v.rect("rule", ui.Box { h: .Fixed(0.5), style: v.style(ui.Style { bg: .Some(ink(0x2e2a27)) }) })
+    v.rect("rule", ui.Box { h: .Fixed(0.5), style: v.style(ui.Style { bg: .Some(ink(hue, 0x2e2a27)) }) })
 }
 
 fn review_head(a: App, mut v: ui.View<Msg>) {
+    let hue = a.tone
     v.row("head", ui.Box { gap: 12.0, align: .Center, pad: ui.Insets { left: 18.0, top: 14.0, right: 24.0, bottom: 4.0 } }) { mut v =>
         mascot(a, mut v, "mascot", 44.0, 90.0, 120.0)
         v.col("t", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
-            txt(mut v, "q", action_question(a), CREAM, 21.0, 2)
+            txt(hue, mut v, "q", action_question(a), CREAM, 21.0, 2)
             let n = a.latched()
             let p = latched_projects(a)
-            txt(mut v, "s", "${n} folder${if n == 1 { "" } else { "s" }} in ${p} project${if p == 1 { "" } else { "s" }} · each is checked again just before it goes, and skipped if it changed", 0xbdb7ae, 12.0, 0)
+            txt(hue, mut v, "s", "${n} folder${if n == 1 { "" } else { "s" }} in ${p} project${if p == 1 { "" } else { "s" }} · each is checked again just before it goes, and skipped if it changed", 0xbdb7ae, 12.0, 0)
         }
     }
 }
 
 /// The whole scan as one bar: what frees now, what goes to the Trash, what stays.
 fn impact(a: App, mut v: ui.View<Msg>, w: f32) {
+    let hue = a.tone
     let (_, dm, _, tm) = split(a)
     let total = std.num.max(a.total_mb(), 1)
     let stays = total - std.num.min(dm + tm, total)
     v.col("impact", ui.Box { gap: 6.0, pad: ui.Insets { left: 24.0, top: 8.0, right: 24.0, bottom: 10.0 } }) { mut v =>
         v.row("labels", ui.Box { gap: 18.0, align: .Center }) { mut v =>
-            if dm > 0 { legend(mut v, "now", BLOOD, "Frees ${size_text(dm)} now") }
-            if tm > 0 { legend(mut v, "trash", TRASHED, "${size_text(tm)} to the Trash, freed when you empty it") }
-            legend(mut v, "stays", LINE, "${size_text(stays)} stays")
+            if dm > 0 { legend(hue, mut v, "now", BLOOD, "Frees ${size_text(dm)} now") }
+            if tm > 0 { legend(hue, mut v, "trash", TRASHED, "${size_text(tm)} to the Trash, freed when you empty it") }
+            legend(hue, mut v, "stays", LINE, "${size_text(stays)} stays")
         }
         let fd = dm.to_f32() / total.to_f32()
         let ft = tm.to_f32() / total.to_f32()
         v.canvas("bar", ui.Size { w, h: 14.0 }) { mut c, _ =>
-            block(mut c, 0.0, 0.0, w, 14.0, ink(LINE))
+            block(mut c, 0.0, 0.0, w, 14.0, ink(hue, LINE))
             let x1 = w * fd
             let x2 = w * (fd + ft)
-            if x1 > 0.5 { block(mut c, 0.0, 0.0, x1, 14.0, ink(BLOOD)) }
+            if x1 > 0.5 { block(mut c, 0.0, 0.0, x1, 14.0, ink(hue, BLOOD)) }
             if x2 - x1 > 0.5 {
-                block(mut c, x1, 0.0, x2 - x1, 14.0, ink(TRASHED))
+                block(mut c, x1, 0.0, x2 - x1, 14.0, ink(hue, TRASHED))
                 let x = x1 - 14.0
                 loop {
                     if x > x2 { break }
@@ -150,10 +154,10 @@ fn impact(a: App, mut v: ui.View<Msg>, w: f32) {
     }
 }
 
-fn legend(mut v: ui.View<Msg>, key: str, color: u32, label: str) {
+fn legend(hue: Tone, mut v: ui.View<Msg>, key: str, color: u32, label: str) {
     v.row(key, ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
-        swatch(mut v, "k", color)
-        txt(mut v, "t", label, 0xbdb7ae, 12.0, 0)
+        swatch(hue, mut v, "k", color)
+        txt(hue, mut v, "t", label, 0xbdb7ae, 12.0, 0)
     }
 }
 
@@ -308,33 +312,34 @@ fn note_of(f: Folder, section: u64, said: bool) -> str {
     out
 }
 
-fn path_line(mut v: ui.View<Msg>, f: Folder, with_project: bool) {
+fn path_line(hue: Tone, mut v: ui.View<Msg>, f: Folder, with_project: bool) {
     let rel = "${inside(f)}${f.name}"
     let (pre, key, post) = tell(rel, if with_project { 60 - std.num.min(f.project.len(), 30) } else { 64 })
     let dim = if with_project { 0xa8a298 } else { MUTE }
     v.row("p", ui.Box { gap: 0.0 }) { mut v =>
-        if with_project { txt(mut v, "j", "${f.project}/", 0xbdb7ae, 13.0, 1) }
-        if !pre.is_empty() { txt(mut v, "a", pre, dim, 13.0, 0) }
-        txt(mut v, "k", key, CREAM, 13.0, 2)
-        if !post.is_empty() { txt(mut v, "b", post, dim, 13.0, 0) }
+        if with_project { txt(hue, mut v, "j", "${f.project}/", 0xbdb7ae, 13.0, 1) }
+        if !pre.is_empty() { txt(hue, mut v, "a", pre, dim, 13.0, 0) }
+        txt(hue, mut v, "k", key, CREAM, 13.0, 2)
+        if !post.is_empty() { txt(hue, mut v, "b", post, dim, 13.0, 0) }
     }
 }
 
 fn folder_row(a: App, mut v: ui.View<Msg>, i: u64, section: u64, kind: u64) {
+    let hue = a.tone
     let pinned_row = kind == 1
     let f = a.folders[i].clone()
     let pad = if pinned_row { ui.Insets.xy(4.0, 3.0) } else { ui.Insets { left: 26.0, top: 3.0, right: 6.0, bottom: 3.0 } }
-    v.row_ix(i, ui.Box { gap: 10.0, align: .Center, style: focus_ring(mut v, is_focused(a, i), pad, 5.0) }) { mut v =>
+    v.row_ix(i, ui.Box { gap: 10.0, align: .Center, style: focus_ring(hue, mut v, is_focused(a, i), pad, 5.0) }) { mut v =>
         v.col("w", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
-            path_line(mut v, f, pinned_row)
+            path_line(hue, mut v, f, pinned_row)
             let note = note_of(f, section, kind == 2 || (!pinned_row && !shared_evidence(a, section, f.project).is_empty()))
-            if !note.is_empty() { txt(mut v, "e", note, MUTE, 11.0, 0) }
+            if !note.is_empty() { txt(hue, mut v, "e", note, MUTE, 11.0, 0) }
         }
-        if pinned_row { if asks_twice_for(f) { badge(mut v, "why", why(f), AMBER) } else { badge_fill(mut v, "why", why(f)) } }
-        v.col("r", ui.Box { w: .Fixed(210.0) }) { mut v => txt(mut v, "t", restore_cmd(f), 0xbdb7ae, 12.0, 0) }
-        v.col("g", ui.Box { w: .Fixed(44.0) }) { mut v => txt(mut v, "t", f.age, MUTE, 12.0, 6) }
-        v.col("s", ui.Box { w: .Fixed(64.0), align: .End }) { mut v => txt(mut v, "t", size_text(f.mb), CREAM, 12.0, 6) }
-        exclude_button(mut v, "x", "Exclude", Msg.Drop(i))
+        if pinned_row { if asks_twice_for(f) { badge(hue, mut v, "why", why(f), AMBER) } else { badge_fill(hue, mut v, "why", why(f)) } }
+        v.col("r", ui.Box { w: .Fixed(210.0) }) { mut v => txt(hue, mut v, "t", restore_cmd(f), 0xbdb7ae, 12.0, 0) }
+        v.col("g", ui.Box { w: .Fixed(44.0) }) { mut v => txt(hue, mut v, "t", f.age, MUTE, 12.0, 6) }
+        v.col("s", ui.Box { w: .Fixed(64.0), align: .End }) { mut v => txt(hue, mut v, "t", size_text(f.mb), CREAM, 12.0, 6) }
+        exclude_button(hue, mut v, "x", "Exclude", Msg.Drop(i))
     }
 }
 
@@ -367,6 +372,7 @@ pub fn bunch_open(a: App, section: u64, p: u64, lvl: u64) -> bool { a.rv_open.co
 
 /// One line for a project's folders that ask twice for one reason, naming a few of them.
 fn bunch_row(a: App, mut v: ui.View<Msg>, section: u64, p: u64, lvl: u64) {
+    let hue = a.tone
     let rows = bunch_rows(a, section, p, lvl)
     let f0 = a.folders[rows[0]].clone()
     let mb: u64 = 0
@@ -387,23 +393,23 @@ fn bunch_row(a: App, mut v: ui.View<Msg>, section: u64, p: u64, lvl: u64) {
     if keys.len() > 4 { names.push(", and ${keys.len() - 4} more") }
     let kind = if f0.restore.starts_with("terraform") { "Terraform folders" } else if lvl == 1 { "package caches" } else { "folders" }
     let open = bunch_open(a, section, p, lvl)
-    let st = focus_ring(mut v, is_focused(a, bunch_code(section, p, lvl)), ui.Insets.xy(4.0, 4.0), 5.0)
+    let st = focus_ring(hue, mut v, is_focused(a, bunch_code(section, p, lvl)), ui.Insets.xy(4.0, 4.0), 5.0)
     v.row_ix(2000000 + lvl * 100000 + p, ui.Box { gap: 10.0, align: .Center, style: st }) { mut v =>
         v.on_click(Msg.BunchFold(section, p, lvl))
         v.col("w", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
             v.row("p", ui.Box { gap: 6.0, align: .Center }) { mut v =>
-                txt(mut v, "c", if open { "▾" } else { "▸" }, MUTE, 12.0, 0)
-                txt(mut v, "j", "${a.projects[p].name}/", 0xbdb7ae, 13.0, 1)
-                txt(mut v, "k", "${rows.len()} $kind", CREAM, 13.0, 2)
-                if today > 0 { txt(mut v, "today", "· ${today} changed today", AMBER, 12.0, 1) }
+                txt(hue, mut v, "c", if open { "▾" } else { "▸" }, MUTE, 12.0, 0)
+                txt(hue, mut v, "j", "${a.projects[p].name}/", 0xbdb7ae, 13.0, 1)
+                txt(hue, mut v, "k", "${rows.len()} $kind", CREAM, 13.0, 2)
+                if today > 0 { txt(hue, mut v, "today", "· ${today} changed today", AMBER, 12.0, 1) }
             }
-            if !open { txt(mut v, "e", names, 0xa8a298, 11.0, 0) }
+            if !open { txt(hue, mut v, "e", names, 0xa8a298, 11.0, 0) }
         }
-        badge(mut v, "why", why(f0), AMBER)
-        v.col("r", ui.Box { w: .Fixed(210.0) }) { mut v => txt(mut v, "t", restore_cmd(f0), 0xbdb7ae, 12.0, 0) }
-        v.col("g", ui.Box { w: .Fixed(44.0) }) { mut v => txt(mut v, "t", "", MUTE, 12.0, 6) }
-        v.col("s", ui.Box { w: .Fixed(64.0), align: .End }) { mut v => txt(mut v, "t", size_text(mb), CREAM, 12.0, 6) }
-        exclude_button(mut v, "x", "Exclude ${rows.len()}", Msg.DropBunch(section, p, lvl))
+        badge(hue, mut v, "why", why(f0), AMBER)
+        v.col("r", ui.Box { w: .Fixed(210.0) }) { mut v => txt(hue, mut v, "t", restore_cmd(f0), 0xbdb7ae, 12.0, 0) }
+        v.col("g", ui.Box { w: .Fixed(44.0) }) { mut v => txt(hue, mut v, "t", "", MUTE, 12.0, 6) }
+        v.col("s", ui.Box { w: .Fixed(64.0), align: .End }) { mut v => txt(hue, mut v, "t", size_text(mb), CREAM, 12.0, 6) }
+        exclude_button(hue, mut v, "x", "Exclude ${rows.len()}", Msg.DropBunch(section, p, lvl))
     }
 }
 
@@ -415,6 +421,7 @@ fn pinned_count(a: App, section: u64) -> u64 {
 }
 
 fn manifest_section(a: App, mut v: ui.View<Msg>, section: u64) {
+    let hue = a.tone
     let count: u64 = 0
     let mb: u64 = 0
     for f in a.folders {
@@ -432,20 +439,20 @@ fn manifest_section(a: App, mut v: ui.View<Msg>, section: u64) {
     } else { v.style(ui.Style { pad: ui.Insets { left: 11.0, top: 14.0, right: 11.0 } }) }
     v.col_ix(section, ui.Box { gap: 4.0, style: frame }) { mut v =>
         v.row("title", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-            v.rect("k", ui.Box { w: .Fixed(4.0), h: .Fixed(18.0), style: v.style(ui.Style { bg: .Some(ink(if section == 0 { BLOOD } else { TRASHED })), radius: 2.0 }) })
-            txt(mut v, "t", if section == 0 { "Deleted for good" } else { "To the Trash" }, CREAM, if section == 0 { 17.0 } else { 15.0 }, 2)
-            txt(mut v, "w", if section == 0 { "frees space now · rebuild to get it back" } else { "frees space when you empty the Trash · put back from the Trash until then" }, 0xbdb7ae, 12.0, 0)
+            v.rect("k", ui.Box { w: .Fixed(4.0), h: .Fixed(18.0), style: v.style(ui.Style { bg: .Some(ink(hue, if section == 0 { BLOOD } else { TRASHED })), radius: 2.0 }) })
+            txt(hue, mut v, "t", if section == 0 { "Deleted for good" } else { "To the Trash" }, CREAM, if section == 0 { 17.0 } else { 15.0 }, 2)
+            txt(hue, mut v, "w", if section == 0 { "frees space now · rebuild to get it back" } else { "frees space when you empty the Trash · put back from the Trash until then" }, 0xbdb7ae, 12.0, 0)
             v.spacer("g", .Fill, .Fixed(1.0))
-            txt(mut v, "n", "${count} · ${size_text(mb)}", if section == 0 { CREAM } else { 0xbdb7ae }, 12.0, 6)
+            txt(hue, mut v, "n", "${count} · ${size_text(mb)}", if section == 0 { CREAM } else { 0xbdb7ae }, 12.0, 6)
         }
         if risky > 0 {
-            let box = v.style(ui.Style { radius: 9.0, border: .Some(ui.Color.from_rgb(AMBER, 0.55)), border_w: 1.0, bg: .Some(ui.Color.from_rgb(AMBER, 0.05)), pad: ui.Insets.xy(10.0, 8.0) })
+            let box = v.style(ui.Style { radius: 9.0, border: .Some(ui.Color.from_rgb(hue.of(AMBER), 0.55)), border_w: 1.0, bg: .Some(ui.Color.from_rgb(hue.of(AMBER), 0.05)), pad: ui.Insets.xy(10.0, 8.0) })
             v.col("risky", ui.Box { gap: 2.0, style: box }) { mut v =>
                 v.row("h", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                    txt(mut v, "t", "Look at these first", AMBER, 12.0, 2)
-                    txt(mut v, "c", pinned_summary(a, section), 0xbdb7ae, 12.0, 0)
+                    txt(hue, mut v, "t", "Look at these first", AMBER, 12.0, 2)
+                    txt(hue, mut v, "c", pinned_summary(a, section), 0xbdb7ae, 12.0, 0)
                     v.spacer("g", .Fill, .Fixed(1.0))
-                    quiet_button(mut v, "drop", "Exclude these ${risky}", Msg.DropRisky(section))
+                    quiet_button(hue, mut v, "drop", "Exclude these ${risky}", Msg.DropRisky(section))
                 }
                 for e in es {
                     match e {
@@ -463,10 +470,10 @@ fn manifest_section(a: App, mut v: ui.View<Msg>, section: u64) {
                 Entry.Row(i) => folder_row(a, mut v, i, section, 0),
                 Entry.Head(p) => project_head(a, mut v, section, p),
                 Entry.More(n) => {
-                    let st = focus_ring(mut v, is_focused(a, MORE + section), ui.Insets { left: 26.0, top: 5.0, right: 6.0, bottom: 5.0 }, 5.0)
+                    let st = focus_ring(hue, mut v, is_focused(a, MORE + section), ui.Insets { left: 26.0, top: 5.0, right: 6.0, bottom: 5.0 }, 5.0)
                     v.row("more", ui.Box { gap: 8.0, align: .Center, style: st }) { mut v =>
                         v.on_click(Msg.ShowAll)
-                        txt(mut v, "t", "Show all · ${n} more deleted for good", CREAM, 12.0, 1)
+                        txt(hue, mut v, "t", "Show all · ${n} more deleted for good", CREAM, 12.0, 1)
                     }
                 },
             }
@@ -475,6 +482,7 @@ fn manifest_section(a: App, mut v: ui.View<Msg>, section: u64) {
 }
 
 fn project_head(a: App, mut v: ui.View<Msg>, section: u64, p: u64) {
+    let hue = a.tone
     let pr = a.projects[p].clone()
     let n: u64 = 0
     let pmb: u64 = 0
@@ -488,58 +496,59 @@ fn project_head(a: App, mut v: ui.View<Msg>, section: u64, p: u64) {
         }
     }
     let open = open_group(a, section, pr.name)
-    let head = focus_ring(mut v, is_focused(a, group_code(section, p)), ui.Insets.xy(6.0, 5.0), 6.0)
+    let head = focus_ring(hue, mut v, is_focused(a, group_code(section, p)), ui.Insets.xy(6.0, 5.0), 6.0)
     v.row_ix(1000000 + p, ui.Box { gap: 8.0, align: .Center, style: head }) { mut v =>
         if section == 1 {
             v.on_click(Msg.ReviewFold(section, p))
-            txt(mut v, "c", if open { "▾" } else { "▸" }, MUTE, 12.0, 0)
+            txt(hue, mut v, "c", if open { "▾" } else { "▸" }, MUTE, 12.0, 0)
         }
-        txt(mut v, "n", head_of(a, p), CREAM, 13.0, 2)
-        txt(mut v, "k", "${n} folder${if n == 1 { "" } else { "s" }}", MUTE, 12.0, 0)
-        if !open { txt(mut v, "r", "· ${restore_cmd(a.folders[first])}", MUTE, 12.0, 0) }
+        txt(hue, mut v, "n", head_of(a, p), CREAM, 13.0, 2)
+        txt(hue, mut v, "k", "${n} folder${if n == 1 { "" } else { "s" }}", MUTE, 12.0, 0)
+        if !open { txt(hue, mut v, "r", "· ${restore_cmd(a.folders[first])}", MUTE, 12.0, 0) }
         if section == 0 {
             let e = shared_evidence(a, section, pr.name)
-            if !e.is_empty() { txt(mut v, "e", "· rebuildable: $e", MUTE, 12.0, 0) }
+            if !e.is_empty() { txt(hue, mut v, "e", "· rebuildable: $e", MUTE, 12.0, 0) }
         }
         v.spacer("g", .Fill, .Fixed(1.0))
-        txt(mut v, "s", size_text(pmb), 0xbdb7ae, 12.0, 6)
-        exclude_button(mut v, "x", if n == 1 { "Exclude" } else { "Exclude $n" }, Msg.DropProject(section, p))
+        txt(hue, mut v, "s", size_text(pmb), 0xbdb7ae, 12.0, 6)
+        exclude_button(hue, mut v, "x", if n == 1 { "Exclude" } else { "Exclude $n" }, Msg.DropProject(section, p))
     }
 }
 
 fn review_foot(a: App, mut v: ui.View<Msg>) {
-    let bar = v.style(ui.Style { bg: .Some(ink(0x110f0f)), border: .Some(ink(LINE)), border_w: 1.0 })
+    let hue = a.tone
+    let bar = v.style(ui.Style { bg: .Some(ink(hue, 0x110f0f)), border: .Some(ink(hue, LINE)), border_w: 1.0 })
     v.row("foot", ui.Box { gap: 12.0, align: .Center, pad: ui.Insets.xy(24.0, 14.0), style: bar }) { mut v =>
         v.col("why", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-            if !a.rv_note.is_empty() { txt(mut v, "chg", a.rv_note, CREAM, 12.0, 1) }
+            if !a.rv_note.is_empty() { txt(hue, mut v, "chg", a.rv_note, CREAM, 12.0, 1) }
             let reason = twice_reason(a)
             if !reason.is_empty() {
-                txt(mut v, "r", reason, AMBER, 12.0, 1)
-                txt(mut v, "how", if a.linux { "Hold the button for 1.2 seconds, or Tab to it and hold Space. Letting go cancels." } else { "Touch ID is asked every time, however you confirm: the button, ⌘↩, or Tab to it and Space." }, 0xbdb7ae, 11.0, 0)
+                txt(hue, mut v, "r", reason, AMBER, 12.0, 1)
+                txt(hue, mut v, "how", if a.linux { "Hold the button for 1.2 seconds, or Tab to it and hold Space. Letting go cancels." } else { "Touch ID is asked every time, however you confirm: the button, ⌘↩, or Tab to it and Space." }, 0xbdb7ae, 11.0, 0)
             } else {
-                txt(mut v, "r", "Nothing here asks twice.", 0xbdb7ae, 12.0, 0)
-                txt(mut v, "how", if !std.os.macos() { "Ctrl+Enter confirms, or Tab to the button and press Space. Enter alone never deletes." } else { "⌘↩ confirms, or Tab to the button and press Space. Return alone never deletes." }, 0xbdb7ae, 11.0, 0)
+                txt(hue, mut v, "r", "Nothing here asks twice.", 0xbdb7ae, 12.0, 0)
+                txt(hue, mut v, "how", if !std.os.macos() { "Ctrl+Enter confirms, or Tab to the button and press Space. Enter alone never deletes." } else { "⌘↩ confirms, or Tab to the button and press Space. Return alone never deletes." }, 0xbdb7ae, 11.0, 0)
             }
-            txt(mut v, "keys", if !std.os.macos() { "↑↓ move · ←→ fold · Delete takes one out · Esc goes back" } else { "↑↓ move · ←→ fold · ⌫ takes one out · Esc goes back" }, MUTE, 11.0, 0)
+            txt(hue, mut v, "keys", if !std.os.macos() { "↑↓ move · ←→ fold · Delete takes one out · Esc goes back" } else { "↑↓ move · ←→ fold · ⌫ takes one out · Esc goes back" }, MUTE, 11.0, 0)
         }
         if !a.dropped.is_empty() {
-            capsule(mut v, "undo", "arrow.uturn.backward", if a.dropped.len() > 1 { "Undo · ${a.dropped.len()} steps" } else { "Undo" }, Msg.Undo)
+            capsule(hue, mut v, "undo", "arrow.uturn.backward", if a.dropped.len() > 1 { "Undo · ${a.dropped.len()} steps" } else { "Undo" }, Msg.Undo)
         }
         let on_keep = a.rv_pos == 0 && !a.on_go
-        let quiet = v.style(ui.Style { radius: 8.0, pad: ui.Insets.xy(18.0, 0.0), bg: .Some(ink(CONTROL)), hover_bg: .Some(ink(CONTROL_HI)), border: .Some(ink(if on_keep { SEL } else { HAIRLINE })), border_w: if on_keep { 2.0 } else { 0.5 } })
+        let quiet = v.style(ui.Style { radius: 8.0, pad: ui.Insets.xy(18.0, 0.0), bg: .Some(ink(hue, CONTROL)), hover_bg: .Some(ink(hue, CONTROL_HI)), border: .Some(ink(hue, if on_keep { SEL } else { HAIRLINE })), border_w: if on_keep { 2.0 } else { 0.5 } })
         v.row("keep", ui.Box { w: .Hug, h: .Fixed(32.0), align: .Center, style: quiet }) { mut v =>
             v.on_click(Msg.Keep)
-            txt(mut v, "t", "Keep them", CREAM, 13.0, 1)
+            txt(hue, mut v, "t", "Keep them", CREAM, 13.0, 1)
         }
         let twice = asks_twice(a)
         if a.latched() == 0 {} else if twice && a.linux { hold_button(a, mut v) } else {
             let (dn, _, tn, _) = split(a)
             let verb = if dn == 0 { "Move to the Trash" } else if tn == 0 { "Delete" } else { "Delete and move" }
-            let go = v.style(ui.Style { radius: 8.0, pad: ui.Insets.xy(18.0, 0.0), bg: .Some(ink(if dn > 0 { BLOOD } else { ASH_BUTTON })), hover_bg: .Some(ink(if dn > 0 { 0xf02a46 } else { 0x92817a })), border: .Some(if a.on_go { ink(SEL) } else { ink(BLOOD) }), border_w: if a.on_go { 2.0 } else { 0.0 } })
+            let go = v.style(ui.Style { radius: 8.0, pad: ui.Insets.xy(18.0, 0.0), bg: .Some(ink(hue, if dn > 0 { BLOOD } else { ASH_BUTTON })), hover_bg: .Some(ink(hue, if dn > 0 { 0xf02a46 } else { 0x92817a })), border: .Some(if a.on_go { ink(hue, SEL) } else { ink(hue, BLOOD) }), border_w: if a.on_go { 2.0 } else { 0.0 } })
             v.row("go", ui.Box { w: .Hug, h: .Fixed(32.0), gap: 8.0, align: .Center, style: go }) { mut v =>
                 v.on_click(Msg.Confirm)
                 if twice { v.icon("touch", "touchid", ui.Size { w: 16.0, h: 16.0 }, ui.IconSpec {}) }
-                txt(mut v, "t", if twice { "$verb with Touch ID" } else { verb }, 0xffffff, 13.0, 2)
+                txt(hue, mut v, "t", if twice { "$verb with Touch ID" } else { verb }, 0xffffff, 13.0, 2)
             }
         }
     }
@@ -588,8 +597,8 @@ fn is_focused(a: App, code: u64) -> bool {
 }
 
 /// The style of a row the keyboard is on.
-fn focus_ring(mut v: ui.View<Msg>, on: bool, pad: ui.Insets, radius: f32) -> ui.StyleId {
-    v.style(ui.Style { radius, pad, border: .Some(if on { ink(SEL) } else { ui.Color.from_rgb(0x000000, 0.0) }), border_w: 1.5, bg: .Some(if on { ink(0x24211e) } else { ui.Color.from_rgb(0x000000, 0.0) }), hover_bg: .Some(ink(0x1c1a19)) })
+fn focus_ring(hue: Tone, mut v: ui.View<Msg>, on: bool, pad: ui.Insets, radius: f32) -> ui.StyleId {
+    v.style(ui.Style { radius, pad, border: .Some(if on { ink(hue, SEL) } else { ui.Color.from_rgb(0x000000, 0.0) }), border_w: 1.5, bg: .Some(if on { ink(hue, 0x24211e) } else { ui.Color.from_rgb(0x000000, 0.0) }), hover_bg: .Some(ink(hue, 0x1c1a19)) })
 }
 
 /// What the system asks for Touch ID, in leech's words. The real app hands this text to

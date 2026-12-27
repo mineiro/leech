@@ -1,7 +1,8 @@
 /// The window's loop: it scans a little each frame, deletes a folder at a time once that is
 /// confirmed, asks the system for Touch ID, and draws.
 ///
-///   leech-app [FOLDER] [--reduce-motion] [--hold]
+///   leech-app [FOLDER] [--light | --dark] [--reduce-motion] [--hold]
+///   LEECH_THEME=light or dark does what --light and --dark do.
 ///   For pictures: --shot out.png [--after S] [--latched N] [--review] [--focus N] [--pick N] [--window]
 namespace gui
 
@@ -10,6 +11,8 @@ pub struct Options {
     /// Hold to confirm even on a Mac, to try the Linux way.
     hold: bool = false
     reduce: bool = false
+    /// "light" or "dark" when asked for, else as the system is.
+    look: str = ""
     /// For pictures: where to save one, after how many seconds, from a real window or not,
     /// with the biggest `latched` folders selected, in the review, focused there.
     shot: str = ""
@@ -51,6 +54,8 @@ fn options() -> Options needs { std.sys.Env } {
             o.window = true
         } else if a == "--hold" {
             o.hold = true
+        } else if a == "--light" || a == "--dark" {
+            o.look = a[2..].clone()
         } else if a == "--reduce-motion" {
             o.reduce = true
         } else if !a.starts_with("-") && o.root.is_empty() {
@@ -262,6 +267,21 @@ fn put_back(mut a: App, s: Scanner, k: u64) needs { std.sys.Clock, leech.Disk, l
     a.projects = projects_of(a.folders.view_of())
 }
 
+/// Whether to look light: as asked, else as the system is, else dark.
+fn light_now(asked: str) -> bool needs { Native } {
+    if asked == "light" { return true }
+    if asked == "dark" { return false }
+    !(system_dark() ?? true)
+}
+
+/// Follows the system into light or dark, the window's frame and material too.
+fn follow_look(mut a: App, mut sh: ui.Window, asked: str) needs { Native, ui.WindowHost } {
+    let light = light_now(asked)
+    if light == a.tone.light { return }
+    a.tone = Tone { light }
+    let _ = sh.set_theme(if light { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark })
+}
+
 fn run() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui.WindowHost, Native, leech.Disk, leech.Reaper, std.tasks.Tasks } {
     let o = options()
     let shooting = !o.shot.is_empty()
@@ -271,6 +291,11 @@ fn run() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui
     defer sh.close()
     let dir = assets()
     let a = App.empty(!std.os.macos() || o.hold)
+    let asked = if o.look.is_empty() { (std.sys.Env.var("LEECH_THEME") ?? "").lower() } else { o.look.clone() }
+    follow_look(mut a, mut sh, asked)
+    // A Mac says at once when it changes; asking it each second is enough. On Linux asking
+    // starts a program, so it is asked again only when the window gets the focus.
+    let looked = 0.0
     a.reduced = o.reduce || wants_less_motion()
     a.frames = load_frames(mut sh, dir, "idle", 48)
     a.gulp = load_frames(mut sh, dir, "gulp", 12)
@@ -304,6 +329,10 @@ fn run() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui
         let dt = std.f64.min((now - before).to_f64() / 1.0e9, 0.05).to_f32()
         before = now
         a.t = ((now - start).to_f64() / 1.0e9).to_f32()
+        if std.os.macos() && a.t - looked >= 1.0 {
+            looked = a.t
+            follow_look(mut a, mut sh, asked)
+        }
         if a.scanning { scan_some(mut a, mut s, 12) }
         // What the window asked for, first: a confirmation last frame starts the round here.
         for e in std.mem.take(mut a.effects) {
@@ -408,7 +437,10 @@ fn run() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui
                 a.key_hold = false
                 if a.held < 1.0 { a.held = 0.0 }
             }
-            if e.kind == ui.engine.EV_FOCUS { focused = true }
+            if e.kind == ui.engine.EV_FOCUS {
+                focused = true
+                follow_look(mut a, mut sh, asked)
+            }
             note_mods(mut a, e)
             if e.kind == ui.engine.EV_MOVE {
                 a.px = e.a.to_f32() / 16.0

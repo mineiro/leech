@@ -143,16 +143,16 @@ fn shown_of(a: App, p: u64) -> Vec<u64> {
 }
 
 /// A checkbox: empty, ticked, or a dash for part of a project.
-fn tick(mut v: ui.View<Msg>, key: str, state: u64) {
+fn tick(hue: Tone, mut v: ui.View<Msg>, key: str, state: u64) {
     let on = state > 0
-    let box = v.style(ui.Style { radius: 4.0, border_w: 1.5, border: .Some(ink(if on { SEL } else { 0x6a635c })), bg: .Some(ink(if on { SEL } else { PAPER })) })
+    let box = v.style(ui.Style { radius: 4.0, border_w: 1.5, border: .Some(ink(hue, if on { SEL } else { 0x6a635c })), bg: .Some(ink(hue, if on { SEL } else { PAPER })) })
     v.col(key, ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), align: .Center, justify: .Center, style: box }) { mut v =>
-        if on { txt(mut v, "m", if state == 1 { "✓" } else { "–" }, 0x111111, 12.0, 3) }
+        if on { txt(hue, mut v, "m", if state == 1 { "✓" } else { "–" }, 0x111111, 12.0, 3) }
     }
 }
 
 /// The slim jar: what frees now at the bottom in blood, what waits in the Trash above it.
-fn slim_jar(mut c: ui.canvas.Ctx, w: f32, h: f32, now: f32, later: f32, t: f32) {
+fn slim_jar(hue: Tone, mut c: ui.canvas.Ctx, w: f32, h: f32, now: f32, later: f32, t: f32) {
     let x: f32 = 14.0
     let jw = w - 28.0
     let top: f32 = 18.0
@@ -160,10 +160,10 @@ fn slim_jar(mut c: ui.canvas.Ctx, w: f32, h: f32, now: f32, later: f32, t: f32) 
     let room = bottom - top - 8.0
     let now_h = room * std.f32.clamp(now, 0.0, 1.0)
     let later_h = room * std.f32.clamp(later, 0.0, 1.0 - std.f32.clamp(now, 0.0, 1.0))
-    if now_h > 0.5 { block(mut c, x + 4.0, bottom - 4.0 - now_h, jw - 8.0, now_h, ink(BLOOD)) }
+    if now_h > 0.5 { block(mut c, x + 4.0, bottom - 4.0 - now_h, jw - 8.0, now_h, ink(hue, BLOOD)) }
     if later_h > 0.5 {
         let y = bottom - 4.0 - now_h - later_h
-        block(mut c, x + 4.0, y, jw - 8.0, later_h, ink(TRASHED))
+        block(mut c, x + 4.0, y, jw - 8.0, later_h, ink(hue, TRASHED))
         // Hatched, so the two read apart without colour too.
         let k: f32 = 0.0
         loop {
@@ -179,20 +179,20 @@ fn slim_jar(mut c: ui.canvas.Ctx, w: f32, h: f32, now: f32, later: f32, t: f32) 
             c.arc(at(x + 12.0 + i.to_f32() * (jw - 24.0) / 2.0, by), 2.0, 0.0, 2.0 * std.f32.PI, stroke(ui.Color.from_rgb(0xffffff, 0.25), 1.0))
         }
     }
-    let g = stroke(ink(GLASS), 2.0)
+    let g = stroke(ink(hue, GLASS), 2.0)
     c.line(at(x, top), at(x, bottom - 6.0), g)
     c.line(at(x + jw, top), at(x + jw, bottom - 6.0), g)
     c.quad_bezier(at(x, bottom - 6.0), at(x, bottom), at(x + 6.0, bottom), g)
     c.quad_bezier(at(x + jw, bottom - 6.0), at(x + jw, bottom), at(x + jw - 6.0, bottom), g)
     c.line(at(x + 6.0, bottom), at(x + jw - 6.0, bottom), g)
-    block(mut c, x - 4.0, top - 10.0, jw + 8.0, 9.0, ink(0x3a2a22))
+    block(mut c, x - 4.0, top - 10.0, jw + 8.0, 9.0, ink(hue, 0x3a2a22))
 }
 
-fn quiet_button(mut v: ui.View<Msg>, key: str, label: str, move m: Msg) {
-    let s = v.style(ui.Style { radius: 7.0, pad: ui.Insets.xy(10.0, 6.0), bg: .Some(ink(LINE)), hover_bg: .Some(ink(GLASS)) })
+fn quiet_button(hue: Tone, mut v: ui.View<Msg>, key: str, label: str, move m: Msg) {
+    let s = v.style(ui.Style { radius: 7.0, pad: ui.Insets.xy(10.0, 6.0), bg: .Some(ink(hue, LINE)), hover_bg: .Some(ink(hue, GLASS)) })
     v.row(key, ui.Box { w: .Hug, style: s }) { mut v =>
         v.on_click(move m)
-        txt(mut v, "t", label, CREAM, 12.0, 1)
+        txt(hue, mut v, "t", label, CREAM, 12.0, 1)
     }
 }
 
@@ -211,42 +211,45 @@ pub fn ledger_d(a: App, mut v: ui.View<Msg>) {
 
 /// The sidebar, inset and rounded as macOS draws it, the window buttons at its top.
 fn sidebar_d(a: App, mut v: ui.View<Msg>) {
+    let hue = a.tone
     v.col("side-wrap", ui.Box { w: .Fixed(226.0), h: .Fill, pad: ui.Insets { left: 8.0, top: 8.0, bottom: 8.0 } }) { mut v =>
-        let side = v.style(ui.Style { bg: .Some(ink(0x1e1c1b)), vibrancy: true, radius: 14.0, border: .Some(ink(0x34302d)), border_w: 0.5 })
+        // Only a Mac has the material behind it; elsewhere the colour stands alone.
+        let side = v.style(ui.Style { bg: .Some(ink(hue, 0x1e1c1b)), vibrancy: std.os.macos(), radius: 14.0, border: .Some(ink(hue, 0x34302d)), border_w: 0.5 })
         v.col("side", ui.Box { h: .Fill, gap: 1.0, pad: ui.Insets { left: 10.0, top: 40.0, right: 10.0, bottom: 12.0 }, style: side }) { mut v =>
             v.row("brand", ui.Box { gap: 4.0, align: .Center, pad: ui.Insets { left: 2.0, bottom: 2.0 } }) { mut v =>
                 mascot(a, mut v, "mascot", 34.0, 30.0, 40.0)
-                txt(mut v, "name", "leech", 0xf0ede8, 16.0, 3)
+                txt(hue, mut v, "name", "leech", 0xf0ede8, 16.0, 3)
             }
             side_item(a, mut v, 0, "folder")
-            side_header(mut v, "h1", "Where it goes")
+            side_header(hue, mut v, "h1", "Where it goes")
             side_item(a, mut v, 1, "xmark.bin")
             side_item(a, mut v, 2, "trash")
-            side_header(mut v, "h2", "Across both")
+            side_header(hue, mut v, "h2", "Across both")
             side_item(a, mut v, 3, "exclamationmark.shield")
             side_item(a, mut v, 4, "clock")
-            side_header(mut v, "h3", "Selection")
+            side_header(hue, mut v, "h3", "Selection")
             side_item(a, mut v, 5, "checkmark.circle")
             v.spacer("push", .Fill, .Fill)
-            if !a.note.is_empty() { txt(mut v, "note", a.note, AMBER, 11.0, 0) }
-            txt(mut v, "where", scanned_text(a), 0x7d776f, 11.0, 0)
+            if !a.note.is_empty() { txt(hue, mut v, "note", a.note, AMBER, 11.0, 0) }
+            txt(hue, mut v, "where", scanned_text(a), 0x7d776f, 11.0, 0)
         }
     }
 }
 
 fn table_d(a: App, mut v: ui.View<Msg>) {
+    let hue = a.tone
     v.col("main", ui.Box { h: .Fill, pad: ui.Insets { left: 12.0, top: 4.0, right: 8.0, bottom: 16.0 }, gap: 6.0 }) { mut v =>
         if a.deleting { progress_banner(a, mut v) } else if a.res_shown { outcome_banner(a, mut v) } else if !a.scanning && a.latched() == 0 && a.search.is_empty() { suggestion(a, mut v) }
-        let heads = v.style(ui.Style { border: .Some(ink(0x2a2624)), border_w: 0.0 })
+        let heads = v.style(ui.Style { border: .Some(ink(hue, 0x2a2624)), border_w: 0.0 })
         v.row("heads", ui.Box { gap: 10.0, pad: ui.Insets { left: 10.0, top: 2.0, right: 10.0, bottom: 4.0 }, style: heads }) { mut v =>
             v.spacer("c", .Fixed(14.0), .Fixed(1.0))
-            v.col("p", ui.Box { w: .Fill }) { mut v => txt(mut v, "t", "Folder", 0x8a847c, 11.0, 2) }
-            v.col("f", ui.Box { w: .Fixed(200.0) }) { mut v => txt(mut v, "t", "Where It Goes", 0x8a847c, 11.0, 2) }
-            v.col("s", ui.Box { w: .Fixed(64.0), align: .End }) { mut v => txt(mut v, "t", "Size", 0x8a847c, 11.0, 2) }
+            v.col("p", ui.Box { w: .Fill }) { mut v => txt(hue, mut v, "t", "Folder", 0x8a847c, 11.0, 2) }
+            v.col("f", ui.Box { w: .Fixed(200.0) }) { mut v => txt(hue, mut v, "t", "Where It Goes", 0x8a847c, 11.0, 2) }
+            v.col("s", ui.Box { w: .Fixed(64.0), align: .End }) { mut v => txt(hue, mut v, "t", "Size", 0x8a847c, 11.0, 2) }
             v.spacer("bar", .Fixed(66.0), .Fixed(1.0))
-            v.col("a", ui.Box { w: .Fixed(44.0), align: .End }) { mut v => txt(mut v, "t", "Age", 0x8a847c, 11.0, 2) }
+            v.col("a", ui.Box { w: .Fixed(44.0), align: .End }) { mut v => txt(hue, mut v, "t", "Age", 0x8a847c, 11.0, 2) }
         }
-        v.rect("rule", ui.Box { h: .Fixed(0.5), style: v.style(ui.Style { bg: .Some(ink(0x2e2a27)) }) })
+        v.rect("rule", ui.Box { h: .Fixed(0.5), style: v.style(ui.Style { bg: .Some(ink(hue, 0x2e2a27)) }) })
         let biggest: u64 = 1
         for f in a.folders { biggest = std.num.max(biggest, f.mb) }
         v.scroll("rows", ui.Box { h: .Fill, gap: 0.0, pad: ui.Insets { bottom: 12.0 } }) { mut v =>
@@ -270,14 +273,14 @@ fn table_d(a: App, mut v: ui.View<Msg>) {
                 v.row_ix(2 * p, ui.Box { gap: 10.0, align: .Center, style: head }) { mut v =>
                     v.col("tick", ui.Box { w: .Hug }) { mut v =>
                         v.on_click(Msg.LatchProject(p))
-                        mac_check(mut v, "b", state)
+                        mac_check(hue, mut v, "b", state)
                     }
-                    let fold = v.style(ui.Style { radius: 5.0, pad: ui.Insets.xy(4.0, 1.0), hover_bg: .Some(ink(LINE)) })
+                    let fold = v.style(ui.Style { radius: 5.0, pad: ui.Insets.xy(4.0, 1.0), hover_bg: .Some(ink(hue, LINE)) })
                     v.row("fold", ui.Box { w: .Hug, gap: 6.0, align: .Center, style: fold }) { mut v =>
                         v.on_click(Msg.Fold(p))
-                        disclosure(mut v, "c", open)
-                        txt(mut v, "n", pr.name, CREAM, 13.0, 2)
-                        txt(mut v, "k", "${shown.len()} folder${if shown.len() == 1 { "" } else { "s" }} · ${size_text(mb)}", MUTE, 11.0, 0)
+                        disclosure(hue, mut v, "c", open)
+                        txt(hue, mut v, "n", pr.name, CREAM, 13.0, 2)
+                        txt(hue, mut v, "k", "${shown.len()} folder${if shown.len() == 1 { "" } else { "s" }} · ${size_text(mb)}", MUTE, 11.0, 0)
                     }
                 }
                 if !open { continue }
@@ -286,36 +289,36 @@ fn table_d(a: App, mut v: ui.View<Msg>) {
                     let picked = a.picked == i + 1
                     let row = v.style(ui.Style {
                         radius: 6.0, pad: ui.Insets { left: 36.0, top: 5.0, right: 10.0, bottom: 5.0 },
-                        bg: .Some(ink(if f.latched { SEL_ROW } else { PAPER })), hover_bg: .Some(ink(if f.latched { 0x272421 } else { PANEL })),
-                        border: .Some(ink(if picked { 0x5a544c } else if f.latched { SEL_ROW } else { PAPER })), border_w: 1.0,
+                        bg: .Some(ink(hue, if f.latched { SEL_ROW } else { PAPER })), hover_bg: .Some(ink(hue, if f.latched { 0x272421 } else { PANEL })),
+                        border: .Some(ink(hue, if picked { 0x5a544c } else if f.latched { SEL_ROW } else { PAPER })), border_w: 1.0,
                     })
                     v.row_ix(2 * i + 1, ui.Box { gap: 10.0, align: .Center, style: row }) { mut v =>
                         v.on_click(Msg.Latch(i))
-                        mac_check(mut v, "b", if f.latched { 1 } else { 0 })
+                        mac_check(hue, mut v, "b", if f.latched { 1 } else { 0 })
                         // The part that tells it apart is bright; the rest is dim and shortens
                         // in the middle, at slashes.
                         let (pre, key, post) = tell("${inside(f)}${f.name}", 33)
                         v.row("path", ui.Box { w: .Fill, gap: 0.0, align: .Center }) { mut v =>
-                            if !pre.is_empty() { txt(mut v, "in", pre, MUTE, 13.0, 0) }
-                            txt(mut v, "n", key, CREAM, 13.0, 1)
-                            if !post.is_empty() { txt(mut v, "out", post, MUTE, 13.0, 0) }
+                            if !pre.is_empty() { txt(hue, mut v, "in", pre, MUTE, 13.0, 0) }
+                            txt(hue, mut v, "n", key, CREAM, 13.0, 1)
+                            if !post.is_empty() { txt(hue, mut v, "out", post, MUTE, 13.0, 0) }
                         }
                         v.row("f", ui.Box { w: .Fixed(200.0), gap: 0.0, align: .Center }) { mut v =>
-                            txt(mut v, "t", fate(f), 0xbdb7ae, 12.0, 1)
+                            txt(hue, mut v, "t", fate(f), 0xbdb7ae, 12.0, 1)
                             let note = fate_note(f)
-                            if !note.is_empty() { txt(mut v, "n", " · $note", AMBER, 12.0, 1) }
+                            if !note.is_empty() { txt(hue, mut v, "n", " · $note", AMBER, 12.0, 1) }
                         }
                         v.row("s", ui.Box { w: .Fixed(140.0), gap: 8.0, align: .Center }) { mut v =>
-                            v.col("n", ui.Box { w: .Fixed(64.0), align: .End }) { mut v => txt(mut v, "t", size_text(f.mb), 0xbdb7ae, 12.0, 6) }
+                            v.col("n", ui.Box { w: .Fixed(64.0), align: .End }) { mut v => txt(hue, mut v, "t", size_text(f.mb), 0xbdb7ae, 12.0, 6) }
                             let share = f.mb.to_f32() / biggest.to_f32()
                             // In the color of its fate, as in the jar.
-                            let col = ink(if frees_now(f) { BLOOD } else { TRASHED })
+                            let col = ink(hue, if frees_now(f) { BLOOD } else { TRASHED })
                             v.canvas("bar", ui.Size { w: 72.0, h: 10.0 }) { mut c, _ =>
-                                block(mut c, 0.0, 4.0, 72.0, 2.0, ink(LINE))
+                                block(mut c, 0.0, 4.0, 72.0, 2.0, ink(hue, LINE))
                                 block(mut c, 0.0, 2.0, std.f32.max(72.0 * share, 2.0), 6.0, col)
                             }
                         }
-                        v.col("a", ui.Box { w: .Fixed(44.0), align: .End }) { mut v => txt(mut v, "t", f.age, 0xbdb7ae, 12.0, 6) }
+                        v.col("a", ui.Box { w: .Fixed(44.0), align: .End }) { mut v => txt(hue, mut v, "t", f.age, 0xbdb7ae, 12.0, 6) }
                     }
                 }
             }
@@ -324,53 +327,55 @@ fn table_d(a: App, mut v: ui.View<Msg>) {
         // The folder last clicked: its whole path and how it comes back.
         if a.picked > 0 && a.picked <= a.folders.len() {
             let f = a.folders[a.picked - 1].clone()
-            let strip = v.style(ui.Style { bg: .Some(ink(PANEL)), border: .Some(ink(LINE)), border_w: 1.0, radius: 8.0, pad: ui.Insets.xy(12.0, 8.0) })
+            let strip = v.style(ui.Style { bg: .Some(ink(hue, PANEL)), border: .Some(ink(hue, LINE)), border_w: 1.0, radius: 8.0, pad: ui.Insets.xy(12.0, 8.0) })
             v.col("detail", ui.Box { gap: 2.0, style: strip }) { mut v =>
                 v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                    v.col("p", ui.Box { w: .Fill }) { mut v => txt(mut v, "p", f.path, CREAM, 12.0, 6) }
-                    if !a.linux { capsule(mut v, "reveal", "", "Show in Finder", Msg.Reveal(a.picked - 1)) }
+                    v.col("p", ui.Box { w: .Fill }) { mut v => txt(hue, mut v, "p", f.path, CREAM, 12.0, 6) }
+                    if !a.linux { capsule(hue, mut v, "reveal", "", "Show in Finder", Msg.Reveal(a.picked - 1)) }
                 }
-                txt(mut v, "r", "To get it back: ${f.restore}", 0xbdb7ae, 12.0, 0)
+                txt(hue, mut v, "r", "To get it back: ${f.restore}", 0xbdb7ae, 12.0, 0)
             }
         }
     }
 }
 
 fn jar_d(a: App, mut v: ui.View<Msg>) {
+    let hue = a.tone
     let (dn, dm, tn, tm) = split(a)
     let total = std.num.max(a.total_mb(), 1).to_f32()
-    let side = v.style(ui.Style { bg: .Some(ink(0x121110)), border: .Some(ink(0x2a2624)), border_w: 0.5 })
+    let side = v.style(ui.Style { bg: .Some(ink(hue, 0x121110)), border: .Some(ink(hue, 0x2a2624)), border_w: 0.5 })
     v.col("jar", ui.Box { w: .Fixed(208.0), h: .Fill, gap: 8.0, pad: ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 16.0 }, style: side }) { mut v =>
-        txt(mut v, "t", "Selected", MUTE, 12.0, 2)
-        txt(mut v, "n", if dn + tn == 0 { "Nothing selected" } else { "${dn + tn} folder${if dn + tn == 1 { "" } else { "s" }}" }, CREAM, 18.0, 2)
+        txt(hue, mut v, "t", "Selected", MUTE, 12.0, 2)
+        txt(hue, mut v, "n", if dn + tn == 0 { "Nothing selected" } else { "${dn + tn} folder${if dn + tn == 1 { "" } else { "s" }}" }, CREAM, 18.0, 2)
         v.row("now", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            swatch(mut v, "k", BLOOD)
+            swatch(hue, mut v, "k", BLOOD)
             v.col("t", ui.Box { gap: 0.0 }) { mut v =>
-                txt(mut v, "a", "Frees now", 0xbdb7ae, 11.0, 0)
-                txt(mut v, "b", if dn == 0 { "0 MB" } else { size_text(dm) }, CREAM, 16.0, 3)
+                txt(hue, mut v, "a", "Frees now", 0xbdb7ae, 11.0, 0)
+                txt(hue, mut v, "b", if dn == 0 { "0 MB" } else { size_text(dm) }, CREAM, 16.0, 3)
             }
         }
         v.row("later", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            swatch(mut v, "k", TRASHED)
+            swatch(hue, mut v, "k", TRASHED)
             v.col("t", ui.Box { gap: 0.0 }) { mut v =>
-                txt(mut v, "a", "To the Trash", 0xbdb7ae, 11.0, 0)
-                txt(mut v, "b", if tn == 0 { "0 MB" } else { size_text(tm) }, CREAM, 16.0, 3)
-                if tn > 0 { txt(mut v, "c", "frees when you empty it", MUTE, 11.0, 0) }
+                txt(hue, mut v, "a", "To the Trash", 0xbdb7ae, 11.0, 0)
+                txt(hue, mut v, "b", if tn == 0 { "0 MB" } else { size_text(tm) }, CREAM, 16.0, 3)
+                if tn > 0 { txt(hue, mut v, "c", "frees when you empty it", MUTE, 11.0, 0) }
             }
         }
         let t = a.t
-        v.stack("glass", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        // The jar stands on the floor of the column, just above the button.
+        v.col("glass", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Center, pad: ui.Insets { bottom: 10.0 } }) { mut v =>
             if a.jar.len() == 10 { jar_3d(a, mut v) } else {
-                v.canvas("jar", ui.Size { w: 176.0, h: 220.0 }) { mut c, _ => slim_jar(mut c, 176.0, 220.0, dm.to_f32() / total, tm.to_f32() / total, t) }
+                v.canvas("jar", ui.Size { w: 176.0, h: 220.0 }) { mut c, _ => slim_jar(hue, mut c, 176.0, 220.0, dm.to_f32() / total, tm.to_f32() / total, t) }
             }
         }
         let enabled = dn + tn > 0
-        let shape = v.style(ui.Style { radius: 17.0, pad: ui.Insets.xy(12.0, 0.0), bg: .Some(ink(if enabled { SEL } else { CONTROL })), hover_bg: .Some(ink(if enabled { 0xf4efe4 } else { CONTROL })) })
+        let shape = v.style(ui.Style { radius: 17.0, pad: ui.Insets.xy(12.0, 0.0), bg: .Some(ink(hue, if enabled { SEL } else { CONTROL })), hover_bg: .Some(ink(hue, if enabled { 0xf4efe4 } else { CONTROL })) })
         v.row("ask", ui.Box { h: .Fixed(34.0), justify: .Center, align: .Center, style: shape }) { mut v =>
             if enabled { v.on_click(Msg.Ask) }
-            txt(mut v, "t", action_label(a), if enabled { 0x1a1716 } else { MUTE }, 13.0, 2)
+            txt(hue, mut v, "t", action_label(a), if enabled { 0x1a1716 } else { MUTE }, 13.0, 2)
         }
-        if !a.note.is_empty() { txt(mut v, "note", a.note, 0xbdb7ae, 11.0, 0) }
+        if !a.note.is_empty() { txt(hue, mut v, "note", a.note, 0xbdb7ae, 11.0, 0) }
     }
 }
 
@@ -543,28 +548,30 @@ fn scanned_text(a: App) -> str {
 /// What the list says when it has nothing to show: still scanning, nothing found, or
 /// nothing matching the search or the sidebar.
 fn empty_state(a: App, mut v: ui.View<Msg>) {
+    let hue = a.tone
     v.col("empty", ui.Box { gap: 6.0, align: .Center, pad: ui.Insets { top: 80.0 } }) { mut v =>
         if a.scanning {
-            ui.kit.spinner(mut v, "spin", 22.0, ink(MUTE))
-            txt(mut v, "t", "Looking for folders you can rebuild…", CREAM, 15.0, 2)
-            txt(mut v, "a", clip_left(a.scan_at, 70), MUTE, 12.0, 0)
-            txt(mut v, "n", if a.scan_found == 1 { "1 found so far" } else { "${a.scan_found} found so far" }, MUTE, 12.0, 6)
+            ui.kit.spinner(mut v, "spin", 22.0, ink(hue, MUTE))
+            txt(hue, mut v, "t", "Looking for folders you can rebuild…", CREAM, 15.0, 2)
+            txt(hue, mut v, "a", clip_left(a.scan_at, 70), MUTE, 12.0, 0)
+            txt(hue, mut v, "n", if a.scan_found == 1 { "1 found so far" } else { "${a.scan_found} found so far" }, MUTE, 12.0, 6)
         } else if !a.search.is_empty() {
-            txt(mut v, "t", "No folder's path contains “${a.search}”.", MUTE, 13.0, 0)
+            txt(hue, mut v, "t", "No folder's path contains “${a.search}”.", MUTE, 13.0, 0)
         } else if a.folders.is_empty() {
-            txt(mut v, "t", "Nothing to clean in ${a.root_shown}.", CREAM, 15.0, 2)
-            if a.left_out > 0 { txt(mut v, "a", "${a.left_out} build folder${if a.left_out == 1 { " was" } else { "s were" }} left out: git tracks files in them, you protect them, or they sync.", MUTE, 12.0, 0) }
+            txt(hue, mut v, "t", "Nothing to clean in ${a.root_shown}.", CREAM, 15.0, 2)
+            if a.left_out > 0 { txt(hue, mut v, "a", "${a.left_out} build folder${if a.left_out == 1 { " was" } else { "s were" }} left out: git tracks files in them, you protect them, or they sync.", MUTE, 12.0, 0) }
         } else {
-            txt(mut v, "t", "Nothing here.", MUTE, 13.0, 0)
+            txt(hue, mut v, "t", "Nothing here.", MUTE, 13.0, 0)
         }
     }
 }
 
 /// While deleting: how far along it is.
 fn progress_banner(a: App, mut v: ui.View<Msg>) {
-    let card = v.style(ui.Style { radius: 10.0, bg: .Some(ink(0x1d1b19)), border: .Some(ink(0x3a3632)), border_w: 1.0, pad: ui.Insets.xy(12.0, 10.0) })
+    let hue = a.tone
+    let card = v.style(ui.Style { radius: 10.0, bg: .Some(ink(hue, 0x1d1b19)), border: .Some(ink(hue, 0x3a3632)), border_w: 1.0, pad: ui.Insets.xy(12.0, 10.0) })
     v.col("deleting", ui.Box { gap: 8.0, style: card }) { mut v =>
-        txt(mut v, "t", "Deleting ${std.num.min(a.done + 1, a.doing)} of ${a.doing}…", CREAM, 13.0, 2)
+        txt(hue, mut v, "t", "Deleting ${std.num.min(a.done + 1, a.doing)} of ${a.doing}…", CREAM, 13.0, 2)
         let share = if a.doing == 0 { 0.0 } else { a.done.to_f32() / a.doing.to_f32() }
         ui.kit.progress_bar(mut v, "bar", share, 560.0, ui.tokens.Theme.Dark)
     }

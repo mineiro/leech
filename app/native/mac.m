@@ -88,6 +88,15 @@ int32_t leech_gui_reveal(const uint8_t *path, size_t len) {
     }
 }
 
+// 1 when the system is in Dark Mode, 0 in Light Mode. The app's appearance follows the
+// system's, Auto included; the window's own is set by the app and doesn't count.
+int32_t leech_gui_dark(void) {
+    @autoreleasepool {
+        NSAppearanceName n = [NSApp.effectiveAppearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
+        return [n isEqualToString:NSAppearanceNameDarkAqua] ? 1 : 0;
+    }
+}
+
 int32_t leech_gui_reduce_motion(void) {
     return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ? 1 : 0;
 }

@@ -281,3 +281,17 @@ test "clicking the first folder of the first project selects that folder alone" 
         assert a.folders[0].latched && a.folders[1].latched
     }
 }
+
+test "the dark look is the colours as written, and the light one flips greys but keeps their warmth" {
+    let dark = Tone { light: false }
+    let light = Tone { light: true }
+    for c in [PAPER, PANEL, CREAM, MUTE, BLOOD, AMBER, 0xbdb7ae] { assert dark.of(c) == c }
+    // The window turns near-white, its text near-black.
+    assert light.of(PAPER) >= 0xf0f0f0
+    assert (light.of(CREAM) >> 16) < 0x20
+    // Warm stays warm: red above blue.
+    let m = light.of(0xbdb7ae)
+    assert (m >> 16) > (m & 0xff)
+    // What carries meaning has its own counterpart, and white on blood stays white.
+    assert light.of(BLOOD) == BLOOD && light.of(AMBER) != AMBER && light.of(0xffffff) == 0xffffff
+}

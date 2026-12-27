@@ -10,6 +10,7 @@ pub extern service Native {
     priv fn open_trash() -> i32 = "leech_gui_open_trash";
     priv fn reveal(path: [u8]) -> i32 = "leech_gui_reveal";
     priv fn reduce_motion() -> i32 = "leech_gui_reduce_motion";
+    priv fn dark() -> i32 = "leech_gui_dark";
     priv fn choose_folder(mut out: [u8]) -> i64 = "leech_gui_choose_folder";
 }
 
@@ -52,3 +53,8 @@ pub fn open_trash() -> bool needs { Native } { Native.open_trash() == 1 }
 pub fn reveal(path: str) -> bool needs { Native } { Native.reveal(std.bytes.of_str(path).view_of()) == 1 }
 
 pub fn wants_less_motion() -> bool needs { Native } { Native.reduce_motion() == 1 }
+
+/// Whether the system is dark, light, or doesn't say.
+pub fn system_dark() -> Option<bool> needs { Native } {
+    match Native.dark() { 1 => .Some(true), 0 => .Some(false), _ => .None }
+}
