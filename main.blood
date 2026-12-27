@@ -1,7 +1,7 @@
 namespace leech
 
 /// The version of the command and the app, which release together.
-pub const VERSION: str = "0.1.14"
+pub const VERSION: str = "0.1.15"
 
 /// Finds build folders you can rebuild, and prints the commands to delete them, or with
 /// `--delete` deletes them after asking.
