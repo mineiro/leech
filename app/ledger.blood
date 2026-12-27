@@ -311,7 +311,10 @@ fn table_d(a: App, mut v: ui.View<Msg>) {
                         mac_check(hue, mut v, "b", if f.latched { 1 } else { 0 })
                         // The part that tells it apart is bright; the rest is dim and shortens
                         // in the middle, at slashes.
-                        let (pre, key, post) = tell("${inside(f)}${f.name}", 38)
+                        // A row with nothing to say under Where It Goes (its header says it) gives
+                        // that width to its path; Size and Age stay put at the right.
+                        let quiet = one_fate && (one_note || fate_note(f).is_empty())
+                        let (pre, key, post) = tell("${inside(f)}${f.name}", if quiet { 62 } else { 38 })
                         v.row("path", ui.Box { w: .Fill, gap: 0.0, align: .Center }) { mut v =>
                             if !pre.is_empty() { txt(hue, mut v, "in", pre, MUTE, 13.0, 0) }
                             txt(hue, mut v, "n", key, CREAM, 13.0, 1)
@@ -319,7 +322,7 @@ fn table_d(a: App, mut v: ui.View<Msg>) {
                         }
                         // Only what the project's header can't say for every row: its fate, with
                         // its colour, when the project's folders differ, and its own note.
-                        v.row("f", ui.Box { w: .Fixed(194.0), gap: 8.0, align: .Center }) { mut v =>
+                        if !quiet { v.row("f", ui.Box { w: .Fixed(194.0), gap: 8.0, align: .Center }) { mut v =>
                             if !one_fate { swatch(hue, mut v, "k", if frees_now(f) { BLOOD } else { TRASHED }) }
                             let note = if one_note { "" } else { fate_note(f) }
                             v.row("w", ui.Box { gap: 0.0, align: .Center }) { mut v =>
@@ -327,7 +330,7 @@ fn table_d(a: App, mut v: ui.View<Msg>) {
                                 if !one_fate { txt(hue, mut v, "t", if note.is_empty() { fate(f) } else if frees_now(f) { "Deleted" } else { "Trash" }, TEXT2, 12.5, 0) }
                                 if !note.is_empty() { txt(hue, mut v, "n", if one_fate { note } else { " · $note" }, AMBER, 12.5, 1) }
                             }
-                        }
+                        } }
                         v.row("s", ui.Box { w: .Fixed(140.0), gap: 8.0, align: .Center }) { mut v =>
                             v.col("n", ui.Box { w: .Fixed(64.0), align: .End }) { mut v => txt(hue, mut v, "t", size_text(f.mb), TEXT2, 12.5, 6) }
                             let share = f.mb.to_f32() / biggest.to_f32()
