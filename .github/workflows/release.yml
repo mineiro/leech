@@ -90,6 +90,8 @@ jobs:
           grep -qxF "    version: \"${GITHUB_REF_NAME#v}\"" app/package.blood
       - run: scripts/install-blood.sh "$RUNNER_TEMP/blood"
       - run: echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      # The other builds fetch Blood's packages through scripts/check.sh; this one checks nothing.
+      - run: blood pkg fetch
       - run: app/app.sh --universal
       - name: Pack it
         # An artifact alone would lose which files can run.
