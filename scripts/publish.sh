@@ -131,7 +131,10 @@ cask "leech-app" do
 
   uninstall quit: "io.github.mineiro.leech"
 
-  zap trash: "~/Library/Saved Application State/io.github.mineiro.leech.savedState"
+  zap trash: [
+    "~/Library/Application Support/Leech",
+    "~/Library/Saved Application State/io.github.mineiro.leech.savedState",
+  ]
 end
 EOF
 git clone -q "https://github.com/$tap.git" "$dir/tap"

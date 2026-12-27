@@ -355,3 +355,48 @@ test "scrolled past a project's header, the list pins it at the top, and a click
         for i in a.projects[1].folders { assert !a.folders[i].latched }
     }
 }
+
+test "the first window offers the usual places for code that exist, at most three, then home" {
+    provide { std.sys.MemFs } {
+        for name in ["Code", "code", "Projects", "src", "dev", "Music"] { std.sys.Fs.make_dir_all("/u/$name")? }
+        let got = starting_places("/u")
+        // Code and code are one folder on a Mac's disk, so only the first is offered.
+        assert got == ["/u/Code", "/u/Projects", "/u/src", "/u"]
+        assert starting_places("") == []
+    }
+}
+
+test "a typed path reads ~ as home, as a shell would" {
+    assert expand("~", "/u") == "/u"
+    assert expand("~/work", "/u") == "/u/work"
+    assert expand("/srv/~x", "/u") == "/srv/~x"
+}
+
+test "a chosen folder is remembered, and forgotten once it's gone" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/u")
+        std.sys.Fs.make_dir_all("/u/work")?
+        assert remembered() == ""
+        remember("/u/work")
+        assert remembered() == "/u/work"
+        std.sys.Fs.remove("/u/work")?
+        assert remembered() == ""
+    }
+}
+
+test "on the first window, a place or a typed path is scanned, and nothing else starts" {
+    let a = App.empty(false)
+    a.welcome = true
+    a.starts = ["/u/Code", "/u"]
+    a.starts_shown = ["~/Code", "~"]
+    a.can_choose = false
+    send(mut a, Msg.Rescan)
+    send(mut a, Msg.Choose)
+    assert a.effects.is_empty()
+    send(mut a, Msg.Start(1))
+    send(mut a, Msg.Typed("  ~/work "))
+    send(mut a, Msg.StartTyped)
+    assert a.effects.len() == 2
+    match a.effects[0] { Effect.Scan(p) => assert p == "/u", _ => assert false }
+    match a.effects[1] { Effect.Scan(p) => assert p == "~/work", _ => assert false }
+}

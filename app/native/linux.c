@@ -33,7 +33,52 @@ void leech_gui_auth_cancel(void) {}
 int32_t leech_gui_open_trash(void) { return 0; }
 int32_t leech_gui_reveal(const uint8_t *path, size_t len) { (void)path; (void)len; return 0; }
 int32_t leech_gui_reduce_motion(void) { return 0; }
-int64_t leech_gui_choose_folder(uint8_t *out, size_t cap) { (void)out; (void)cap; return -1; }
+// The folder picker: the desktop's own, through zenity (GNOME and most others) or kdialog
+// (KDE), whichever is installed. Their command lines are fixed here; nothing from the
+// person or the disk goes into them.
+static const char *picker(void) {
+    static const char *const tries[][2] = {
+        { "zenity", "zenity --file-selection --directory --title='Choose a folder to clean' 2>/dev/null" },
+        { "kdialog", "kdialog --getexistingdirectory ~ --title 'Choose a folder to clean' 2>/dev/null" },
+    };
+    const char *path = getenv("PATH");
+    if (path == NULL) return NULL;
+    for (size_t t = 0; t < sizeof tries / sizeof tries[0]; t++) {
+        const char *at = path;
+        while (*at) {
+            const char *end = strchr(at, ':');
+            size_t n = end ? (size_t)(end - at) : strlen(at);
+            char full[4096];
+            if (n > 0 && n + strlen(tries[t][0]) + 2 < sizeof full) {
+                memcpy(full, at, n);
+                full[n] = '/';
+                strcpy(full + n + 1, tries[t][0]);
+                if (access(full, X_OK) == 0) return tries[t][1];
+            }
+            if (!end) break;
+            at = end + 1;
+        }
+    }
+    return NULL;
+}
+
+int32_t leech_gui_can_choose(void) { return picker() != NULL; }
+
+// Waits for the picker, as the Mac's panel waits: the folder's path, or -1.
+int64_t leech_gui_choose_folder(uint8_t *out, size_t cap) {
+    const char *cmd = picker();
+    if (cmd == NULL) return -1;
+    FILE *p = popen(cmd, "r");
+    if (p == NULL) return -1;
+    char line[4096] = {0};
+    char *got = fgets(line, sizeof line, p);
+    int status = pclose(p);
+    if (got == NULL || status != 0) return -1;
+    size_t n = strcspn(line, "\n");
+    if (n == 0 || line[0] != '/' || n > cap) return -1;
+    memcpy(out, line, n);
+    return (int64_t)n;
+}
 
 // 1 when the desktop prefers dark, 0 when it prefers light, -1 when it doesn't say. GTK_THEME
 // names a dark variant with ":dark"; else GNOME's setting, which other desktops and the

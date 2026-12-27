@@ -138,9 +138,11 @@ pub fn toolbar_d(a: App, mut v: ui.View<Msg>) {
     v.row("toolbar", ui.Box { h: .Fixed(TOOLBAR), gap: 8.0, align: .Center, pad: ui.Insets { left: 6.0, right: 10.0 } }) { mut v =>
         let n = a.folders.len()
         let sub = if a.scanning { "Scanning ${place(a)}… ${a.scan_found} found" } else if n == 0 { place(a) } else { "${place(a)} · ${n} folder${if n == 1 { "" } else { "s" }} · ${size_text(a.total_mb())}" }
-        toolbar_title(hue, mut v, filter_d(a.filter), sub)
-        if !a.linux { icon_button(hue, mut v, "choose", "folder", 28.0, Msg.Choose) }
-        icon_button(hue, mut v, "rescan", "arrow.clockwise", 28.0, Msg.Rescan)
+        if a.welcome { toolbar_title(hue, mut v, "Leech", "No folder chosen yet") } else {
+            toolbar_title(hue, mut v, filter_d(a.filter), sub)
+            if a.can_choose { icon_button(hue, mut v, "choose", "folder", 28.0, Msg.Choose) }
+            icon_button(hue, mut v, "rescan", "arrow.clockwise", 28.0, Msg.Rescan)
+        }
         v.spacer("g", .Fill, .Fixed(1.0))
         // The list's controls, dimmed while there's no list to order, select or search.
         let idle = v.style(ui.Style { opacity: if a.folders.is_empty() { 0.4 } else { 1.0 } })

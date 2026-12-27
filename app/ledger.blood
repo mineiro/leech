@@ -215,7 +215,9 @@ fn sidebar_d(a: App, mut v: ui.View<Msg>) {
     let hue = a.tone
     // As in the Finder: no name or logo, the places start under the window buttons, level
     // with the panel.
-    v.col("side", ui.Box { w: .Fixed(220.0), h: .Fill, gap: 1.0, pad: ui.Insets { left: 10.0, top: TOOLBAR, right: 10.0, bottom: 12.0 } }) { mut v =>
+    // Before any folder is chosen there's nothing to sort into places, so they wait, dimmed.
+    let idle = v.style(ui.Style { opacity: if a.welcome { 0.4 } else { 1.0 } })
+    v.col("side", ui.Box { w: .Fixed(220.0), h: .Fill, gap: 1.0, pad: ui.Insets { left: 10.0, top: TOOLBAR, right: 10.0, bottom: 12.0 }, style: idle }) { mut v =>
         side_item(a, mut v, 0, "folder")
         side_header(hue, mut v, "h1", "Where it goes")
         side_item(a, mut v, 1, "xmark.bin")
@@ -227,7 +229,7 @@ fn sidebar_d(a: App, mut v: ui.View<Msg>) {
         side_item(a, mut v, 5, "checkmark.circle")
         v.spacer("push", .Fill, .Fill)
         if !a.note.is_empty() { txt(hue, mut v, "note", a.note, AMBER, 11.5, 0) }
-        txt(hue, mut v, "where", scanned_text(a), MUTE, 11.5, 0)
+        if !a.welcome { txt(hue, mut v, "where", scanned_text(a), MUTE, 11.5, 0) }
     }
 }
 
@@ -239,6 +241,10 @@ fn heading(hue: Tone, mut v: ui.View<Msg>, key: str, label: str, w: ui.Sizing, e
 fn table_d(a: App, mut v: ui.View<Msg>) {
     let hue = a.tone
     v.col("main", ui.Box { h: .Fill, pad: ui.Insets { left: 8.0, top: 10.0, right: 8.0, bottom: 8.0 }, gap: 8.0 }) { mut v =>
+        if a.welcome {
+            welcome_d(a, mut v)
+            return
+        }
         if a.deleting { progress_banner(a, mut v) } else if a.res_shown { outcome_banner(a, mut v) } else if !a.scanning && a.latched() == 0 && a.search.is_empty() { suggestion(a, mut v) }
         // With nothing to list, no column headings over the empty state.
         let listing = !a.scanning && !a.folders.is_empty() && !shown_rows(a).is_empty()
@@ -485,7 +491,7 @@ fn jar_d(a: App, mut v: ui.View<Msg>) {
             }
         } else {
             v.row("ask", ui.Box { h: .Fixed(30.0), justify: .Center, align: .Center }) { mut v =>
-                txt(hue, mut v, "t", if a.folders.is_empty() { "Nothing to review" } else { "Tick folders to review them" }, MUTE, 12.0, 0)
+                txt(hue, mut v, "t", if a.welcome { "" } else if a.folders.is_empty() { "Nothing to review" } else { "Tick folders to review them" }, MUTE, 12.0, 0)
             }
         }
     }
@@ -701,6 +707,53 @@ fn empty_state(a: App, mut v: ui.View<Msg>) {
         txt(hue, mut v, "t", title, CREAM, 15.0, 2)
         v.spacer("g2", .Fixed(1.0), .Fixed(8.0))
         v.col("l", ui.Box { w: .Fill, max_w: 320.0, align: .Center }) { mut v => v.text("l", line, centred) }
+    }
+}
+
+/// The first window, before any folder is chosen: what Leech does, the usual places for code
+/// that exist and the home folder, and the system's picker for any other. Where there is no
+/// picker, a path can be typed instead.
+fn welcome_d(a: App, mut v: ui.View<Msg>) {
+    let hue = a.tone
+    let centred = v.style(ui.Style { color: .Some(ink(hue, TEXT2)), font: font(13.0, 0), text_align: .Some(.Center) })
+    v.col("welcome", ui.Box { h: .Fill, gap: 0.0, align: .Center, pad: ui.Insets { top: 96.0, left: 40.0, right: 40.0 } }) { mut v =>
+        symbol(hue, mut v, "i", "folder", 34.0, 28.0, 0, MUTE)
+        v.spacer("g1", .Fixed(1.0), .Fixed(12.0))
+        txt(hue, mut v, "t", "Choose a Folder to Clean", CREAM, 17.0, 2)
+        v.spacer("g2", .Fixed(1.0), .Fixed(8.0))
+        v.col("l", ui.Box { w: .Fill, max_w: 400.0, align: .Center }) { mut v =>
+            v.text("l", "Leech looks inside it for build folders and dependencies you can rebuild. Nothing is deleted until you’ve reviewed it.", centred)
+        }
+        v.spacer("g3", .Fixed(1.0), .Fixed(22.0))
+        v.col("places", ui.Box { w: .Fill, max_w: 360.0, gap: 6.0 }) { mut v =>
+            for k in 0..a.starts.len() {
+                let row = v.style(ui.Style { radius: 10.0, bg: .Some(ink(hue, CONTROL)), hover_bg: .Some(ink(hue, CONTROL_HI)), pressed_bg: .Some(ink(hue, QUIET_ON)), border: .Some(ink(hue, HAIRLINE)), border_w: 1.0, pad: ui.Insets.xy(12.0, 0.0) })
+                v.row_ix(k, ui.Box { h: .Fixed(38.0), gap: 10.0, align: .Center, style: row }) { mut v =>
+                    v.on_click(Msg.Start(k))
+                    symbol(hue, mut v, "i", "folder", 18.0, 13.0, 0, ACCENT)
+                    v.col("n", ui.Box { w: .Fill }) { mut v => txt(hue, mut v, "t", clip(a.starts_shown[k], 40), CREAM, 13.0, 1) }
+                    symbol(hue, mut v, "c", "chevron.right", 14.0, 11.0, 0, MUTE)
+                }
+            }
+        }
+        v.spacer("g4", .Fixed(1.0), .Fixed(16.0))
+        if a.can_choose {
+            capsule(hue, mut v, "other", "", "Choose Another Folder…", Msg.Choose)
+        } else {
+            // No picker here: the path, typed, as a terminal would take it.
+            v.row("type", ui.Box { w: .Fill, max_w: 360.0, gap: 8.0, align: .Center }) { mut v =>
+                let field = v.style(ui.Style { radius: 8.0, bg: .Some(ink(hue, FIELD)), border: .Some(ink(hue, HAIRLINE)), border_w: 1.0, color: .Some(ink(hue, CREAM)), font: font(13.0, 0), pad: ui.Insets.xy(10.0, 0.0) })
+                v.col("f", ui.Box { w: .Fill }) { mut v =>
+                    v.field("path", "Another folder, such as ~/work", a.typed, ui.FieldSpec { h: .Fixed(30.0), style: field }, { move t => Msg.Typed(t) })
+                    v.on_key(ui.KeyIn.Enter, ui.Mods {}, Msg.StartTyped)
+                }
+                capsule(hue, mut v, "go", "", "Scan", Msg.StartTyped)
+            }
+        }
+        if !a.note.is_empty() {
+            v.spacer("g5", .Fixed(1.0), .Fixed(12.0))
+            txt(hue, mut v, "note", a.note, AMBER, 12.0, 0)
+        }
     }
 }
 

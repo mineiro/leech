@@ -13,6 +13,7 @@ pub extern service Native {
     priv fn reduce_motion() -> i32 = "leech_gui_reduce_motion";
     priv fn dark() -> i32 = "leech_gui_dark";
     priv fn choose_folder(mut out: [u8]) -> i64 = "leech_gui_choose_folder";
+    priv fn can_choose() -> i32 = "leech_gui_can_choose";
     priv fn disk_name(path: [u8], mut out: [u8]) -> i64 = "leech_gui_disk_name";
     priv fn disk_total_mb(path: [u8]) -> i64 = "leech_gui_disk_total_mb";
     priv fn disk_free_mb(path: [u8]) -> i64 = "leech_gui_disk_free_mb";
@@ -37,6 +38,9 @@ pub fn resources() -> str needs { Native } {
     let n = Native.resources(mut buf.items.slice_mut(0, 4096))
     text_of(buf, n)
 }
+
+/// Whether the system has a folder picker: always on a Mac; on Linux, zenity or kdialog.
+pub fn can_choose() -> bool needs { Native } { Native.can_choose() == 1 }
 
 /// The folder the person picked in the system's panel, or nothing.
 pub fn choose_folder() -> str needs { Native } {

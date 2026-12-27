@@ -103,6 +103,8 @@ int32_t leech_gui_reduce_motion(void) {
 
 // Asks for a folder to scan, in the system's own panel. Returns its path's length, or -1 if
 // none was chosen.
+int32_t leech_gui_can_choose(void) { return 1; }
+
 int64_t leech_gui_choose_folder(uint8_t *out, size_t cap) {
     @autoreleasepool {
         NSOpenPanel *panel = [NSOpenPanel openPanel];

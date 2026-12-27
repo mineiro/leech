@@ -2,9 +2,10 @@
 /// confirmed, asks the system for Touch ID, and draws.
 ///
 ///   leech-app [FOLDER] [--light | --dark] [--reduce-motion] [--hold]
+///   Without FOLDER it opens the folder chosen last time, or asks for one the first time.
 ///   leech-app --version
 ///   LEECH_THEME=light or dark does what --light and --dark do.
-///   For pictures: --shot out.png [--after S] [--latched N] [--review] [--focus N] [--pick N] [--scroll PT] [--window]
+///   For pictures: --shot out.png [--after S] [--latched N] [--review] [--focus N] [--pick N] [--scroll PT] [--welcome] [--window]
 namespace gui
 
 pub struct Options {
@@ -26,6 +27,8 @@ pub struct Options {
     pick: u64 = 0
     /// Scrolls the list down this far, in points, once the scan is done.
     scroll: u64 = 0
+    /// As the first time: no folder remembered.
+    welcome: bool = false
 }
 
 fn options() -> Options needs { std.sys.Env } {
@@ -54,6 +57,8 @@ fn options() -> Options needs { std.sys.Env } {
         } else if a == "--pick" {
             o.pick = std.num.parse_u64(next) ?? 0
             i += 1
+        } else if a == "--welcome" {
+            o.welcome = true
         } else if a == "--review" {
             o.review = true
         } else if a == "--window" {
@@ -72,15 +77,63 @@ fn options() -> Options needs { std.sys.Env } {
     o
 }
 
-/// The folder to scan when none is given: the first usual place for code that exists, or
-/// else the home folder.
-fn default_root() -> str needs { std.sys.Env, std.sys.Fs } {
+/// Where the folder chosen last time is kept: the app's own folder in Application Support on
+/// a Mac, or the XDG config folder elsewhere.
+fn choice_file() -> str needs { std.sys.Env } {
     let home = std.sys.Env.var("HOME") ?? ""
-    if !home.starts_with("/") { return "/" }
-    for name in ["Code", "code", "Developer", "Projects", "projects", "src", "dev", "git", "repos", "Repos", "work"] {
-        if std.sys.Fs.exists("$home/$name") ?? false { return "$home/$name" }
+    if !home.starts_with("/") { return "" }
+    if std.os.macos() { return "$home/Library/Application Support/Leech/folder" }
+    let config = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
+    "${if config.starts_with("/") { config } else { "$home/.config" }}/leech/folder"
+}
+
+/// The folder chosen last time, if it's still there.
+fn remembered() -> str needs { std.sys.Env, std.sys.Fs } {
+    let file = choice_file()
+    if file.is_empty() { return "" }
+    let text = std.sys.Fs.read_text(file) catch {
+        std.sys.IoError { .. } => return "",
+        std.Malformed { .. } => return "",
     }
-    home
+    let path = text.trim()
+    if path.starts_with("/") && (std.sys.Fs.exists(path) ?? false) { path } else { "" }
+}
+
+/// Keeps `path` as the folder to open next time. A folder that can't be kept is only
+/// forgotten: the scan goes on.
+fn remember(path: str) needs { std.sys.Env, std.sys.Fs } {
+    let file = choice_file()
+    if file.is_empty() { return }
+    let dir = "${file[0..file.len() - "/folder".len()]}"
+    std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => return }
+    std.sys.write_text(file, "$path\n") catch { std.sys.IoError { .. } => return }
+}
+
+/// The usual places for code that exist, at most three, and then the home folder: what the
+/// first window offers to scan.
+fn starting_places(home: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    if !home.starts_with("/") { return out }
+    let seen: Vec<str> = []
+    for name in ["Code", "code", "Developer", "Projects", "projects", "src", "dev", "git", "repos", "Repos", "work"] {
+        if out.len() >= 3 { break }
+        // A Mac's disk ignores case, so Code and code are one folder.
+        let key = name.lower()
+        if seen.contains(key) { continue }
+        if std.sys.Fs.exists("$home/$name") ?? false {
+            seen.push(key)
+            out.push("$home/$name")
+        }
+    }
+    out.push(home.clone())
+    out
+}
+
+/// `~/x` as the home folder's `x`, as a shell would read it.
+fn expand(path: str, home: str) -> str {
+    if path == "~" { return home.clone() }
+    if path.starts_with("~/") { return "$home${path[1..path.len()]}" }
+    path.clone()
 }
 
 /// Where the pictures are: beside the program, or in the repository when run from it.
@@ -158,6 +211,13 @@ struct Scanner {
     now: i64
 }
 
+/// Scans a folder the person chose, and remembers it for next time if it can be read. A
+/// picture never changes what's remembered.
+fn begin(mut a: App, mut s: Scanner, root: str, shooting: bool) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, leech.Disk } {
+    start_scan(mut a, mut s, root)
+    if a.scanning && !shooting { remember(s.places.root) }
+}
+
 /// Starts scanning `root`. Says why in `a.note` if it can't.
 fn start_scan(mut a: App, mut s: Scanner, root: str) needs { std.sys.Clock, std.sys.Env, std.sys.Stdio, leech.Disk } {
     let places = try leech.find_places(root, leech.Reach { xcode: std.os.macos() })
@@ -170,6 +230,7 @@ fn start_scan(mut a: App, mut s: Scanner, root: str) needs { std.sys.Clock, std.
     s.scan = .Some(leech.Scan.new(p))
     s.places = move p
     a.root_shown = tilde(s.places.root, s.home)
+    a.welcome = false
     a.scanning = true
     a.scan_found = 0
     a.scan_at = ""
@@ -320,7 +381,19 @@ fn run() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui
     a.jar = load_jar(mut sh, dir, "jar")
     a.jar_light = load_jar(mut sh, dir, "jar-light")
     let s = Scanner { scan: .None, places: leech.Places { root: "", derived: "", xcode: false, stores: leech.Stores { home: "", cargo: "", gradle: "" }, caches: false, guards: leech.guards_of([]) }, home: std.sys.Env.var("HOME") ?? "", now: 0 }
-    start_scan(mut a, mut s, if o.root.is_empty() { default_root() } else { o.root.clone() })
+    a.can_choose = can_choose()
+    // A folder given is scanned this once. Else the one chosen last time, or, the first time,
+    // nothing until one is chosen.
+    let last = if o.welcome || !o.root.is_empty() { "" } else { remembered() }
+    if !o.root.is_empty() {
+        start_scan(mut a, mut s, o.root.clone())
+    } else if !last.is_empty() {
+        start_scan(mut a, mut s, last)
+    } else {
+        a.welcome = true
+        a.starts = starting_places(s.home)
+        a.starts_shown = [if p == s.home { "Home" } else { tilde(p, s.home) } for p in a.starts]
+    }
     // A picture waits for the whole scan, then selects and opens what it was asked to.
     if shooting {
         loop { if !a.scanning { break }; scan_some(mut a, mut s, 1000) }
@@ -367,8 +440,9 @@ fn run() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui
                 Effect.Rescan => start_scan(mut a, mut s, s.places.root.clone()),
                 Effect.Choose => {
                     let picked = choose_folder()
-                    if !picked.is_empty() { start_scan(mut a, mut s, picked) }
+                    if !picked.is_empty() { begin(mut a, mut s, picked, shooting) }
                 },
+                Effect.Scan(path) => begin(mut a, mut s, expand(path, s.home), shooting),
             }
         }
         delete_some(mut a, mut round, s)
