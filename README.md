@@ -146,7 +146,13 @@ app/app.sh          # build/Leech.app; --universal for Intel too
 open build/Leech.app
 ```
 
-On Linux, `app/linux.sh` builds `build/leech-app-linux-ARCH.tar.gz`, which unpacks into `~/.local` or `/usr/local` with its desktop entry and icons.
+On Linux, download `leech-app-linux-x86_64.tar.gz` or `leech-app-linux-arm64.tar.gz` from the [latest release](https://github.com/mineiro/leech/releases/latest) and unpack it into `~/.local` (or `/usr/local`): it brings `bin/leech-app`, its pictures, a desktop entry and icons.
+
+```sh
+gh release download -R mineiro/leech -p 'leech-app-linux-x86_64.tar.gz' -O - | tar -xz -C ~/.local
+```
+
+It needs glibc 2.39 or later (Ubuntu 24.04, Debian 13, Fedora 40 and newer), a Vulkan driver, and the usual desktop libraries: Wayland or X11, xkbcommon, FreeType, HarfBuzz and Fontconfig. It draws with [wgpu-native](https://github.com/gfx-rs/wgpu-native), linked in. To build it yourself, `app/linux.sh` makes the same archive in `build/`.
 
 ## What it finds
 

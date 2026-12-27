@@ -30,5 +30,7 @@ StartupWMClass=leech
 DESKTOP
 cp LICENSE "$dir/share/licenses/leech/LICENSE"
 cat licenses/blood/* > "$dir/share/licenses/leech/Blood.txt"
+# Linked in, so its licence comes along.
+cat licenses/wgpu-native/LICENSE.MIT licenses/wgpu-native/LICENSE.APACHE > "$dir/share/licenses/leech/wgpu-native.txt"
 tar --owner 0 --group 0 --numeric-owner -czf "$dir.tar.gz" -C "$dir" .
 echo "built $dir.tar.gz"

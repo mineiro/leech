@@ -55,6 +55,6 @@ else
     owner=(--owner 0 --group 0 --numeric-owner)
 fi
 COPYFILE_DISABLE=1 tar "${owner[@]}" -czf "build/$name.tar.gz" \
-    LICENSE licenses -C "$dir" leech
+    LICENSE licenses/blood -C "$dir" leech
 (cd build && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
 echo "ok: build/$name.tar.gz"

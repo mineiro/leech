@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Builds the Linux app's archive, build/leech-app-linux-ARCH.tar.gz, for any CPU of its kind,
+# with wgpu-native from scripts/install-wgpu.sh in WGPU linked in, and checks that it runs
+# and needs no wgpu-native on the system. Needs Clang 19 and the window's -dev packages.
+set -euo pipefail
+wgpu=${1:?usage: linux-app.sh WGPU_DIR}
+cd "$(dirname "$0")/.."
+wgpu=$(cd "$wgpu" && pwd)
+
+# Clang, pointed at wgpu-native. Its headers are passed as the system's (-isystem): Blood
+# refuses other headers from outside a package.
+cc=$(mktemp)
+trap 'rm -f "$cc"' EXIT
+clang=$(command -v clang-19 || command -v clang)
+printf '#!/bin/sh\nexec %s -DUI_LINUX_HAS_WGPU=1 -isystem %s/include -L%s/lib "$@"\n' "$clang" "$wgpu" "$wgpu" > "$cc"
+chmod +x "$cc"
+
+blood pkg fetch
+BLOOD_CC=$cc BLOOD_CPU=generic app/linux.sh
+
+arch=$(uname -m | sed s/aarch64/arm64/)
+app=build/leech-app-linux-$arch/bin/leech-app
+said=$("$app" --version)
+want=$(sed -n 's/^    version: "\(.*\)"$/\1/p' app/package.blood)
+[ "$said" = "$want" ] || { echo "it says it is $said, not $want" >&2; exit 1; }
+if grep -q wgpu <<< "$(ldd "$app")"; then echo "wgpu-native wasn't linked in" >&2; exit 1; fi
+echo "leech-app $said for $arch"

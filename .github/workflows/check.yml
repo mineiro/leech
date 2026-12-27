@@ -25,3 +25,24 @@ jobs:
       - run: scripts/install-blood.sh "$RUNNER_TEMP/blood"
       - run: echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
       - run: scripts/check.sh
+  linux-app:
+    name: Build the Linux app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read # to check out the code
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # As the release builds it, so a release finds no surprise here.
+      - name: Install Clang 19 and the window's libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends clang-19 lld-19 \
+            libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev \
+            libfreetype-dev libharfbuzz-dev libfontconfig-dev libdbus-1-dev
+      - run: scripts/install-blood.sh "$RUNNER_TEMP/blood"
+      - run: echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - run: scripts/install-wgpu.sh "$RUNNER_TEMP/wgpu"
+      - run: scripts/linux-app.sh "$RUNNER_TEMP/wgpu"
