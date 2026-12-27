@@ -5,6 +5,12 @@ pub struct Stores {
     pub home: str,
     pub cargo: str,
     pub gradle: str,
+    pub maven: str = "",
+    pub nuget: str = "",
+    pub pub_cache: str = "",
+    /// Cabal moved its store from `~/.cabal` to `~/.local/state/cabal`, so either may hold it.
+    pub cabal: Vec<str> = [],
+    pub stack: str = "",
 }
 
 /// Caches under the home folder, leaving out neighbours that hold installed programs,
@@ -55,12 +61,41 @@ pub fn source_of(kind: Kind, stores: Stores) -> str {
     }
 }
 
-/// Whether the downloads `kind` rebuilds from are gone, so a rebuild needs the network.
-pub fn lost_source(kind: Kind, stores: Stores) -> bool needs { Disk } {
-    let downloads = match kind {
-        Kind.CargoTarget => "${stores.cargo}/registry",
-        Kind.GradleBuild | Kind.GradleProject => "${stores.gradle}/caches",
+/// Whether the downloads the folder at `path` rebuilds from are gone, so a rebuild needs
+/// the network. Downloads that can't be found or checked count as gone.
+pub fn lost_source(kind: Kind, stores: Stores, path: str) -> bool needs { Disk } {
+    let beside = (std.path.parent(path) ?? "").clone()
+    let places: Vec<str> = match kind {
+        Kind.CargoTarget => [below(stores.cargo, "registry")],
+        Kind.GradleBuild | Kind.GradleProject => [below(stores.gradle, "caches")],
+        Kind.MavenTarget => [below(stores.maven, "repository")],
+        Kind.DotnetBuild | Kind.DotnetBin => [stores.nuget.clone()],
+        Kind.DartTool => [stores.pub_cache.clone()],
+        Kind.CabalBuild => stores.cabal.clone(),
+        Kind.StackWork => [stores.stack.clone()],
+        Kind.MixBuild => ["$beside/deps"],
+        // Built with the project's packages, which Node looks for in every folder above.
+        Kind.NextBuild | Kind.NuxtBuild | Kind.SvelteKitBuild | Kind.AstroBuild | Kind.AngularCache | Kind.ParcelCache
+            | Kind.TurboCache => return !has_node_modules_above(path),
         _ => return false,
     }
-    !source_of(kind, stores).is_empty() && !(Disk.exists(downloads) ?? true)
+    for place in places {
+        // Empty when the store's place is unknown, which can't be checked.
+        if !place.is_empty() && (Disk.exists(place) ?? false) { return false }
+    }
+    true
+}
+
+/// `name` in `store`, or empty if the store's place is unknown.
+fn below(store: str, name: str) -> str { if store.is_empty() { "" } else { "$store/$name" } }
+
+/// Whether a folder above `path` holds `node_modules`, up to the root.
+fn has_node_modules_above(path: str) -> bool needs { Disk } {
+    let dir = (std.path.parent(path) ?? "/").clone()
+    loop {
+        if Disk.exists(std.path.join(dir, "node_modules")) ?? false { return true }
+        if dir == "/" { return false }
+        dir = (std.path.parent(dir) ?? "/").clone()
+    }
+    false
 }

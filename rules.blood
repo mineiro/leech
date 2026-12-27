@@ -18,6 +18,7 @@ pub enum Kind {
     CocoaPods,
     DartTool,
     DotnetBuild,
+    DotnetBin,
     NuxtBuild,
     SvelteKitBuild,
     AstroBuild,
@@ -79,6 +80,8 @@ pub fn risk(kind: Kind) -> Risk {
         Kind.DartTool => Risk.Safe,
         // Packages live in `~/.nuget`, outside `bin` and `obj`.
         Kind.DotnetBuild => Risk.Safe,
+        // Projects copy files of their own into it, such as scripts and settings.
+        Kind.DotnetBin => Risk.Review,
         // Built from the project's own sources.
         Kind.NuxtBuild => Risk.Safe,
         Kind.SvelteKitBuild => Risk.Safe,
@@ -129,6 +132,7 @@ pub fn restore_hint(kind: Kind) -> str {
         Kind.CocoaPods => "pod install",
         Kind.DartTool => "dart pub get, or flutter pub get",
         Kind.DotnetBuild => "dotnet build",
+        Kind.DotnetBin => "dotnet build, but keep any files you put there",
         Kind.NuxtBuild => "nuxt build",
         Kind.SvelteKitBuild => "vite build",
         Kind.AstroBuild => "astro build",
@@ -171,7 +175,7 @@ pub fn classify(name: str, siblings: [std.sys.DirEntry]) -> Option<Kind> {
     if name == "Pods" && has_file(siblings, "Podfile") { return .Some(Kind.CocoaPods) }
     if name == ".dart_tool" && has_file(siblings, "pubspec.yaml") { return .Some(Kind.DartTool) }
     if (name == "bin" || name == "obj") && has_ending(siblings, [".csproj", ".fsproj", ".vbproj"]) {
-        return .Some(Kind.DotnetBuild)
+        return .Some(if name == "bin" { Kind.DotnetBin } else { Kind.DotnetBuild })
     }
     if (name == ".nuxt" || name == ".output") && has_start(siblings, "nuxt.config.") { return .Some(Kind.NuxtBuild) }
     if name == ".svelte-kit" && has_start(siblings, "svelte.config.") { return .Some(Kind.SvelteKitBuild) }
@@ -296,4 +300,15 @@ pub fn tagged_kind(tag: str) -> Option<Kind> {
     if lines[1] == "# This file is a cache directory tag created by cargo." { return .Some(Kind.CargoTarget) }
     if lines[1] == "# This file is a cache directory tag created by (Swift Package Manager)." { return .Some(Kind.SwiftBuild) }
     .None
+}
+
+/// Endings of packaged apps and installers. A `safe` folder holding one may hold a release.
+const RELEASES: [str; 6] = [".apk", ".aab", ".ipa", ".dmg", ".pkg", ".nupkg"]
+
+/// Whether a file named `name` is a packaged app or installer.
+pub fn is_release(name: str) -> bool {
+    for ending in RELEASES {
+        if name.len() > ending.len() && name.ends_with(ending) { return true }
+    }
+    false
 }

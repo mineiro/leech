@@ -172,9 +172,14 @@ fn search_batch(mut s: Scan) needs { Disk, std.tasks.Tasks } {
 fn search_dir(mut s: Scan, dir: str, reading: Reading) needs { Disk } {
     if reading.failed { s.report.unreadable += 1 }
     // A build folder under a name of its own, such as Cargo's with `CARGO_TARGET_DIR`,
-    // which only its tag gives away. The root itself is never offered.
+    // which only its tag gives away. The root itself is never offered. With no manifest
+    // beside it, nothing says the folder holds only what the build made, so it is `review`.
     if dir != s.root && has_tag(reading.entries.view_of()) && tag_of(dir) is .Some(k) {
-        if judge(mut s, std.path.parent(dir) ?? "", dir, k) is .Some(f) { s.todo.push(Lead.Found([f])) }
+        if judge(mut s, std.path.parent(dir) ?? "", dir, k) is .Some(f) {
+            let tagged = f.clone()
+            tagged.risk = Risk.Review
+            s.todo.push(Lead.Found([tagged]))
+        }
         return
     }
     let found: Vec<Finding> = []
@@ -225,7 +230,7 @@ fn judge(mut s: Scan, dir: str, path: str, k: Kind) -> Option<Finding> needs { D
         s.report.kept.push(path.clone())
         return .None
     }
-    let danger = if lost_source(k, s.stores) { Risk.Review } else { risk(k) }
+    let danger = if lost_source(k, s.stores, path) { Risk.Review } else { risk(k) }
     .Some(Finding { path: path.clone(), kind: k, bytes: 0, built: 0, risk: danger, source: source_of(k, s.stores) })
 }
 
@@ -315,6 +320,8 @@ fn measure_dir(mut s: Scan, dir: str, reading: Reading) {
                 s.report.unreadable += 1
                 continue
             }
+            // A packaged app or installer may be a release, which no build brings back.
+            if is_release(reading.entries[i].name) { s.report.found[last].risk = Risk.Review }
             // Finder writes this one when someone only looks.
             if reading.entries[i].name != ".DS_Store" {
                 s.report.found[last].built = std.num.max(s.report.found[last].built, st.modified.ns)

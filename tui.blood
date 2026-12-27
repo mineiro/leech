@@ -62,6 +62,7 @@ fn sniff(mut stage: Stage, mut s: Scan) -> bool needs { std.sys.Clock, Disk, std
             let last = s.report.found.len() - 1
             stage.lair.hosts[growing].bytes = s.report.found[last].bytes
             stage.lair.hosts[growing].built = s.report.found[last].built
+            stage.lair.hosts[growing].risk = s.report.found[last].risk
             growing = settle_host(mut stage.lair, growing)
         }
         if !more || std.sys.Clock.now() >= until { break }

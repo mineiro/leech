@@ -118,7 +118,8 @@ leech --tui ~/Code --sim runtimes.json
 | `build`, `.gradle` | `build.gradle`, `build.gradle.kts`, or for `.gradle` also `settings.gradle(.kts)` | safe |
 | `Pods` | `Podfile` | review |
 | `.dart_tool` | `pubspec.yaml` | safe |
-| `bin`, `obj` | `*.csproj`, `*.fsproj` or `*.vbproj` | safe |
+| `obj` | `*.csproj`, `*.fsproj` or `*.vbproj` | safe |
+| `bin` | `*.csproj`, `*.fsproj` or `*.vbproj` | review |
 | `.venv`, `venv` | `pyproject.toml`, `uv.lock`, `Pipfile` or `requirements*.txt` | review |
 | `.tox`, `.nox` | `tox.ini`, `noxfile.py` | review |
 | `vendor` | `composer.json` and `composer.lock` | review |
@@ -130,7 +131,7 @@ leech --tui ~/Code --sim runtimes.json
 | `_build` | `mix.exs` | safe |
 | `Library` | Unity's `Assets` and `ProjectSettings` | review |
 | `DerivedData` | `*.xcodeproj` or `*.xcworkspace` | review |
-| any folder with Cargo's or SwiftPM's `CACHEDIR.TAG` in it | | as `target` or `.build` |
+| any folder with Cargo's or SwiftPM's `CACHEDIR.TAG` in it | | review |
 | `providers` and `modules` in `.terraform` | `*.tf` or `*.tofu` | review |
 | each folder in Xcode's `DerivedData` | | review |
 | package caches | | review |
@@ -161,7 +162,13 @@ Terraform providers that are only links into a shared cache aren't listed either
 
 Only `CARGO_HOME` and `GRADLE_USER_HOME` are followed. Other caches you have moved are not found.
 
-`safe` folders rebuild from sources cached on your machine. `review` ones may need the network or come back with different versions. Cargo's `target` and Gradle's `build` and `.gradle` become `review` when their package cache is missing, or once you latch it.
+`safe` folders rebuild from sources cached on your machine. `review` ones may need the network, come back with different versions, or hold files no build makes. A `safe` folder becomes `review` when:
+
+- what it rebuilds from is missing: Cargo's, Gradle's, Maven's, NuGet's, Dart's, Cabal's or Stack's downloads, Mix's `deps`, or for JavaScript builds a `node_modules` in a folder above;
+- it holds a packaged app or installer (`.apk`, `.aab`, `.ipa`, `.dmg`, `.pkg` or `.nupkg`), which may be a release;
+- you latch the package cache it rebuilds from.
+
+.NET projects copy files of their own into `bin`, so it is always `review`. A folder found only by its `CACHEDIR.TAG` is too, since no manifest beside it says what it holds.
 
 Sizes are file lengths. Hard links are counted once, but sparse files and APFS clones are overcounted, so deleting can free less than shown.
 

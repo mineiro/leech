@@ -179,7 +179,17 @@ test "more build tools are found beside their manifests, and lookalikes are not"
             "nolock/composer.json", "go/go.mod", "js/package.json", "no/.csproj", "no/nuxt.config.",
         ]
         for file in files { std.sys.write_text("/w/$file", "")? }
-        let report = scan(Places { root: "/w", derived: "", xcode: false, stores: nowhere(), caches: false, guards: unguarded() })
+        // Everything they rebuild from is there, so only their own risk counts.
+        let stores = Stores {
+            home: "/h", cargo: "/h/.cargo", gradle: "/h/.gradle", maven: "/h/.m2", nuget: "/h/.nuget/packages",
+            pub_cache: "/h/.pub-cache", cabal: ["/h/.cabal/store"], stack: "/h/.stack",
+        }
+        for dir in [".gradle/caches", ".m2/repository", ".nuget/packages", ".pub-cache", ".cabal/store", ".stack"] {
+            std.sys.Fs.make_dir_all("/h/$dir")?
+        }
+        std.sys.Fs.make_dir_all("/node_modules")?
+        std.sys.Fs.make_dir_all("/w/ex/deps")?
+        let report = scan(Places { root: "/w", derived: "", xcode: false, stores, caches: false, guards: unguarded() })
         let paths: Vec<str> = []
         for f in report.found { paths.push(f.path.clone()) }
         paths.sort()
@@ -192,8 +202,8 @@ test "more build tools are found beside their manifests, and lookalikes are not"
         ]
         for f in report.found {
             let downloads = f.kind == Kind.CocoaPods || f.kind == Kind.ComposerVendor || f.kind == Kind.PythonTestEnvs
-            let releases = f.kind == Kind.ZigOut || f.kind == Kind.UnityLibrary
-            assert (f.risk == Risk.Review) == (downloads || releases)
+            let own = f.kind == Kind.ZigOut || f.kind == Kind.UnityLibrary || f.kind == Kind.DotnetBin
+            assert (f.risk == Risk.Review) == (downloads || own)
         }
     }
 }
@@ -224,13 +234,37 @@ test "build folders with names of their own are found by Cargo's and SwiftPM's t
         paths.sort()
         assert paths == ["/w/app/DerivedData", "/w/rs/target", "/w/sp/scratch", "/w/ws/out"]
         for f in report.found {
-            if f.path == "/w/ws/out" { assert f.kind == Kind.CargoTarget && f.risk == Risk.Safe }
+            // Without `Cargo.toml` beside it, only the tag says what it is.
+            if f.path == "/w/ws/out" { assert f.kind == Kind.CargoTarget && f.risk == Risk.Review }
             if f.path == "/w/sp/scratch" { assert f.kind == Kind.SwiftBuild }
             if f.path == "/w/app/DerivedData" { assert f.kind == Kind.XcodeProjectDerived && f.risk == Risk.Review }
         }
         // A tagged folder given as the root is searched, not offered whole.
         let inside = scan(Places { root: "/w/ws/out", derived: "", xcode: false, stores: nowhere(), caches: false, guards: unguarded() })
         assert inside.found.is_empty()
+    }
+}
+
+test "safe folders are review when their downloads are gone or they hold a release" {
+    provide { std.sys.MemFs, Disk.Live, std.tasks.PoolTasks } {
+        for dir in ["kept/target", "gone/target", "apk/build/outputs", "web/.next", "/h/.cargo/registry", "/h/.gradle/caches"] {
+            std.sys.Fs.make_dir_all(if dir.starts_with("/") { dir } else { "/w/$dir" })?
+        }
+        for file in ["kept/Cargo.toml", "gone/pom.xml", "apk/build.gradle", "web/package.json"] {
+            std.sys.write_text("/w/$file", "")?
+        }
+        std.sys.write_text("/w/apk/build/outputs/app-release.apk", "signed")?
+        // Maven's downloads are gone, and `.next` has no `node_modules` above it. Gradle's are
+        // there, so only the `.apk` makes its `build` review.
+        let stores = Stores { home: "/h", cargo: "/h/.cargo", gradle: "/h/.gradle", maven: "/h/.m2" }
+        let report = scan(Places { root: "/w", derived: "", xcode: false, stores, caches: false, guards: unguarded() })
+        let review: Vec<str> = []
+        for f in report.found {
+            if f.risk == Risk.Review { review.push(f.path.clone()) }
+        }
+        review.sort()
+        assert report.found.len() == 4
+        assert review == ["/w/apk/build", "/w/gone/target", "/w/web/.next"]
     }
 }
 
