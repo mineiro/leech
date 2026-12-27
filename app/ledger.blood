@@ -422,12 +422,7 @@ fn jar_3d(a: App, mut v: ui.View<Msg>) {
                     let bub = bubble_at(i, a.t, b)
                     if bub.stage == 0 || bub.stage == 1 {
                         let size = 16.0 * (1.0 + 0.3 * bub.swell)
-                        // Under ash a bubble rises only to the near edge's arc, where the
-                        // blood meets it, and is gone without a pop.
-                        let depth = if t >= 1.0 { under_ash(bub.depth, bub.x, b, size) } else { bub.depth }
-                        if depth >= 0.0 {
-                            layer(mut v, "bub${i}", jar[3], bub.x - size / 2.0, top_b + depth - size / 2.0, size, size)
-                        }
+                        layer(mut v, "bub${i}", jar[3], bub.x - size / 2.0, top_b + bub.depth - size / 2.0, size, size)
                     }
                 }
             }
@@ -435,12 +430,9 @@ fn jar_3d(a: App, mut v: ui.View<Msg>) {
         if t >= 1.0 {
             if b < 1.0 { layer(mut v, "tb", jar[4], 66.0, 380.0, 220.0, 32.0) }
             column(mut v, "tc", jar[5], top_t, t, false)
-            // Over blood, the ash's rounded underside, down to the near edge's arc: the
-            // strip whose stripes carry on from a column this tall.
-            if b >= 1.0 { layer(mut v, "belly", jar[10 + belly_for(t)], 66.0, top_b, 220.0, 16.0) }
         }
-        // Blood's own surface only shows, and only breaks bubbles, with no ash above it.
-        if b >= 1.0 && t < 1.0 {
+        // The blood's surface shows over the ash's bottom, bubbles popping on it.
+        if b >= 1.0 {
             surface(mut v, "bm", jar[6], top_b, slosh)
             // Where a bubble reaches the surface it pops: a ripple and two droplets.
             if b > 24.0 && !a.reduced {
@@ -462,26 +454,8 @@ fn jar_3d(a: App, mut v: ui.View<Msg>) {
     }
 }
 
-/// The jar's ten layers and the 20 strips of the ash's underside.
-const JAR_LAYERS: u64 = 30
-
-/// Which `ash_belly_K` strip continues an ash column `t` sprite pixels tall: its stripes
-/// repeat every 19.8 rows, and strip K was cut from rows K to K + 16.
-fn belly_for(t: f32) -> u64 {
-    let k = std.f32.round(t - 19.8 * std.f32.floor(t / 19.8))
-    std.num.min(k.to_u64(), 19)
-}
-
-/// How far below the blood's centreline a bubble of `size` at `x` sits when ash covers the
-/// blood, from its `depth` with the surface open: its rise is squeezed to end clear of the
-/// near edge's arc. Negative when the blood is too shallow to show one at all.
-fn under_ash(depth: f32, x: f32, b: f32, size: f32) -> f32 {
-    let dx = (x - 176.0) / 110.0
-    let top = 16.0 * std.f32.sqrt(std.f32.max(1.0 - dx * dx, 0.0)) + size / 2.0 + 1.0
-    let bottom = b - 10.0
-    if bottom <= top + 2.0 { return -1.0 }
-    top + (depth - 2.0) * (bottom - top) / std.f32.max(b - 12.0, 1.0)
-}
+/// The jar's ten layers.
+const JAR_LAYERS: u64 = 10
 
 /// A liquid's surface ellipse centred on `y`. While the liquid moves its surface tips toward
 /// the eye, `slosh` deepening the ellipse; it never widens, as the glass holds it in.

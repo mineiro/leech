@@ -295,20 +295,3 @@ test "the dark look is the colours as written, and the light one flips greys but
     // What carries meaning has its own counterpart, and white on blood stays white.
     assert light.of(BLOOD) == BLOOD && light.of(AMBER) != AMBER && light.of(0xffffff) == 0xffffff
 }
-
-test "the ash's underside picks the strip whose stripes carry on from the column" {
-    // Stripes repeat every 19.8 rows, so a column one period taller uses the same strip.
-    assert belly_for(0.0) == 0 && belly_for(7.0) == 7
-    assert belly_for(26.8) == 7 && belly_for(19.8) == 0
-    for t in 0..273u64 { assert belly_for(t.to_f32()) < 20 }
-}
-
-test "under ash, bubbles stay below where the blood meets it, and none show in a sliver" {
-    // At the middle the near edge dips 16 pixels: a swelling bubble stays clear of it.
-    let b: f32 = 120.0
-    assert under_ash(2.0, 176.0, b, 16.0) >= 16.0 + 8.0
-    // Rising from the bottom still starts at the bottom.
-    assert under_ash(b - 10.0, 176.0, b, 16.0) == b - 10.0
-    // Too shallow for a bubble to fit under the ash.
-    assert under_ash(2.0, 176.0, 30.0, 16.0) < 0.0
-}

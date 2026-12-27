@@ -65,6 +65,6 @@ blender -b src/jar-light.blend --python-exit-code 1 -P src/render_layers.py -- -
 
 ## How the app departs from the paint order
 
-- With ash over blood, the app skips the ash base and the blood meniscus, and draws `ash_belly_K.png` at (66, B): the ash's rounded underside down to the near edge's arc, antialiased, with K = round(t mod 19.8) so its stripes carry on from the column. Bubbles rise only to clear of that arc and go without popping.
-- `src/derive.sh` makes the belly strips for both sets, the light set's liquids, and the blood column, whose wall highlight it carries down to the bottom (the render stopped it 40 px short, leaving a dark block at the foot; the render is kept as `liquid_blood_col.orig.png`). Run it after rendering either set.
+- With ash over blood, the blood's crimson surface and its popping bubbles show over the ash's bottom, as in the paint order above.
+- `src/derive.sh` makes the light set's liquids and the blood column, whose wall highlight it carries down to the bottom (the render stopped it 40 px short, leaving a dark block at the foot; the render is kept as `liquid_blood_col.orig.png`). Run it after rendering either set.
 - A moving surface deepens (its ellipse grows taller, up to 30%) but never widens, so it stays inside the glass.

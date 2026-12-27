@@ -95,19 +95,13 @@ fn load_one(mut sh: ui.Window, path: str) -> ui.ImageId needs { std.sys.Fs, ui.W
     sh.upload_image(img.pixels.view_of(), img.w.to_u64(), img.h.to_u64())
 }
 
-/// The jar's ten layers from `dir/set`, bottom to top, then the 20 `ash_belly_K` strips, or
-/// none if any is missing: `jar` for the dark look, or `jar-light`, whose glass was lit in
+/// The jar's ten layers from `dir/set`, bottom to top, or none if any is missing: `jar` for the dark look, or `jar-light`, whose glass was lit in
 /// a bright studio and whose liquids are the dark set's with their shadows lifted
 /// (`assets/jar/src/derive.sh`).
 fn load_jar(mut sh: ui.Window, dir: str, set: str) -> Vec<ui.ImageId> needs { std.sys.Fs, ui.WindowHost } {
     let out: Vec<ui.ImageId> = []
     for name in ["jar_back", "liquid_blood_base", "liquid_blood_col", "bubble", "liquid_trash_base", "liquid_trash_col", "liquid_blood_meniscus", "liquid_trash_meniscus", "jar_stopper", "jar_front"] {
         let id = load_one(mut sh, "$dir/$set/${name}.png")
-        if id.is_none() { return [] }
-        out.push(id)
-    }
-    for k in 0..20u64 {
-        let id = load_one(mut sh, "$dir/$set/ash_belly_${k}.png")
         if id.is_none() { return [] }
         out.push(id)
     }
