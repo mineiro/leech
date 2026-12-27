@@ -225,7 +225,7 @@ fn sidebar_d(a: App, mut v: ui.View<Msg>) {
 }
 
 fn table_d(a: App, mut v: ui.View<Msg>) {
-    v.col("main", ui.Box { h: .Fill, pad: ui.Insets { left: 12.0, top: 4.0, right: 8.0, bottom: 0.0 }, gap: 6.0 }) { mut v =>
+    v.col("main", ui.Box { h: .Fill, pad: ui.Insets { left: 12.0, top: 4.0, right: 8.0, bottom: 16.0 }, gap: 6.0 }) { mut v =>
         if a.deleting { progress_banner(a, mut v) } else if a.res_shown { outcome_banner(a, mut v) } else if !a.scanning && a.latched() == 0 && a.search.is_empty() { suggestion(a, mut v) }
         let heads = v.style(ui.Style { border: .Some(ink(0x2a2624)), border_w: 0.0 })
         v.row("heads", ui.Box { gap: 10.0, pad: ui.Insets { left: 10.0, top: 2.0, right: 10.0, bottom: 4.0 }, style: heads }) { mut v =>
@@ -239,7 +239,7 @@ fn table_d(a: App, mut v: ui.View<Msg>) {
         v.rect("rule", ui.Box { h: .Fixed(0.5), style: v.style(ui.Style { bg: .Some(ink(0x2e2a27)) }) })
         let biggest: u64 = 1
         for f in a.folders { biggest = std.num.max(biggest, f.mb) }
-        v.scroll("rows", ui.Box { h: .Fill, gap: 0.0, pad: ui.Insets { bottom: 120.0 } }) { mut v =>
+        v.scroll("rows", ui.Box { h: .Fill, gap: 0.0, pad: ui.Insets { bottom: 12.0 } }) { mut v =>
             let any = false
             for p in 0..a.projects.len() {
                 let shown = shown_of(a, p)
@@ -320,7 +320,6 @@ fn table_d(a: App, mut v: ui.View<Msg>) {
                 }
                 txt(mut v, "r", "To get it back: ${f.restore}", 0xbdb7ae, 12.0, 0)
             }
-            v.spacer("under", .Fill, .Fixed(64.0))
         }
     }
 }
@@ -329,7 +328,7 @@ fn jar_d(a: App, mut v: ui.View<Msg>) {
     let (dn, dm, tn, tm) = split(a)
     let total = std.num.max(a.total_mb(), 1).to_f32()
     let side = v.style(ui.Style { bg: .Some(ink(0x121110)), border: .Some(ink(0x2a2624)), border_w: 0.5 })
-    v.col("jar", ui.Box { w: .Fixed(208.0), h: .Fill, gap: 8.0, pad: ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 70.0 }, style: side }) { mut v =>
+    v.col("jar", ui.Box { w: .Fixed(208.0), h: .Fill, gap: 8.0, pad: ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 16.0 }, style: side }) { mut v =>
         txt(mut v, "t", "Selected", MUTE, 12.0, 2)
         txt(mut v, "n", if dn + tn == 0 { "Nothing selected" } else { "${dn + tn} folder${if dn + tn == 1 { "" } else { "s" }}" }, CREAM, 18.0, 2)
         v.row("now", ui.Box { gap: 8.0, align: .Center }) { mut v =>
