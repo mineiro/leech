@@ -110,6 +110,8 @@ pub struct App {
     /// the review appears without sliding.
     pub reduced: bool,
     pub jar: Vec<ui.ImageId>,
+    /// The same layers rendered in a bright studio, for the light look.
+    pub jar_light: Vec<ui.ImageId>,
     pub jar_b: f32,
     pub jar_t: f32,
     pub jar_bv: f32,
@@ -125,7 +127,7 @@ pub fn App.empty(hold: bool) -> App {
         flinch_at: -10.0, px: 590.0, py: 380.0, eased_x: 590.0, eased_y: 380.0, moved_at: -10.0, attention: 0.0, hop_at: -10.0, sheet: false,
         linux: hold,
         tone: Tone { light: false }, holding: false, held: 0.0, shift: false, key_hold: false, key_seen: 0.0, key_repeated: false, keys_lift: std.os.macos(), fed_mb: 0, fed_at: -10.0, picked: 0, note: "", filter: 0, search: "", sort: 0, closed: [], rv_open: [], sheet_at: -10.0, rv_pos: 0, on_go: false, rv_all: false, auth: false, dropped: [], rv_note: "", res: no_outcome(), res_shown: false, res_details: false,
-        reduced: false, jar: [], jar_b: 0.0, jar_t: 0.0, jar_bv: 0.0, jar_tv: 0.0,
+        reduced: false, jar: [], jar_light: [], jar_b: 0.0, jar_t: 0.0, jar_bv: 0.0, jar_tv: 0.0,
     }
 }
 

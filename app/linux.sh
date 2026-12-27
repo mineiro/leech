@@ -9,7 +9,7 @@ dir=build/leech-app-linux-$arch
 rm -rf "$dir" "$dir.tar.gz"
 mkdir -p "$dir/bin" "$dir/share/leech" "$dir/share/applications" "$dir/share/licenses/leech"
 (cd app && blood build --release -o "../$dir/bin/leech-app")
-cp -R app/assets/creature app/assets/jar "$dir/share/leech/"
+cp -R app/assets/creature app/assets/jar app/assets/jar-light "$dir/share/leech/"
 for n in 16 32 48 64 128 256 512; do
     icon=assets/icons/linux/leech-mascot-$n.png
     [ -f "$icon" ] || continue

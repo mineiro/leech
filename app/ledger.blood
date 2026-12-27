@@ -401,6 +401,8 @@ fn column(mut v: ui.View<Msg>, key: str, id: ui.ImageId, y: f32, rows: f32, bott
 /// The rendered jar, its two liquids at their sprung levels, bubbles rising in the blood,
 /// and the stopper popping as the creature swallows.
 fn jar_3d(a: App, mut v: ui.View<Msg>) {
+    // Lit for the look it sits in: glass shows the room around it.
+    let jar = if a.tone.light && a.jar_light.len() == 10 { a.jar_light.clone() } else { a.jar.clone() }
     let b = std.f32.round(std.f32.clamp(a.jar_b, 0.0, 272.0))
     let t = std.f32.round(std.f32.clamp(a.jar_b + a.jar_t, 0.0, 272.0)) - b
     let top_b = 396.0 - b
@@ -410,27 +412,27 @@ fn jar_3d(a: App, mut v: ui.View<Msg>) {
     let since = a.t - a.fed_at
     let pop = if !a.reduced && since >= 0.0 && since < 0.95 { arch(since / 0.95) } else { 0.0 }
     v.stack("jar3d", ui.Box { w: .Fixed(176.0), h: .Fixed(220.0) }) { mut v =>
-        layer(mut v, "back", a.jar[0], 0.0, 0.0, 352.0, 440.0)
+        layer(mut v, "back", jar[0], 0.0, 0.0, 352.0, 440.0)
         if b >= 1.0 {
-            layer(mut v, "bb", a.jar[1], 66.0, 380.0, 220.0, 32.0)
-            column(mut v, "bc", a.jar[2], top_b, b, true)
+            layer(mut v, "bb", jar[1], 66.0, 380.0, 220.0, 32.0)
+            column(mut v, "bc", jar[2], top_b, b, true)
             // Bubbles rising through the blood, swelling as they reach the surface.
             if b > 24.0 && !a.reduced {
                 for i in 0..BUBBLES {
                     let bub = bubble_at(i, a.t, b)
                     if bub.stage == 0 || bub.stage == 1 {
                         let size = 16.0 * (1.0 + 0.3 * bub.swell)
-                        layer(mut v, "bub${i}", a.jar[3], bub.x - size / 2.0, top_b + bub.depth - size / 2.0, size, size)
+                        layer(mut v, "bub${i}", jar[3], bub.x - size / 2.0, top_b + bub.depth - size / 2.0, size, size)
                     }
                 }
             }
         }
         if t >= 1.0 {
-            if b < 1.0 { layer(mut v, "tb", a.jar[4], 66.0, 380.0, 220.0, 32.0) }
-            column(mut v, "tc", a.jar[5], top_t, t, false)
+            if b < 1.0 { layer(mut v, "tb", jar[4], 66.0, 380.0, 220.0, 32.0) }
+            column(mut v, "tc", jar[5], top_t, t, false)
         }
         if b >= 1.0 {
-            surface(mut v, "bm", a.jar[6], top_b, slosh)
+            surface(mut v, "bm", jar[6], top_b, slosh)
             // Where a bubble reaches the surface it pops: a ripple and two droplets.
             if b > 24.0 && !a.reduced {
                 let now = a.t
@@ -442,12 +444,12 @@ fn jar_3d(a: App, mut v: ui.View<Msg>) {
                 }
             }
         }
-        if t >= 1.0 { surface(mut v, "tm", a.jar[7], top_t, slosh) }
+        if t >= 1.0 { surface(mut v, "tm", jar[7], top_t, slosh) }
         let lift = v.style(ui.Style { rotation: -5.0 * pop, anchor_x: 0.5, anchor_y: 1.0 })
         v.col("stopper", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 48.0, top: std.f32.max(4.0 - 10.0 * pop, 0.0) } }) { mut v =>
-            v.col("s", ui.Box { w: .Fixed(80.0), h: .Fixed(48.0), style: lift }) { mut v => v.image("i", ui.Size { w: 80.0, h: 48.0 }, a.jar[8]) }
+            v.col("s", ui.Box { w: .Fixed(80.0), h: .Fixed(48.0), style: lift }) { mut v => v.image("i", ui.Size { w: 80.0, h: 48.0 }, jar[8]) }
         }
-        layer(mut v, "front", a.jar[9], 0.0, 0.0, 352.0, 440.0)
+        layer(mut v, "front", jar[9], 0.0, 0.0, 352.0, 440.0)
     }
 }
 

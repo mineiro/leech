@@ -96,10 +96,11 @@ fn load_one(mut sh: ui.Window, path: str) -> ui.ImageId needs { std.sys.Fs, ui.W
 }
 
 /// The jar's ten layers, bottom to top, or none if any is missing.
-fn load_jar(mut sh: ui.Window, dir: str) -> Vec<ui.ImageId> needs { std.sys.Fs, ui.WindowHost } {
+/// The jar's ten layers from `dir/set`: `jar`, lit for the dark, or `jar-light`, lit for the light.
+fn load_jar(mut sh: ui.Window, dir: str, set: str) -> Vec<ui.ImageId> needs { std.sys.Fs, ui.WindowHost } {
     let out: Vec<ui.ImageId> = []
     for name in ["jar_back", "liquid_blood_base", "liquid_blood_col", "bubble", "liquid_trash_base", "liquid_trash_col", "liquid_blood_meniscus", "liquid_trash_meniscus", "jar_stopper", "jar_front"] {
-        let id = load_one(mut sh, "$dir/jar/${name}.png")
+        let id = load_one(mut sh, "$dir/$set/${name}.png")
         if id.is_none() { return [] }
         out.push(id)
     }
@@ -303,7 +304,8 @@ fn run() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui
     a.sated = load_one(mut sh, "$dir/creature/sated.png")
     a.gaze = load_gaze(mut sh, dir)
     a.blink = load_one(mut sh, "$dir/creature/look/blink.png")
-    a.jar = load_jar(mut sh, dir)
+    a.jar = load_jar(mut sh, dir, "jar")
+    a.jar_light = load_jar(mut sh, dir, "jar-light")
     let s = Scanner { scan: .None, places: leech.Places { root: "", derived: "", xcode: false, stores: leech.Stores { home: "", cargo: "", gradle: "" }, caches: false, guards: leech.guards_of([]) }, home: std.sys.Env.var("HOME") ?? "", now: 0 }
     start_scan(mut a, mut s, if o.root.is_empty() { default_root() } else { o.root.clone() })
     // A picture waits for the whole scan, then selects and opens what it was asked to.
