@@ -142,11 +142,15 @@ pub fn toolbar_d(a: App, mut v: ui.View<Msg>) {
         if !a.linux { icon_button(hue, mut v, "choose", "folder", 28.0, Msg.Choose) }
         icon_button(hue, mut v, "rescan", "arrow.clockwise", 28.0, Msg.Rescan)
         v.spacer("g", .Fill, .Fixed(1.0))
-        segmented(a, mut v)
-        v.spacer("g2", .Fixed(4.0), .Fixed(1.0))
-        capsule(hue, mut v, "all", "", "Select All", Msg.LatchShown)
-        capsule(hue, mut v, "none", "", "Clear", Msg.Clear)
-        search_field(a, mut v)
+        // The list's controls, dimmed while there's no list to order, select or search.
+        let idle = v.style(ui.Style { opacity: if a.folders.is_empty() { 0.4 } else { 1.0 } })
+        v.row("list", ui.Box { w: .Hug, gap: 8.0, align: .Center, style: idle }) { mut v =>
+            segmented(a, mut v)
+            v.spacer("g2", .Fixed(4.0), .Fixed(1.0))
+            capsule(hue, mut v, "all", "", "Select All", Msg.LatchShown)
+            capsule(hue, mut v, "none", "", "Clear", Msg.Clear)
+            search_field(a, mut v)
+        }
     }
 }
 

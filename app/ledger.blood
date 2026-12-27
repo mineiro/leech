@@ -242,14 +242,16 @@ fn table_d(a: App, mut v: ui.View<Msg>) {
     let hue = a.tone
     v.col("main", ui.Box { h: .Fill, pad: ui.Insets { left: 8.0, top: 10.0, right: 8.0, bottom: 8.0 }, gap: 8.0 }) { mut v =>
         if a.deleting { progress_banner(a, mut v) } else if a.res_shown { outcome_banner(a, mut v) } else if !a.scanning && a.latched() == 0 && a.search.is_empty() { suggestion(a, mut v) }
-        v.row("heads", ui.Box { gap: 10.0, pad: ui.Insets { left: 12.0, top: 2.0, right: 12.0, bottom: 2.0 } }) { mut v =>
+        // With nothing to list, no column headings over the empty state.
+        let listing = !a.scanning && !a.folders.is_empty() && !shown_rows(a).is_empty()
+        if listing { v.row("heads", ui.Box { gap: 10.0, pad: ui.Insets { left: 12.0, top: 2.0, right: 12.0, bottom: 2.0 } }) { mut v =>
             v.spacer("c", .Fixed(14.0), .Fixed(1.0))
             heading(hue, mut v, "p", "Folder", .Fill, false)
-            heading(hue, mut v, "f", "Where It Goes", .Fixed(200.0), false)
+            heading(hue, mut v, "f", "Where It Goes", .Fixed(194.0), false)
             heading(hue, mut v, "s", "Size", .Fixed(64.0), true)
             v.spacer("bar", .Fixed(66.0), .Fixed(1.0))
             heading(hue, mut v, "a", "Age", .Fixed(44.0), true)
-        }
+        } }
         let biggest: u64 = 1
         for f in a.folders { biggest = std.num.max(biggest, f.mb) }
         v.scroll("rows", ui.Box { h: .Fill, gap: 0.0, pad: ui.Insets { bottom: 12.0 } }) { mut v =>
@@ -309,16 +311,16 @@ fn table_d(a: App, mut v: ui.View<Msg>) {
                         mac_check(hue, mut v, "b", if f.latched { 1 } else { 0 })
                         // The part that tells it apart is bright; the rest is dim and shortens
                         // in the middle, at slashes.
-                        let (pre, key, post) = tell("${inside(f)}${f.name}", 33)
+                        let (pre, key, post) = tell("${inside(f)}${f.name}", 38)
                         v.row("path", ui.Box { w: .Fill, gap: 0.0, align: .Center }) { mut v =>
                             if !pre.is_empty() { txt(hue, mut v, "in", pre, MUTE, 13.0, 0) }
                             txt(hue, mut v, "n", key, CREAM, 13.0, 1)
                             if !post.is_empty() { txt(hue, mut v, "out", post, MUTE, 13.0, 0) }
                         }
-                        // Its fate's colour always; the words only where the project's header
-                        // can't say them for every row.
-                        v.row("f", ui.Box { w: .Fixed(200.0), gap: 8.0, align: .Center }) { mut v =>
-                            swatch(hue, mut v, "k", if frees_now(f) { BLOOD } else { TRASHED })
+                        // Only what the project's header can't say for every row: its fate, with
+                        // its colour, when the project's folders differ, and its own note.
+                        v.row("f", ui.Box { w: .Fixed(194.0), gap: 8.0, align: .Center }) { mut v =>
+                            if !one_fate { swatch(hue, mut v, "k", if frees_now(f) { BLOOD } else { TRASHED }) }
                             let note = if one_note { "" } else { fate_note(f) }
                             v.row("w", ui.Box { gap: 0.0, align: .Center }) { mut v =>
                                 if !one_fate { txt(hue, mut v, "t", fate(f), TEXT2, 12.5, 0) }
@@ -373,27 +375,34 @@ fn jar_d(a: App, mut v: ui.View<Msg>) {
     let (dn, dm, tn, tm) = split(a)
     let total = std.num.max(a.total_mb(), 1).to_f32()
     v.col("jar", ui.Box { w: .Fixed(208.0), h: .Fill, gap: 10.0, pad: ui.Insets { left: 16.0, top: 16.0, right: 16.0, bottom: 16.0 } }) { mut v =>
+        // The count and figures stand together right over the jar they describe.
+        v.spacer("room", .Fill, .Fill)
         v.col("head", ui.Box { gap: 1.0 }) { mut v =>
             txt(hue, mut v, "t", "Selected", TEXT2, 11.0, 2)
             txt(hue, mut v, "n", if dn + tn == 0 { "Nothing selected" } else { "${dn + tn} folder${if dn + tn == 1 { "" } else { "s" }}" }, CREAM, 17.0, 3)
         }
-        // The figures stand right over the jar they describe, the jar just over the button.
-        v.spacer("room", .Fill, .Fill)
-        figure(hue, mut v, "now", BLOOD, "Frees now", dm, dn, "")
-        figure(hue, mut v, "later", TRASHED, "To the Trash", tm, tn, "Frees when you empty it")
+        if dn + tn > 0 {
+            figure(hue, mut v, "now", BLOOD, "Frees now", dm, dn, "")
+            figure(hue, mut v, "later", TRASHED, "To the Trash", tm, tn, "Frees when you empty it")
+        }
         let t = a.t
         v.col("glass", ui.Box { w: .Fill, justify: .End, align: .Center, pad: ui.Insets { top: 4.0, bottom: 10.0 } }) { mut v =>
             if a.jar.len() == JAR_LAYERS { jar_3d(a, mut v) } else {
                 v.canvas("jar", ui.Size { w: 176.0, h: 220.0 }) { mut c, _ => slim_jar(hue, mut c, 176.0, 220.0, dm.to_f32() / total, tm.to_f32() / total, t) }
             }
         }
-        // The primary button in ink, so the only colour here is the jar's; plain grey until
-        // something is selected.
-        let enabled = dn + tn > 0
-        let shape = v.style(ui.Style { radius: 15.0, pad: ui.Insets.xy(15.0, 0.0), bg: .Some(ink(hue, if enabled { INK_BUTTON } else { CONTROL })), hover_bg: .Some(ink(hue, if enabled { INK_BUTTON_HI } else { CONTROL })), border: .Some(ink(hue, if enabled { INK_BUTTON } else { HAIRLINE })), border_w: 1.0 })
-        v.row("ask", ui.Box { h: .Fixed(30.0), justify: .Center, align: .Center, style: shape }) { mut v =>
-            if enabled { v.on_click(Msg.Ask) }
-            txt(hue, mut v, "t", action_label(a), if enabled { INK_ON } else { MUTE }, 12.5, if enabled { 2 } else { 0 })
+        // The primary button in ink, so the only colour here is the jar's. With nothing
+        // selected there's nothing to press, so it's a line saying what to do instead.
+        if dn + tn > 0 {
+            let shape = v.style(ui.Style { radius: 15.0, pad: ui.Insets.xy(15.0, 0.0), bg: .Some(ink(hue, INK_BUTTON)), hover_bg: .Some(ink(hue, INK_BUTTON_HI)) })
+            v.row("ask", ui.Box { h: .Fixed(30.0), justify: .Center, align: .Center, style: shape }) { mut v =>
+                v.on_click(Msg.Ask)
+                txt(hue, mut v, "t", action_label(a), INK_ON, 12.5, 2)
+            }
+        } else {
+            v.row("ask", ui.Box { h: .Fixed(30.0), justify: .Center, align: .Center }) { mut v =>
+                txt(hue, mut v, "t", if a.folders.is_empty() { "Nothing to review" } else { "Tick folders to review them" }, MUTE, 12.0, 0)
+            }
         }
     }
 }
@@ -430,7 +439,7 @@ fn jar_3d(a: App, mut v: ui.View<Msg>) {
     let slosh = std.f32.clamp(std.f32.abs(a.jar_bv + a.jar_tv) / 400.0, 0.0, 0.15)
     let since = a.t - a.fed_at
     let pop = if !a.reduced && since >= 0.0 && since < 0.95 { arch(since / 0.95) } else { 0.0 }
-    v.stack("jar3d", ui.Box { w: .Fixed(176.0), h: .Fixed(220.0) }) { mut v =>
+    v.stack("jar3d", ui.Box { w: .Fixed(194.0), h: .Fixed(220.0) }) { mut v =>
         layer(mut v, "back", jar[0], 0.0, 0.0, 352.0, 440.0)
         if b >= 1.0 {
             layer(mut v, "bb", jar[1], 66.0, 380.0, 220.0, 32.0)

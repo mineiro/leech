@@ -18,8 +18,8 @@ pub const HAIRLINE: u32 = 0x352e2a
 pub const HAIRLINE_STRONG: u32 = 0x463c36
 /// Text: primary, secondary, and captions.
 pub const CREAM: u32 = 0xefe8e4
-pub const TEXT2: u32 = 0xaca097
-pub const MUTE: u32 = 0x8b7e76
+pub const TEXT2: u32 = 0xbdb2a9
+pub const MUTE: u32 = 0xa09389
 pub const DIM: u32 = 0x4b4743
 /// Buttons and the search field, and their hover.
 pub const CONTROL: u32 = 0x37302c
@@ -79,8 +79,8 @@ pub fn Tone.of(k: Tone, rgb: u32) -> u32 {
         0x352e2a => 0xe7e1dc,
         0x463c36 => 0xd2c9c2,
         0xefe8e4 => 0x1f1a17,
-        0xaca097 => 0x62574f,
-        0x8b7e76 => 0x6f6359,
+        0xbdb2a9 => 0x62574f,
+        0xa09389 => 0x6f6359,
         0x37302c => 0xebe5e0,
         0x413935 => 0xe0d9d3,
         0x1e1a18 => 0xffffff,
