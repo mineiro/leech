@@ -252,6 +252,7 @@ fn table_d(a: App, mut v: ui.View<Msg>) {
         } }
         let biggest: u64 = 1
         for f in a.folders { biggest = std.num.max(biggest, f.mb) }
+        v.stack("list", ui.Box { h: .Fill }) { mut v =>
         v.scroll("rows", ui.Box { h: .Fill, gap: 0.0, pad: ui.Insets { bottom: 12.0 } }) { mut v =>
             let any = false
             for p in 0..a.projects.len() {
@@ -260,40 +261,12 @@ fn table_d(a: App, mut v: ui.View<Msg>) {
                 any = true
                 let pr = a.projects[p].clone()
                 let open = !a.closed.contains(pr.name)
-                let taken: u64 = 0
-                let mb: u64 = 0
-                // Where its folders go, and what else to know, when they all agree: said once
-                // in the header, so the rows keep only what's particular to them.
-                let fate0 = fate(a.folders[shown[0]])
-                let note0 = fate_note(a.folders[shown[0]])
-                let one_fate = true
-                let one_note = true
-                for i in shown {
-                    if a.folders[i].latched { taken += 1 }
-                    mb += a.folders[i].mb
-                    if fate(a.folders[i]) != fate0 { one_fate = false }
-                    if fate_note(a.folders[i]) != note0 { one_note = false }
-                }
-                let state: u64 = if taken == 0 { 0 } else if taken == shown.len() { 1 } else { 2 }
-                let head = v.style(ui.Style { pad: ui.Insets { left: 12.0, top: 10.0, right: 12.0, bottom: 3.0 } })
+                let sm = sums_of(a, shown)
                 // Projects and folders are siblings here, so their ids must never meet: even
                 // for projects, odd for folders.
-                v.row_ix(2 * p, ui.Box { gap: 10.0, align: .Center, style: head }) { mut v =>
-                    v.col("tick", ui.Box { w: .Hug }) { mut v =>
-                        v.on_click(Msg.LatchProject(p))
-                        mac_check(hue, mut v, "b", state)
-                    }
-                    let fold = v.style(ui.Style { radius: 6.0, pad: ui.Insets.xy(4.0, 2.0), hover_bg: .Some(ink(hue, LINE)) })
-                    v.row("fold", ui.Box { w: .Hug, gap: 6.0, align: .Center, style: fold }) { mut v =>
-                        v.on_click(Msg.Fold(p))
-                        disclosure(hue, mut v, "c", open)
-                        txt(hue, mut v, "n", pr.name, CREAM, 13.0, 2)
-                        v.row("k", ui.Box { w: .Hug, gap: 0.0, align: .Center }) { mut v =>
-                            txt(hue, mut v, "k", "${shown.len()} folder${if shown.len() == 1 { "" } else { "s" }} · ${size_text(mb)}${if one_fate { " · ${fate0}" } else { "" }}", MUTE, 11.5, 0)
-                            if one_note && !note0.is_empty() { txt(hue, mut v, "w", " · ${note0}", AMBER, 11.5, 1) }
-                        }
-                    }
-                }
+                let one_fate = sm.one_fate
+                let one_note = sm.one_note
+                v.row_ix(2 * p, ui.Box { gap: 10.0, align: .Center, style: head_style(mut v) }) { mut v => project_line(a, mut v, p, shown.len(), sm) }
                 if !open { continue }
                 for i in shown {
                     let f = a.folders[i].clone()
@@ -345,6 +318,8 @@ fn table_d(a: App, mut v: ui.View<Msg>) {
             }
             if !any { empty_state(a, mut v) }
         }
+        if a.pin > 0 && !a.sheet { pinned_head(a, mut v) }
+        }
         // The folder last clicked: its whole path and how it comes back.
         if a.picked > 0 && a.picked <= a.folders.len() {
             let f = a.folders[a.picked - 1].clone()
@@ -357,6 +332,68 @@ fn table_d(a: App, mut v: ui.View<Msg>) {
                 if !a.linux { small_capsule(hue, mut v, "reveal", "Show in Finder", Msg.Reveal(a.picked - 1)) }
             }
         }
+    }
+}
+
+/// What a project's shown folders have in common, for its header and its rows: how many
+/// are selected, their size, and their fate and note, with whether they all agree on them.
+struct Sums { taken: u64, mb: u64, fate: str, note: str, one_fate: bool, one_note: bool }
+
+fn sums_of(a: App, shown: Vec<u64>) -> Sums {
+    let fate0 = fate(a.folders[shown[0]])
+    let note0 = fate_note(a.folders[shown[0]])
+    let s = Sums { taken: 0, mb: 0, fate: fate0.clone(), note: note0.clone(), one_fate: true, one_note: true }
+    for i in shown {
+        if a.folders[i].latched { s.taken += 1 }
+        s.mb += a.folders[i].mb
+        if fate(a.folders[i]) != fate0 { s.one_fate = false }
+        if fate_note(a.folders[i]) != note0 { s.one_note = false }
+    }
+    s
+}
+
+fn head_style(mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style { pad: ui.Insets { left: 12.0, top: 10.0, right: 12.0, bottom: 3.0 } })
+}
+
+/// A project's header: its tick, and a fold with its name and, when its folders all agree,
+/// where they go and what else to know, said once so the rows keep only what's theirs.
+fn project_line(a: App, mut v: ui.View<Msg>, p: u64, n: u64, sm: Sums) {
+    let hue = a.tone
+    let pr = a.projects[p].clone()
+    let open = !a.closed.contains(pr.name)
+    let state: u64 = if sm.taken == 0 { 0 } else if sm.taken == n { 1 } else { 2 }
+    v.col("tick", ui.Box { w: .Hug }) { mut v =>
+        v.on_click(Msg.LatchProject(p))
+        mac_check(hue, mut v, "b", state)
+    }
+    let fold = v.style(ui.Style { radius: 6.0, pad: ui.Insets.xy(4.0, 2.0), hover_bg: .Some(ink(hue, LINE)) })
+    v.row("fold", ui.Box { w: .Hug, gap: 6.0, align: .Center, style: fold }) { mut v =>
+        v.on_click(Msg.Fold(p))
+        disclosure(hue, mut v, "c", open)
+        txt(hue, mut v, "n", pr.name, CREAM, 13.0, 2)
+        v.row("k", ui.Box { w: .Hug, gap: 0.0, align: .Center }) { mut v =>
+            txt(hue, mut v, "k", "${n} folder${if n == 1 { "" } else { "s" }} · ${size_text(sm.mb)}${if sm.one_fate { " · ${sm.fate}" } else { "" }}", MUTE, 11.5, 0)
+            if sm.one_note && !sm.note.is_empty() { txt(hue, mut v, "w", " · ${sm.note}", AMBER, 11.5, 1) }
+        }
+    }
+}
+
+/// The header of the project scrolled past, pinned over the list's top edge as the Finder
+/// pins its groups, and pushed up and out by the next one as it arrives. The main loop says
+/// which, from where the headers were last drawn.
+fn pinned_head(a: App, mut v: ui.View<Msg>) {
+    let hue = a.tone
+    let p = a.pin - 1
+    if p >= a.projects.len() { return }
+    let shown = shown_of(a, p)
+    if shown.is_empty() { return }
+    let sm = sums_of(a, shown)
+    let h = std.f32.max(a.pin_h + a.pin_y, 0.0)
+    let back = v.style(ui.Style { bg: .Some(ink(hue, PANEL)), clip_children: true, overlay: true })
+    v.col("pin", ui.Box { h: .Fixed(h + 1.0), justify: .End, style: back }) { mut v =>
+        v.row("head", ui.Box { gap: 10.0, align: .Center, style: head_style(mut v) }) { mut v => project_line(a, mut v, p, shown.len(), sm) }
+        v.rect("edge", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(ink(hue, HAIRLINE)) }) })
     }
 }
 

@@ -103,6 +103,11 @@ pub struct App {
     pub win_h: f32,
     /// The review's list is scrolled, so its top edge needs a line under the title.
     pub rv_scrolled: bool,
+    /// The project whose header is pinned over the list (its index plus one, 0 for none), how
+    /// far the next header has pushed it up, and its height.
+    pub pin: u64,
+    pub pin_y: f32,
+    pub pin_h: f32,
     /// The disk the scanned folder is on: its name, size and free space in MB, and when
     /// they were last read.
     pub disk_name: str,
@@ -119,7 +124,7 @@ pub fn App.empty(hold: bool) -> App {
         t: 0.0, px: 590.0, py: 380.0, sheet: false,
         linux: hold,
         tone: Tone { light: false }, holding: false, held: 0.0, shift: false, key_hold: false, key_seen: 0.0, key_repeated: false, keys_lift: std.os.macos(), fed_mb: 0, fed_at: -10.0, picked: 0, note: "", filter: 0, search: "", sort: 0, closed: [], rv_open: [], sheet_at: -10.0, rv_pos: 0, on_go: false, rv_all: false, auth: false, dropped: [], rv_note: "", res: no_outcome(), res_shown: false, res_details: false,
-        reduced: false, jar: [], jar_light: [], jar_b: 0.0, jar_t: 0.0, jar_bv: 0.0, jar_tv: 0.0, win_h: 760.0, rv_scrolled: false, disk_name: "", disk_total_mb: 0, disk_free_mb: 0, disk_at: -10.0,
+        reduced: false, jar: [], jar_light: [], jar_b: 0.0, jar_t: 0.0, jar_bv: 0.0, jar_tv: 0.0, win_h: 760.0, rv_scrolled: false, pin: 0, pin_y: 0.0, pin_h: 0.0, disk_name: "", disk_total_mb: 0, disk_free_mb: 0, disk_at: -10.0,
     }
 }
 
