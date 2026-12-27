@@ -1,0 +1,417 @@
+/// The window's loop: it scans a little each frame, deletes a folder at a time once that is
+/// confirmed, asks the system for Touch ID, and draws.
+///
+///   leech-app [FOLDER] [--reduce-motion] [--hold]
+///   For pictures: --shot out.png [--after S] [--latched N] [--review] [--focus N] [--window]
+namespace gui
+
+pub struct Options {
+    root: str = ""
+    /// Hold to confirm even on a Mac, to try the Linux way.
+    hold: bool = false
+    reduce: bool = false
+    /// For pictures: where to save one, after how many seconds, from a real window or not,
+    /// with the biggest `latched` folders selected, in the review, focused there.
+    shot: str = ""
+    after: f32 = 2.0
+    window: bool = false
+    latched: u64 = 0
+    review: bool = false
+    focus: u64 = 0
+}
+
+fn options() -> Options needs { std.sys.Env } {
+    let o = Options {}
+    let args = std.os.args()
+    let i: u64 = 0
+    loop {
+        if i >= args.len() { break }
+        let a = args[i].clone()
+        let next = if i + 1 < args.len() { args[i + 1].clone() } else { "" }
+        if a == "--shot" {
+            o.shot = next
+            i += 1
+        } else if a == "--after" {
+            o.after = (std.num.parse_u64(next) ?? 2).to_f32()
+            i += 1
+        } else if a == "--latched" {
+            o.latched = std.num.parse_u64(next) ?? 0
+            i += 1
+        } else if a == "--focus" {
+            o.focus = std.num.parse_u64(next) ?? 0
+            i += 1
+        } else if a == "--review" {
+            o.review = true
+        } else if a == "--window" {
+            o.window = true
+        } else if a == "--hold" {
+            o.hold = true
+        } else if a == "--reduce-motion" {
+            o.reduce = true
+        } else if !a.starts_with("-") && o.root.is_empty() {
+            o.root = a
+        }
+        i += 1
+    }
+    o
+}
+
+/// The folder to scan when none is given: the first usual place for code that exists, or
+/// else the home folder.
+fn default_root() -> str needs { std.sys.Env, std.sys.Fs } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    if !home.starts_with("/") { return "/" }
+    for name in ["Code", "code", "Developer", "Projects", "projects", "src", "dev", "git", "repos", "Repos", "work"] {
+        if std.sys.Fs.exists("$home/$name") ?? false { return "$home/$name" }
+    }
+    home
+}
+
+/// Where the pictures are: beside the program, or in the repository when run from it.
+fn assets() -> str needs { std.sys.Env, std.sys.Fs, Native } {
+    let set = std.sys.Env.var("LEECH_ASSETS") ?? ""
+    let found = resources()
+    for dir in [set, found, "app/assets", "assets"] {
+        if !dir.is_empty() && (std.sys.Fs.exists("$dir/creature/sated.png") ?? false) { return dir.clone() }
+    }
+    ""
+}
+
+/// One picture, or none if it can't be read.
+fn load_one(mut sh: ui.Window, path: str) -> ui.ImageId needs { std.sys.Fs, ui.WindowHost } {
+    let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return ui.ImageId.none() }
+    let decoded = try image.decode(bytes.view_of(), image.Caps {})
+    let .Ok(img) = decoded else { return ui.ImageId.none() }
+    sh.upload_image(img.pixels.view_of(), img.w.to_u64(), img.h.to_u64())
+}
+
+/// The jar's ten layers, bottom to top, or none if any is missing.
+fn load_jar(mut sh: ui.Window, dir: str) -> Vec<ui.ImageId> needs { std.sys.Fs, ui.WindowHost } {
+    let out: Vec<ui.ImageId> = []
+    for name in ["jar_back", "liquid_blood_base", "liquid_blood_col", "bubble", "liquid_trash_base", "liquid_trash_col", "liquid_blood_meniscus", "liquid_trash_meniscus", "jar_stopper", "jar_front"] {
+        let id = load_one(mut sh, "$dir/jar/${name}.png")
+        if id.is_none() { return [] }
+        out.push(id)
+    }
+    out
+}
+
+/// The 35 looking stills, row by row: `look_<col>_<row>.png`.
+fn load_gaze(mut sh: ui.Window, dir: str) -> Vec<ui.ImageId> needs { std.sys.Fs, ui.WindowHost } {
+    let out: Vec<ui.ImageId> = []
+    for row in 0..5u64 {
+        for col in 0..7u64 { out.push(load_one(mut sh, "$dir/creature/look/look_${col}_${row}.png")) }
+    }
+    out
+}
+
+/// The creature's `count` frames of `state`.
+fn load_frames(mut sh: ui.Window, dir: str, state: str, count: u64) -> Vec<ui.ImageId> needs { std.sys.Fs, ui.WindowHost } {
+    let out: Vec<ui.ImageId> = []
+    for n in 1..count + 1 {
+        let id = load_one(mut sh, "$dir/creature/$state/frame_${if n < 10 { "000" } else { "00" }}$n.png")
+        if !id.is_none() { out.push(id) }
+    }
+    out
+}
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    provide { ui.WindowHost, Native, leech.Disk.Live, leech.Reaper.Live, std.tasks.PoolTasks } { run() }
+}
+
+/// A scan in progress, or the last one, and where its folders came from.
+struct Scanner {
+    scan: Option<leech.Scan>
+    places: leech.Places
+    home: str
+    /// When the scan started, in Unix nanoseconds, which ages are counted from.
+    now: i64
+}
+
+/// Starts scanning `root`. Says why in `a.note` if it can't.
+fn start_scan(mut a: App, mut s: Scanner, root: str) needs { std.sys.Clock, std.sys.Env, std.sys.Stdio, leech.Disk } {
+    let places = try leech.find_places(root, leech.Reach { xcode: std.os.macos() })
+    let .Ok(p) = places else {
+        a.note = "Can't read ${tilde(root, s.home)}."
+        return
+    }
+    s.home = std.sys.Env.var("HOME") ?? ""
+    s.now = std.sys.Clock.wall().ns
+    s.scan = .Some(leech.Scan.new(p))
+    s.places = move p
+    a.root_shown = tilde(s.places.root, s.home)
+    a.scanning = true
+    a.scan_found = 0
+    a.scan_at = ""
+    a.note = ""
+    a.folders = []
+    a.projects = []
+    a.res_shown = false
+    a.picked = 0
+}
+
+/// Scans for about `budget_ms`, and once it is done, lists what it found.
+fn scan_some(mut a: App, mut s: Scanner, budget_ms: u64) needs { std.sys.Clock, leech.Disk, std.tasks.Tasks } {
+    let .Some(scan) = std.mem.take(mut s.scan) else { return }
+    let started = std.sys.Clock.now()
+    let more = true
+    loop {
+        more = leech.step(mut scan)
+        if !more || (std.sys.Clock.now() - started) / 1000000 >= budget_ms { break }
+    }
+    a.scan_at = tilde(scan.at, s.home)
+    a.scan_found = scan.report.found.len()
+    if more {
+        s.scan = .Some(move scan)
+        return
+    }
+    let found: Vec<Folder> = []
+    for f in scan.report.found { found.push(folder_of(f, s.places.root, s.home, s.now)) }
+    found.sort_by { x, y => y.mb.cmp(x.mb) }
+    a.left_out = scan.report.kept.len() + scan.report.guarded.len() + scan.report.synced.len()
+    a.projects = projects_of(found.view_of())
+    a.folders = move found
+    a.scanning = false
+    a.scanned_at = a.t
+}
+
+/// A round of deleting: the folders left to do, and what came of those done.
+struct Round {
+    todo: Vec<u64>
+    next: u64 = 0
+    out: Outcome
+    at: std.time.Timestamp
+    /// Whether it has begun: a round begins when deleting does.
+    live: bool = false
+}
+
+/// No round yet.
+fn no_round() -> Round needs { std.sys.Clock } { Round { todo: [], out: no_outcome(), at: std.sys.Clock.wall() } }
+
+/// A round of deleting what is selected, from now.
+fn round_of(a: App) -> Round needs { std.sys.Clock } {
+    let todo: Vec<u64> = []
+    for i in 0..a.folders.len() { if a.folders[i].latched { todo.push(i) } }
+    Round { todo, out: no_outcome(), at: std.sys.Clock.wall(), live: true }
+}
+
+/// While deleting, deletes the next folder. The round takes the selection as it is when
+/// deleting begins, and once done shows what came of it.
+fn delete_some(mut a: App, mut r: Round, s: Scanner) needs { std.sys.Clock, leech.Disk, leech.Reaper } {
+    if !a.deleting { return }
+    if !r.live { r = round_of(a) }
+    if !delete_one(mut a, mut r, s) {
+        fed(mut a, std.mem.replace(mut r.out, no_outcome()))
+        r.live = false
+    }
+}
+
+/// Deletes the next folder of the round. Returns whether any are left.
+fn delete_one(mut a: App, mut r: Round, s: Scanner) -> bool needs { std.sys.Clock, leech.Disk, leech.Reaper } {
+    if r.next >= r.todo.len() { return false }
+    let i = r.todo[r.next]
+    r.next += 1
+    let f = a.folders[i].clone()
+    let kept = f.clone()
+    kept.latched = false
+    match leech.reap(s.places, f.finding, f.level, false, r.at) {
+        leech.Outcome.Deleted => {
+            r.out.freed_mb += f.mb
+            r.out.deleted.push(move kept)
+        },
+        leech.Outcome.Trashed(dest) => {
+            r.out.trash_mb += f.mb
+            r.out.trashed.push(move kept)
+            r.out.dest.push(dest)
+        },
+        leech.Outcome.Skipped(why) => {
+            r.out.skipped.push(move kept)
+            r.out.why.push(why)
+        },
+    }
+    a.done += 1
+    r.next < r.todo.len()
+}
+
+/// Puts the `k`th folder of the last round back from the Trash, into the list again.
+fn put_back(mut a: App, s: Scanner, k: u64) needs { std.sys.Clock, leech.Disk, leech.Reaper } {
+    let f = a.res.trashed[k].clone()
+    let why = leech.put_back(s.places, f.finding, a.res.dest[k], std.sys.Clock.wall())
+    if why is .Some(w) {
+        a.note = "Couldn't put back ${f.path}: $w."
+        return
+    }
+    a.res.trash_mb -= std.num.min(f.mb, a.res.trash_mb)
+    let rest: Vec<Folder> = []
+    let dests: Vec<str> = []
+    for j in 0..a.res.trashed.len() {
+        if j != k {
+            rest.push(a.res.trashed[j].clone())
+            dests.push(a.res.dest[j].clone())
+        }
+    }
+    a.res.trashed = move rest
+    a.res.dest = move dests
+    a.folders.push(move f)
+    a.folders.sort_by { x, y => y.mb.cmp(x.mb) }
+    a.projects = projects_of(a.folders.view_of())
+}
+
+fn run() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui.WindowHost, Native, leech.Disk, leech.Reaper, std.tasks.Tasks } {
+    let o = options()
+    let shooting = !o.shot.is_empty()
+    let mode = if !shooting || o.window { ui.SurfaceMode.Standard { unified_toolbar: true, min_w_pt: 900.0, min_h_pt: 600.0 } } else { ui.SurfaceMode.Headless {} }
+    let sh = ui.Window.open(1180.0, 760.0, "Leech", ui.tokens.Theme.Dark, mode)
+    if !sh.is_open() { return 2 }
+    defer sh.close()
+    let dir = assets()
+    let a = App.empty(!std.os.macos() || o.hold)
+    a.reduced = o.reduce || wants_less_motion()
+    a.frames = load_frames(mut sh, dir, "idle", 48)
+    a.gulp = load_frames(mut sh, dir, "gulp", 12)
+    a.flinch = load_frames(mut sh, dir, "flinch", 8)
+    a.sated = load_one(mut sh, "$dir/creature/sated.png")
+    a.gaze = load_gaze(mut sh, dir)
+    a.blink = load_one(mut sh, "$dir/creature/look/blink.png")
+    a.jar = load_jar(mut sh, dir)
+    let s = Scanner { scan: .None, places: leech.Places { root: "", derived: "", xcode: false, stores: leech.Stores { home: "", cargo: "", gradle: "" }, caches: false, guards: leech.guards_of([]) }, home: std.sys.Env.var("HOME") ?? "", now: 0 }
+    start_scan(mut a, mut s, if o.root.is_empty() { default_root() } else { o.root.clone() })
+    // A picture waits for the whole scan, then selects and opens what it was asked to.
+    if shooting {
+        loop { if !a.scanning { break }; scan_some(mut a, mut s, 1000) }
+        for i in 0..std.num.min(o.latched, a.folders.len()) { a.folders[i].latched = true }
+        if o.review { let _ = on(mut a, Msg.Ask, ui.Cmds.new<Msg>()) }
+        a.rv_pos = o.focus
+    }
+    let w = ui.Scene.open<Msg>(512, 1180.0, 760.0)
+    if a.reduced { w.prefer(ui.MotionPref.Reduced) }
+    let events: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+    let start = std.sys.Clock.now()
+    let round = no_round()
+    // The review position last scrolled into view, and whether the window has the focus.
+    let revealed: u64 = 0
+    let focused = true
+    let before = start
+    let open = true
+    while open {
+        let now = std.sys.Clock.now()
+        let dt = std.f64.min((now - before).to_f64() / 1.0e9, 0.05).to_f32()
+        before = now
+        a.t = ((now - start).to_f64() / 1.0e9).to_f32()
+        if a.scanning { scan_some(mut a, mut s, 12) }
+        // What the window asked for, first: a confirmation last frame starts the round here.
+        for e in std.mem.take(mut a.effects) {
+            match e {
+                Effect.AskOwner(why) => if !ask_owner(why) {
+                    // This Mac can't ask: confirm by holding instead.
+                    a.auth = false
+                    a.linux = true
+                    a.rv_pos = 0
+                    a.on_go = true
+                },
+                Effect.StopAsking => stop_asking(),
+                Effect.OpenTrash => { let _ = open_trash() },
+                Effect.PutBack(k) => put_back(mut a, s, k),
+                Effect.Reveal(path) => { let _ = reveal(path) },
+                Effect.Rescan => start_scan(mut a, mut s, s.places.root.clone()),
+                Effect.Choose => {
+                    let picked = choose_folder()
+                    if !picked.is_empty() { start_scan(mut a, mut s, picked) }
+                },
+            }
+        }
+        delete_some(mut a, mut round, s)
+        if a.auth {
+            match owner_answer() {
+                Auth.Allowed => answered(mut a, true),
+                Auth.Refused => answered(mut a, false),
+                _ => {},
+            }
+        }
+        // Ease towards the pointer, and lose interest a few seconds after it stops.
+        let k = 1.0 - std.f32.exp(-dt * 7.0)
+        a.eased_x += (a.px - a.eased_x) * k
+        a.eased_y += (a.py - a.eased_y) * k
+        let keen: f32 = if a.t - a.moved_at < 3.0 { 1.0 } else { 0.0 }
+        a.attention += (keen - a.attention) * (1.0 - std.f32.exp(-dt * 2.5))
+        // The jar's levels follow the selection on a slightly bouncy spring.
+        let (_, dm, _, tm) = split(a)
+        let whole = std.num.max(a.total_mb(), 1).to_f32()
+        let want_b = 272.0 * dm.to_f32() / whole
+        let want_t = std.f32.min(272.0 * tm.to_f32() / whole, 272.0 - want_b)
+        let w0: f32 = 16.0
+        a.jar_bv += (-(w0 * w0) * (a.jar_b - want_b) - 2.0 * 0.62 * w0 * a.jar_bv) * dt
+        a.jar_tv += (-(w0 * w0) * (a.jar_t - want_t) - 2.0 * 0.62 * w0 * a.jar_tv) * dt
+        a.jar_b = std.f32.max(a.jar_b + a.jar_bv * dt, 0.0)
+        a.jar_t = std.f32.max(a.jar_t + a.jar_tv * dt, 0.0)
+        if shooting || a.reduced {
+            a.jar_b = want_b
+            a.jar_t = want_t
+            a.jar_bv = 0.0
+            a.jar_tv = 0.0
+        }
+        hold_for(mut a, dt)
+        // Nothing moves in a window in the background unless work goes on.
+        let busy = a.scanning || a.deleting || a.auth || a.holding
+        let lively = focused && !a.reduced
+        if lively || busy || shooting { w.invalidate() }
+        let kind = w.step_host_with(a, mut sh, draw)
+        // Keep the review's keyboard focus in view: when it moved, scroll the list as a wheel
+        // over it would, then put the pointer back.
+        if a.sheet && a.rv_pos != revealed {
+            revealed = a.rv_pos
+            let list = ui.key("root").child("review-page").child("review").child("manifest")
+            match (w.rect_of(list), w.rect_of(focus_id(a))) {
+                (.Some(lr), .Some(rr)) => {
+                    let margin: f32 = 28.0
+                    let dy = if rr.y < lr.y + margin { rr.y - lr.y - margin } else if rr.y + rr.h > lr.y + lr.h - margin { rr.y + rr.h - (lr.y + lr.h) + margin } else { 0.0 }
+                    if std.f32.abs(dy) > 0.5 {
+                        let cx = ((lr.x + lr.w / 2.0) * 16.0).to_i32()
+                        let cy = ((lr.y + lr.h / 2.0) * 16.0).to_i32()
+                        let steps = [
+                            ui.engine.HostEvent { kind: ui.engine.EV_MOVE, mods: 0u32, a: cx, b: cy, t_ns: 0 },
+                            ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, mods: ui.engine.WHEEL_PRECISE, a: 0, b: (0.0 - dy * 16.0).to_i32(), t_ns: 0 },
+                            ui.engine.HostEvent { kind: ui.engine.EV_MOVE, mods: 0u32, a: (a.px * 16.0).to_i32(), b: (a.py * 16.0).to_i32(), t_ns: 0 },
+                        ]
+                        for e in steps { if open { open = sh.route_event_with(e, mut w, mut a, draw, on) } }
+                    }
+                },
+                _ => {},
+            }
+        }
+        let _ = sh.present(mut w, kind, true)
+        if shooting && a.t > o.after {
+            let _ = sh.screenshot(o.shot)
+            break
+        }
+        let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0u64, 16u64)
+        let wait: u64 = if lively || busy || shooting { 16 } else { 250 }
+        let n = sh.poll_window(wait, mut into, mut w, ui.OutlineText { advance: 8.0 })
+        for i in 0..n {
+            let e = into[i]
+            // In the review, Space presses the button the keyboard is on, and holding it holds
+            // the hold button; letting go, or leaving the window, lets go of it.
+            if a.sheet && e.a == 32 && (e.kind == ui.engine.EV_KEY || e.kind == ui.engine.EV_KEY_UP) {
+                space(mut a, if e.kind == ui.engine.EV_KEY_UP { Press.Up } else if (e.mods & ui.engine.MOD_REPEAT) != 0u32 { Press.Repeat } else { Press.Down })
+                continue
+            }
+            if e.kind == ui.engine.EV_BLUR {
+                focused = false
+                // The Touch ID prompt takes the focus itself, so only a hold lets go here.
+                a.holding = false
+                a.key_hold = false
+                if a.held < 1.0 { a.held = 0.0 }
+            }
+            if e.kind == ui.engine.EV_FOCUS { focused = true }
+            if e.kind == ui.engine.EV_MOVE {
+                a.px = e.a.to_f32() / 16.0
+                a.py = e.b.to_f32() / 16.0
+                a.moved_at = a.t
+            }
+            if open { open = sh.route_event_with(e, mut w, mut a, draw, on) }
+        }
+        if w.quit { open = false }
+    }
+    if a.auth { stop_asking() }
+    0
+}

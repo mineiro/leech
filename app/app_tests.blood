@@ -1,0 +1,206 @@
+namespace gui
+
+/// A scan of `/w` with Cargo's home in `/h`, a Linux-style Trash, and a log.
+fn scanner_at_w() -> Scanner needs { leech.Disk } {
+    let places = leech.Places {
+        root: "/w", derived: "", xcode: false, stores: leech.Stores { home: "/h", cargo: "/h/.cargo", gradle: "" }, caches: false,
+        guards: leech.guards_of([]), trash: leech.Trash { dir: "/h/.local/share/Trash", freedesktop: true }, log: "/h/log/deletions.log",
+    }
+    Scanner { scan: .Some(leech.Scan.new(places)), places, home: "/h", now: 0 }
+}
+
+fn scanned(mut s: Scanner) -> App needs { std.sys.Clock, leech.Disk, std.tasks.Tasks } {
+    let a = App.empty(false)
+    a.scanning = true
+    a.root_shown = "/w"
+    loop {
+        if !a.scanning { break }
+        scan_some(mut a, mut s, 1000)
+    }
+    a
+}
+
+/// What the window asked of the loop, by name.
+fn asked(a: App) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in a.effects {
+        out.push(match e {
+            Effect.AskOwner(_) => "ask",
+            Effect.StopAsking => "stop",
+            _ => "other",
+        })
+    }
+    out
+}
+
+fn latch_all(mut a: App) { let _ = on(mut a, Msg.LatchShown, ui.Cmds.new<Msg>()) }
+fn send(mut a: App, move m: Msg) { let _ = on(mut a, move m, ui.Cmds.new<Msg>()) }
+
+test "a confirmed selection is deleted folder by folder, leaves the list, and can be put back" {
+    provide { std.sys.MemFs, leech.Disk.Live, leech.Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("/w/app/target/debug")?
+        std.sys.write_text("/w/app/Cargo.toml", "")?
+        std.sys.Fs.make_dir_all("/w/web/node_modules/x")?
+        std.sys.write_text("/w/web/package.json", "")?
+        std.sys.Fs.make_dir_all("/h/.cargo")?
+        let s = scanner_at_w()
+        let a = scanned(mut s)
+        assert a.folders.len() == 2
+        assert a.projects.len() == 2
+        latch_all(mut a)
+        send(mut a, Msg.Ask)
+        assert a.sheet
+        // Return never confirms; the button, or Cmd+Return, does.
+        send(mut a, Msg.Enter)
+        assert !a.deleting
+        send(mut a, Msg.Ask)
+        send(mut a, Msg.Confirm)
+        assert a.deleting && !a.sheet
+        // As the window's loop does, frame by frame, from no round.
+        let r = no_round()
+        delete_some(mut a, mut r, s)
+        assert a.deleting && a.done == 1
+        delete_some(mut a, mut r, s)
+        assert !a.deleting && a.done == 2 && a.res_shown
+        assert a.folders.is_empty()
+        // Changed at an unknown time, so both went to the Trash, where they can come back from.
+        assert a.res.trashed.len() == 2 && a.res.deleted.is_empty() && a.res.skipped.is_empty()
+        assert !std.sys.Fs.exists("/w/app/target")?
+        put_back(mut a, s, 0)
+        assert a.folders.len() == 1 && a.res.trashed.len() == 1
+        assert std.sys.Fs.exists(a.folders[0].finding.path)?
+    }
+}
+
+test "a folder that changed since the scan is left alone, and stays in the list unselected" {
+    provide { std.sys.MemFs, leech.Disk.Live, leech.Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("/w/app/target")?
+        std.sys.write_text("/w/app/Cargo.toml", "")?
+        std.sys.Fs.make_dir_all("/h/.cargo")?
+        let s = scanner_at_w()
+        let a = scanned(mut s)
+        latch_all(mut a)
+        // Replaced by another folder of the same name after the scan.
+        std.sys.Fs.remove_tree("/w/app/target")?
+        std.sys.Fs.make_dir_all("/w/app/target")?
+        send(mut a, Msg.Ask)
+        send(mut a, Msg.Confirm)
+        let r = no_round()
+        while a.deleting { delete_some(mut a, mut r, s) }
+        assert a.res.skipped.len() == 1 && a.res.why[0] == "it was replaced since the scan"
+        assert a.folders.len() == 1 && !a.folders[0].latched
+        assert std.sys.Fs.exists("/w/app/target")?
+    }
+}
+
+/// A package cache, which asks twice, and a rebuild output, which asks once.
+fn risky_app(hold: bool) -> App {
+    let a = App.empty(hold)
+    let cache = leech.Finding { path: "/h/.cargo/registry", kind: leech.Kind.PackageCache, bytes: 5000000000, built: 1, risk: leech.Risk.Review, source: "" }
+    let target = leech.Finding { path: "/w/app/target", kind: leech.Kind.CargoTarget, bytes: 1000000000, built: 1, risk: leech.Risk.Safe, source: "" }
+    a.folders = [folder_of(cache, "/w", "/h", 10 * 86400000000000), folder_of(target, "/w", "/h", 10 * 86400000000000)]
+    a.projects = projects_of(a.folders.view_of())
+    a
+}
+
+test "on a Mac, what asks twice asks for Touch ID, and deletes only if the owner allows it" {
+    let a = risky_app(false)
+    assert a.folders[0].level == leech.Level.Cache && a.folders[0].project == "Package caches" && a.folders[0].head == "~/.cargo"
+    assert a.folders[1].level == leech.Level.Rebuild && a.folders[1].evidence == "Cargo.toml beside it"
+    latch_all(mut a)
+    send(mut a, Msg.Ask)
+    assert asks_twice(a)
+    send(mut a, Msg.Confirm)
+    assert a.auth && !a.deleting
+    assert asked(a) == ["ask"]
+    // While it asks, nothing else confirms, and Esc stops asking.
+    send(mut a, Msg.Confirm)
+    send(mut a, Msg.Esc)
+    assert !a.auth && !a.deleting && a.sheet
+    assert asked(a) == ["ask", "stop"]
+    a.effects = []
+    send(mut a, Msg.Confirm)
+    answered(mut a, false)
+    assert !a.deleting && a.sheet
+    send(mut a, Msg.Confirm)
+    answered(mut a, true)
+    assert a.deleting && !a.sheet && a.doing == 2
+}
+
+test "on Linux, what asks twice only puts the keyboard on the hold button" {
+    let a = risky_app(true)
+    latch_all(mut a)
+    send(mut a, Msg.Ask)
+    send(mut a, Msg.Confirm)
+    assert !a.auth && !a.deleting && a.on_go
+    assert a.effects.is_empty()
+    // Taking one out while holding lets go.
+    a.holding = true
+    a.held = 0.5
+    send(mut a, Msg.Drop(0))
+    assert !a.holding && a.held == 0.0
+}
+
+test "the selection can't change while deleting" {
+    let a = risky_app(false)
+    send(mut a, Msg.Latch(1))
+    send(mut a, Msg.Ask)
+    send(mut a, Msg.Confirm)
+    assert a.deleting
+    send(mut a, Msg.Latch(0))
+    send(mut a, Msg.Clear)
+    assert !a.folders[0].latched && a.folders[1].latched
+}
+
+/// Runs the hold for `secs` in 1/60 s frames, Space repeating every `every` seconds (0: never).
+fn hold_frames(mut a: App, secs: f32, every: f32) {
+    let next = 0.6
+    let end = a.t + secs
+    while a.t < end && !a.deleting {
+        a.t += 1.0 / 60.0
+        if every > 0.0 && a.t >= next {
+            space(mut a, Press.Repeat)
+            next = a.t + every
+        }
+        hold_for(mut a, 1.0 / 60.0)
+    }
+}
+
+/// The review of what asks twice, opened with the keyboard on the hold button.
+fn on_hold_button() -> App {
+    let a = risky_app(true)
+    a.keys_lift = false
+    latch_all(mut a)
+    send(mut a, Msg.Ask)
+    send(mut a, Msg.Confirm)
+    a
+}
+
+test "without key-up, a tap of Space starts a hold that lets go by itself" {
+    let a = on_hold_button()
+    space(mut a, Press.Down)
+    assert a.holding && a.key_hold
+    hold_frames(mut a, 3.0, 0.0)
+    assert !a.holding && !a.deleting && a.held == 0.0 && a.sheet
+}
+
+test "without key-up, Space held down and repeating deletes after 1.2 seconds, not before" {
+    let a = on_hold_button()
+    space(mut a, Press.Down)
+    hold_frames(mut a, 1.0, 0.033)
+    assert a.holding && !a.deleting
+    hold_frames(mut a, 0.5, 0.033)
+    assert a.deleting
+}
+
+test "a repeat alone never starts a hold, and key-up lets go where it is reported" {
+    let a = on_hold_button()
+    space(mut a, Press.Repeat)
+    assert !a.holding
+    a.keys_lift = true
+    space(mut a, Press.Down)
+    hold_frames(mut a, 0.5, 0.0)
+    assert a.holding && a.held > 0.3
+    space(mut a, Press.Up)
+    assert !a.holding && a.held == 0.0
+}

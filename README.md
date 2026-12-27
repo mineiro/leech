@@ -118,6 +118,24 @@ xcrun simctl runtime list -j > runtimes.json
 leech --tui ~/Code --sim runtimes.json
 ```
 
+## The app
+
+Leech is also a window: the same scan and the same rules, with the folders listed by project, a review of everything before it goes, and the leech in a jar filling with what it frees.
+
+- On a Mac it asks for Touch ID (or your password) every time it deletes, however you confirm. Trashed folders can be put back from the window, and each folder can be shown in the Finder.
+- On Linux, under Wayland, you confirm by pressing the button: what asks twice is held down for 1.2 seconds, with the pointer or with Space, and letting go cancels.
+
+`⌘A` (`Ctrl+A` on Linux) selects everything shown, `⌘⌫` reviews the selection, `⌘R` scans again and `⌘O` picks another folder. It scans the folder given to it, or else the first usual projects folder that exists, such as `~/Code`, `~/Developer` or `~/Projects`, or else your home folder.
+
+There's no release of the app yet. To build it, on a Mac:
+
+```sh
+app/app.sh          # build/Leech.app; --universal for Intel too
+open build/Leech.app
+```
+
+On Linux, `app/linux.sh` builds `build/leech-app-linux-ARCH.tar.gz`, which unpacks into `~/.local` or `/usr/local` with its desktop entry and icons.
+
 ## What it finds
 
 | Folder | Next to | Risk |
@@ -211,6 +229,7 @@ Age is the time since the newest file in the folder, or the folder itself, was m
 | `sim.blood` | simulator runtimes |
 | `tui.blood` | terminal loop |
 | `tui/` | state, layout, drawing and the leech |
+| `app/` | the app, a package of its own: window, review, native Touch ID and Finder (`app/native/`) |
 
 ## Develop
 
@@ -228,6 +247,8 @@ git config core.hooksPath .githooks
 | `scripts/package.sh` | builds a release archive in `build/`, such as `package.sh macos-arm64` |
 | `scripts/release.sh` | runs all of these, then pushes the version's tag |
 | `scripts/publish.sh` | points the Nix flake and the Homebrew formula at the new release |
+| `app/app.sh` | builds `build/Leech.app` on a Mac |
+| `app/linux.sh` | builds the app's archive on Linux |
 
 To release, raise the version in `package.blood` and `main.blood`, push, and run `scripts/release.sh`. GitHub then checks the tag again, builds it for each system and publishes the release. Once it is out, run `scripts/publish.sh`. GitHub also checks each push to `main` and each pull request on Linux; the audit runs only on your machine.
 

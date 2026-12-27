@@ -1,0 +1,54 @@
+/// What the system does for the window: Touch ID, the Finder, and finding the pictures.
+/// On Linux there is no Touch ID or Finder, and these say so.
+namespace gui
+
+pub extern service Native {
+    priv fn resources(mut out: [u8]) -> i64 = "leech_gui_resources";
+    priv fn auth_begin(reason: [u8]) -> i32 = "leech_gui_auth_begin";
+    priv fn auth_poll() -> i32 = "leech_gui_auth_poll";
+    priv fn auth_cancel() = "leech_gui_auth_cancel";
+    priv fn open_trash() -> i32 = "leech_gui_open_trash";
+    priv fn reveal(path: [u8]) -> i32 = "leech_gui_reveal";
+    priv fn reduce_motion() -> i32 = "leech_gui_reduce_motion";
+    priv fn choose_folder(mut out: [u8]) -> i64 = "leech_gui_choose_folder";
+}
+
+/// Where the app keeps its pictures: in Leech.app, in `share/leech` beside the program on
+/// Linux, or else the repository's `app/assets` when run from a checkout.
+pub fn resources() -> str needs { Native } {
+    let buf: Vec<u8> = Vec.filled(4096, 0u8)
+    let n = Native.resources(mut buf.items.slice_mut(0, 4096))
+    text_of(buf, n)
+}
+
+/// The folder the person picked in the system's panel, or nothing.
+pub fn choose_folder() -> str needs { Native } {
+    let buf: Vec<u8> = Vec.filled(4096, 0u8)
+    let n = Native.choose_folder(mut buf.items.slice_mut(0, 4096))
+    text_of(buf, n)
+}
+
+fn text_of(buf: Vec<u8>, n: i64) -> str {
+    if n <= 0 { return "" }
+    std.text.from_utf8_slice(buf.view_of()[0..n.to_u64()]) ?? ""
+}
+
+/// What came of asking for Touch ID.
+@derive(Copy, Eq)
+pub enum Auth { Idle, Waiting, Allowed, Refused }
+
+/// Asks for Touch ID, or the password, with `reason` finishing "Leech is trying to …".
+/// False if this computer can't ask.
+pub fn ask_owner(reason: str) -> bool needs { Native } { Native.auth_begin(std.bytes.of_str(reason).view_of()) == 1 }
+
+pub fn owner_answer() -> Auth needs { Native } {
+    match Native.auth_poll() { 1 => Auth.Waiting, 2 => Auth.Allowed, 3 => Auth.Refused, _ => Auth.Idle }
+}
+
+pub fn stop_asking() needs { Native } { Native.auth_cancel() }
+
+pub fn open_trash() -> bool needs { Native } { Native.open_trash() == 1 }
+
+pub fn reveal(path: str) -> bool needs { Native } { Native.reveal(std.bytes.of_str(path).view_of()) == 1 }
+
+pub fn wants_less_motion() -> bool needs { Native } { Native.reduce_motion() == 1 }

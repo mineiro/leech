@@ -1,0 +1,108 @@
+// What only macOS can do for Leech: Touch ID, the Finder, and the app's own resources.
+// Every function here returns at once; Touch ID answers later, through leech_gui_auth_poll.
+#import <AppKit/AppKit.h>
+#import <LocalAuthentication/LocalAuthentication.h>
+#include <stdatomic.h>
+#include <stdint.h>
+#include <string.h>
+
+// The same numbers as in native.blood.
+enum { IDLE = 0, WAITING = 1, ALLOWED = 2, REFUSED = 3 };
+
+static _Atomic int32_t answer = IDLE;
+// Which request an answer belongs to, so a late answer to a cancelled one is ignored.
+static _Atomic int64_t asked = 0;
+static LAContext *context;
+
+static int64_t copy_out(NSString *s, uint8_t *out, size_t cap) {
+    const char *utf8 = s.fileSystemRepresentation;
+    size_t n = strlen(utf8);
+    if (n > cap) return -1;
+    memcpy(out, utf8, n);
+    return (int64_t)n;
+}
+
+// Contents/Resources of Leech.app, or -1 outside an app bundle.
+int64_t leech_gui_resources(uint8_t *out, size_t cap) {
+    @autoreleasepool {
+        NSBundle *app = NSBundle.mainBundle;
+        if (![app.bundlePath hasSuffix:@".app"]) return -1;
+        return copy_out(app.resourcePath, out, cap);
+    }
+}
+
+// Asks for Touch ID, or the login password where there is none. Returns 1 if the Mac is
+// asking, or 0 if it can't ask at all.
+int32_t leech_gui_auth_begin(const uint8_t *reason, size_t len) {
+    @autoreleasepool {
+        [context invalidate];
+        context = [LAContext new];
+        NSError *error;
+        if (![context canEvaluatePolicy:LAPolicyDeviceOwnerAuthentication error:&error]) {
+            context = nil;
+            return 0;
+        }
+        NSString *why = [[NSString alloc] initWithBytes:reason length:len encoding:NSUTF8StringEncoding];
+        int64_t mine = atomic_fetch_add(&asked, 1) + 1;
+        atomic_store(&answer, WAITING);
+        [context evaluatePolicy:LAPolicyDeviceOwnerAuthentication localizedReason:why ?: @"delete folders"
+                          reply:^(BOOL fine, NSError *_) {
+            if (atomic_load(&asked) == mine) atomic_store(&answer, fine ? ALLOWED : REFUSED);
+        }];
+        return 1;
+    }
+}
+
+// What came of the last request since the last look: an answer is given once.
+int32_t leech_gui_auth_poll(void) {
+    int32_t now = atomic_load(&answer);
+    if (now == ALLOWED || now == REFUSED) atomic_store(&answer, IDLE);
+    return now;
+}
+
+void leech_gui_auth_cancel(void) {
+    @autoreleasepool {
+        atomic_fetch_add(&asked, 1);
+        atomic_store(&answer, IDLE);
+        [context invalidate];
+        context = nil;
+    }
+}
+
+int32_t leech_gui_open_trash(void) {
+    @autoreleasepool {
+        NSURL *trash = [NSFileManager.defaultManager URLForDirectory:NSTrashDirectory inDomain:NSUserDomainMask
+                                                   appropriateForURL:nil create:NO error:nil];
+        if (trash == nil) trash = [NSURL fileURLWithPath:[@"~/.Trash" stringByExpandingTildeInPath]];
+        return [NSWorkspace.sharedWorkspace openURL:trash] ? 1 : 0;
+    }
+}
+
+// Shows `path` selected in a Finder window.
+int32_t leech_gui_reveal(const uint8_t *path, size_t len) {
+    @autoreleasepool {
+        NSString *p = [[NSString alloc] initWithBytes:path length:len encoding:NSUTF8StringEncoding];
+        if (p == nil) return 0;
+        [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[[NSURL fileURLWithPath:p]]];
+        return 1;
+    }
+}
+
+int32_t leech_gui_reduce_motion(void) {
+    return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ? 1 : 0;
+}
+
+// Asks for a folder to scan, in the system's own panel. Returns its path's length, or -1 if
+// none was chosen.
+int64_t leech_gui_choose_folder(uint8_t *out, size_t cap) {
+    @autoreleasepool {
+        NSOpenPanel *panel = [NSOpenPanel openPanel];
+        panel.canChooseFiles = NO;
+        panel.canChooseDirectories = YES;
+        panel.allowsMultipleSelection = NO;
+        panel.prompt = @"Scan";
+        panel.message = @"Choose a folder to look for build folders in.";
+        if ([panel runModal] != NSModalResponseOK || panel.URL == nil) return -1;
+        return copy_out(panel.URL.path, out, cap);
+    }
+}

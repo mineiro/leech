@@ -1,0 +1,27 @@
+// Leech, the app: a window over the leech command's scan and deletion. Everything that
+// reads or changes folders is the `leech` package's; this one draws, and asks the system
+// for Touch ID and the Finder.
+Package {
+    name: "leech_app"
+    version: "0.1.9"
+    entry: "gui.main"
+    // `.Fs` reads the app's pictures, and is what leech's `Disk.Live` and `Reaper.Live`
+    // need. No `.Process` or `.Net`.
+    caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio, .Tty]
+    deps: [
+        Dep { name: "leech", source: .Path { path: ".." }, caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio, .Tty] }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "image", source: .Blood }
+    ]
+    ffi: Ffi {
+        symbols: ["leech_gui_*"]
+        macos: Link {
+            c_sources: ["native/mac.m"]
+            c_flags: ["-fobjc-arc"]
+            frameworks: ["AppKit", "LocalAuthentication"]
+        }
+        linux: Link { c_sources: ["native/linux.c"] }
+    }
+}

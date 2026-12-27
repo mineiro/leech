@@ -1,0 +1,577 @@
+/// The window's state, and what each click and key does to it. Nothing here touches the
+/// disk or the system: it asks the loop in `main.blood`, through `effects`.
+namespace gui
+
+pub enum Msg { Latch(u64), LatchProject(u64), Ask, Keep, Confirm, HoldStart, HoldEnd, Pick(u64), Filter(u64), Search(str), Sort(u64), Fold(u64), LatchShown, Clear, Drop(u64), DropRisky(u64), DropProject(u64, u64), ReviewFold(u64, u64), Undo, Focus(u64), Fold1(bool), DropFocused, Enter, Tab, Esc, ShowAll, DropBunch(u64, u64, u64), BunchFold(u64, u64, u64), ResultDetails, ResultClose, OpenTrash, PutBack(u64), Rescan, Suggest, Reveal(u64), Choose }
+
+/// What the window asks of the loop, which can reach the system and the disk.
+pub enum Effect {
+    /// Ask for Touch ID, or the password, saying why.
+    AskOwner(str),
+    StopAsking,
+    OpenTrash,
+    PutBack(u64),
+    Reveal(str),
+    Rescan,
+    /// Let the person pick another folder to scan.
+    Choose,
+}
+
+pub struct App {
+    pub folders: Vec<Folder>,
+    pub projects: Vec<Project>,
+    /// The scanned folder as shown, such as `~/Code`.
+    pub root_shown: str,
+    /// Scanning: the folder being read, and how many found so far. Then when it finished.
+    pub scanning: bool,
+    pub scan_at: str,
+    pub scan_found: u64,
+    pub scanned_at: f32,
+    /// Folders the scan left out: git tracks files in them, they are protected, or synced.
+    pub left_out: u64,
+    /// Deleting, one folder at a time: how many are done, of how many.
+    pub deleting: bool,
+    pub done: u64,
+    pub doing: u64,
+    pub effects: Vec<Effect>,
+    /// Seconds since start, for the creature.
+    pub t: f32,
+    /// The creature: idle loop, the swallow after deleting, the recoil at a risky pick,
+    /// and a still for after a big meal.
+    pub frames: Vec<ui.ImageId>,
+    pub gulp: Vec<ui.ImageId>,
+    pub flinch: Vec<ui.ImageId>,
+    pub sated: ui.ImageId,
+    /// Looking towards 7 columns by 5 rows of directions, column first, and blinking.
+    pub gaze: Vec<ui.ImageId>,
+    pub blink: ui.ImageId,
+    pub flinch_at: f32,
+    /// The pointer, eased so the creature turns rather than snaps, and how much it is
+    /// paying attention: 1 while the pointer moves, fading to 0 when it rests.
+    pub px: f32,
+    pub py: f32,
+    pub eased_x: f32,
+    pub eased_y: f32,
+    pub moved_at: f32,
+    pub attention: f32,
+    /// When something was last picked, for an eager hop.
+    pub hop_at: f32,
+    pub sheet: bool,
+    /// Hold to confirm instead of Touch ID: on Linux, or on a Mac that can't ask.
+    pub linux: bool,
+    pub holding: bool,
+    pub held: f32,
+    /// A hold by Space rather than the pointer. Where the system doesn't say when a key is let
+    /// go (Wayland, through pkg/ui), such a hold lasts only while Space keeps repeating: when
+    /// Space was last seen, whether it has repeated yet, and whether key-up is reported at all.
+    pub key_hold: bool,
+    pub key_seen: f32,
+    pub key_repeated: bool,
+    pub keys_lift: bool,
+    /// What was "deleted", and when, for the creature's gulp.
+    pub fed_mb: u64,
+    pub fed_at: f32,
+    pub picked: u64,
+    pub note: str,
+    /// Which group the ledger shows: 0 all, then each level.
+    pub filter: u64,
+    /// D: what the search field holds, the order (0 size, 1 age, 2 path), folded projects,
+    /// and the last folder clicked plus one, for its detail.
+    pub search: str,
+    pub sort: u64,
+    pub closed: Vec<str>,
+    /// D's rendered jar: back, blood base, blood column, bubble, ash base, ash column, blood
+    /// surface, ash surface, stopper, front. And its levels in sprite pixels, sprung.
+    /// The review: groups opened by hand ("section:project"), and what the last drop removed.
+    pub rv_open: Vec<str>,
+    /// When the review opened, for its slide in.
+    pub sheet_at: f32,
+    /// Where the keyboard is in the review: 0 on Keep them, else that entry of
+    /// `review_order` plus one.
+    pub rv_pos: u64,
+    /// The keyboard is on the confirm button rather than Keep them (with `rv_pos` 0).
+    pub on_go: bool,
+    /// Every folder deleted for good is listed, not just the first few.
+    pub rv_all: bool,
+    /// The system's Touch ID prompt is up.
+    pub auth: bool,
+    /// Each exclusion in the review, for Undo, newest last, and what the last change did.
+    pub dropped: Vec<Vec<u64>>,
+    pub rv_note: str,
+    /// What the last deletion did, shown above the list until closed.
+    pub res: Outcome,
+    pub res_shown: bool,
+    pub res_details: bool,
+    /// The system asks for less motion: the creature holds still, the jar's levels snap, and
+    /// the review appears without sliding.
+    pub reduced: bool,
+    pub jar: Vec<ui.ImageId>,
+    pub jar_b: f32,
+    pub jar_t: f32,
+    pub jar_bv: f32,
+    pub jar_tv: f32,
+}
+
+/// A window with nothing in it yet, confirming by holding if `hold`, without pictures.
+pub fn App.empty(hold: bool) -> App {
+    App {
+        folders: [], projects: [], root_shown: "", scanning: false, scan_at: "", scan_found: 0, scanned_at: -10.0, left_out: 0,
+        deleting: false, done: 0, doing: 0, effects: [],
+        t: 0.0, frames: [], gulp: [], flinch: [], sated: ui.ImageId.none(), gaze: [], blink: ui.ImageId.none(),
+        flinch_at: -10.0, px: 590.0, py: 380.0, eased_x: 590.0, eased_y: 380.0, moved_at: -10.0, attention: 0.0, hop_at: -10.0, sheet: false,
+        linux: hold,
+        holding: false, held: 0.0, key_hold: false, key_seen: 0.0, key_repeated: false, keys_lift: std.os.macos(), fed_mb: 0, fed_at: -10.0, picked: 0, note: "", filter: 0, search: "", sort: 0, closed: [], rv_open: [], sheet_at: -10.0, rv_pos: 0, on_go: false, rv_all: false, auth: false, dropped: [], rv_note: "", res: no_outcome(), res_shown: false, res_details: false,
+        reduced: false, jar: [], jar_b: 0.0, jar_t: 0.0, jar_bv: 0.0, jar_tv: 0.0,
+    }
+}
+
+pub fn App.latched_mb(a: App) -> u64 {
+    let n: u64 = 0
+    for f in a.folders { if f.latched { n += f.mb } }
+    n
+}
+
+pub fn App.latched(a: App) -> u64 {
+    let n: u64 = 0
+    for f in a.folders { if f.latched { n += 1 } }
+    n
+}
+
+pub fn App.total_mb(a: App) -> u64 {
+    let n: u64 = 0
+    for f in a.folders { n += f.mb }
+    n
+}
+
+/// Whether the creature is in the middle of a swallow, a recoil or its rest after a meal,
+/// which looking at the pointer doesn't interrupt.
+pub fn App.busy(a: App) -> bool {
+    let fed = a.t - a.fed_at
+    if fed >= 0.0 && (fed * 15.0).to_u64() < a.gulp.len() { return true }
+    if fed >= 0.0 && a.fed_mb >= 1000 && fed < 8.0 { return true }
+    let flinched = a.t - a.flinch_at
+    flinched >= 0.0 && (flinched * 16.0).to_u64() < a.flinch.len()
+}
+
+/// The creature's frame for now: a swallow just after deleting, a recoil just after a
+/// risky pick, sated for a while after a big meal, and otherwise its idle loop.
+pub fn App.frame(a: App) -> ui.ImageId {
+    let fed = a.t - a.fed_at
+    if a.reduced {
+        // A state, not a motion: sated for a while after a big meal, otherwise still.
+        if fed >= 0.0 && fed < 8.0 && a.fed_mb >= 1000 && !a.sated.is_none() { return a.sated }
+        return if a.frames.is_empty() { ui.ImageId.none() } else { a.frames[0] }
+    }
+    if fed >= 0.0 && !a.gulp.is_empty() {
+        let k = (fed * 15.0).to_u64()
+        if k < a.gulp.len() { return a.gulp[k] }
+        if a.fed_mb >= 1000 && fed < 8.0 { return a.sated }
+    }
+    let flinched = a.t - a.flinch_at
+    if flinched >= 0.0 && !a.flinch.is_empty() {
+        let k = (flinched * 16.0).to_u64()
+        if k < a.flinch.len() { return a.flinch[k] }
+    }
+    if a.frames.is_empty() { return ui.ImageId.none() }
+    a.frames[(a.t * 24.0).to_u64() % a.frames.len()]
+}
+
+/// Whether picking `f` should make it recoil: it may hold work, or needs a download.
+fn risky(f: Folder) -> bool { f.level == leech.Level.Precious || f.level == leech.Level.Cache }
+
+/// Whether `m` changes which folders are selected, which waits while deleting.
+fn selects(m: Msg) -> bool {
+    match m {
+        Msg.Latch(_) | Msg.LatchProject(_) | Msg.LatchShown | Msg.Clear | Msg.Suggest | Msg.Ask => true,
+        _ => false,
+    }
+}
+
+pub fn on(mut a: App, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if (a.deleting || a.scanning) && selects(m) { return move cmds }
+    match m {
+        Msg.Latch(i) => {
+            a.picked = i + 1
+            a.folders[i].latched = !a.folders[i].latched
+            if a.folders[i].latched { a.hop_at = a.t }
+            if a.folders[i].latched && risky(a.folders[i]) { a.flinch_at = a.t }
+        },
+        Msg.LatchProject(p) => {
+            // D only touches what its filter and search show.
+            let these: Vec<u64> = []
+            for i in a.projects[p].folders {
+                if passes_d(a.folders[i], a.filter, a.search) { these.push(i) }
+            }
+            let all = true
+            for i in these { if !a.folders[i].latched { all = false } }
+            if !all { a.hop_at = a.t }
+            for i in these {
+                a.folders[i].latched = !all
+                if !all && risky(a.folders[i]) { a.flinch_at = a.t }
+            }
+        },
+        Msg.Pick(i) => a.picked = i,
+        Msg.Search(s) => a.search = s,
+        Msg.Sort(k) => a.sort = k,
+        Msg.Fold(p) => {
+            let name = a.projects[p].name.clone()
+            if a.closed.contains(name) { a.closed.retain { n => n != name } } else { a.closed.push(name) }
+        },
+        // The suggested selection; it still goes through the review.
+        Msg.Suggest => {
+            for i in 0..a.folders.len() { if suggested(a.folders[i]) { a.folders[i].latched = true } }
+            a.hop_at = a.t
+        },
+        Msg.LatchShown => {
+            let risky_any = false
+            for i in 0..a.folders.len() {
+                if passes_d(a.folders[i], a.filter, a.search) && !a.folders[i].latched {
+                    a.folders[i].latched = true
+                    if risky(a.folders[i]) { risky_any = true }
+                }
+            }
+            a.hop_at = a.t
+            if risky_any { a.flinch_at = a.t }
+        },
+        Msg.Clear => for i in 0..a.folders.len() { a.folders[i].latched = false },
+        // Dropped from the review: it stays, and the review closes when nothing is left.
+        Msg.Drop(i) => drop_these(mut a, [i]),
+        Msg.DropRisky(section) => {
+            let these: Vec<u64> = []
+            for i in 0..a.folders.len() {
+                let f = a.folders[i]
+                if f.latched && (if frees_now(f) { 0u64 } else { 1u64 }) == section && (asks_twice_for(f) || f.days == 0) { these.push(i) }
+            }
+            drop_these(mut a, these)
+        },
+        Msg.DropProject(section, p) => {
+            let these: Vec<u64> = []
+            for i in a.projects[p].folders {
+                let f = a.folders[i]
+                if f.latched && (if frees_now(f) { 0u64 } else { 1u64 }) == section && !(asks_twice_for(f) || f.days == 0) { these.push(i) }
+            }
+            drop_these(mut a, these)
+        },
+        Msg.ReviewFold(section, p) => {
+            let key = "$section:${a.projects[p].name}"
+            if a.rv_open.contains(key) { a.rv_open.retain { k => k != key } } else { a.rv_open.push(key) }
+        },
+        // Up and down: 0 is Keep them, below the list; Up from it goes to the last entry.
+        Msg.Focus(down) => {
+            settle(mut a)
+            a.on_go = false
+            let n = review_order(a).len()
+            if n > 0 {
+                a.rv_pos = if down == 1 {
+                    if a.rv_pos >= n { 0 } else { a.rv_pos + 1 }
+                } else if a.rv_pos == 0 { n } else { a.rv_pos - 1 }
+            }
+        },
+        Msg.Fold1(open) => match focused(a) {
+            .Some(code) => if code >= BUNCH {
+                let (section, p, lvl) = bunch_parts(code)
+                if bunch_open(a, section, p, lvl) != open { toggle_bunch(mut a, section, p, lvl) }
+            } else if is_head(code) {
+                let section = (code - GROUP) / 100000
+                let p = (code - GROUP) % 100000
+                let key = "$section:${a.projects[p].name}"
+                let is_open = a.latched() <= 18 || a.rv_open.contains(key)
+                if open && !is_open { a.rv_open.push(key.clone()) }
+                if !open && is_open && a.latched() > 18 { a.rv_open.retain { k => k != key } }
+            },
+            .None => {},
+        },
+        Msg.DropFocused => match focused(a) {
+            .Some(code) => {
+                if code >= BUNCH {
+                    let (section, p, lvl) = bunch_parts(code)
+                    let these = bunch_rows(a, section, p, lvl)
+                    drop_these(mut a, these)
+                } else if is_head(code) {
+                    let section = (code - GROUP) / 100000
+                    let p = (code - GROUP) % 100000
+                    let these: Vec<u64> = []
+                    for i in a.projects[p].folders {
+                        let f = a.folders[i]
+                        if f.latched && (if frees_now(f) { 0u64 } else { 1u64 }) == section && !(asks_twice_for(f) || f.days == 0) { these.push(i) }
+                    }
+                    drop_these(mut a, these)
+                } else if code < GROUP { drop_these(mut a, [code]) }
+                let n = review_order(a).len()
+                if a.rv_pos > n { a.rv_pos = n }
+            },
+            .None => {},
+        },
+        // Return keeps them when on Keep them, and folds or unfolds a project header.
+        Msg.Enter => match focused(a) {
+            // Return never confirms, even on the confirm button.
+            .None => if !a.on_go { close_review(mut a) },
+            .Some(code) => if code >= BUNCH {
+                let (section, p, lvl) = bunch_parts(code)
+                toggle_bunch(mut a, section, p, lvl)
+            } else if code >= MORE { a.rv_all = true } else if is_head(code) {
+                let section = (code - GROUP) / 100000
+                let p = (code - GROUP) % 100000
+                let key = "$section:${a.projects[p].name}"
+                if a.rv_open.contains(key) { a.rv_open.retain { k => k != key } } else { a.rv_open.push(key) }
+            },
+        },
+        Msg.Undo => if !a.dropped.is_empty() {
+            settle(mut a)
+            let before = asks_twice(a)
+            let last = a.dropped.len() - 1
+            let back = a.dropped[last].clone()
+            a.dropped.truncate(last)
+            for i in back { a.folders[i].latched = true }
+            after_change(mut a, before, "Put back ${back.len()}")
+        },
+        Msg.DropBunch(section, p, lvl) => {
+            let these = bunch_rows(a, section, p, lvl)
+            drop_these(mut a, these)
+        },
+        Msg.BunchFold(section, p, lvl) => toggle_bunch(mut a, section, p, lvl),
+        // Tab: from a row to Keep them, then between Keep them and the confirm button.
+        Msg.Tab => {
+            settle(mut a)
+            if a.rv_pos == 0 { a.on_go = !a.on_go } else {
+                a.rv_pos = 0
+                a.on_go = false
+            }
+        },
+        Msg.ShowAll => a.rv_all = true,
+        Msg.ResultDetails => a.res_details = !a.res_details,
+        Msg.ResultClose => {
+            a.res_shown = false
+            a.res_details = false
+        },
+        Msg.OpenTrash => a.effects.push(Effect.OpenTrash),
+        Msg.Rescan => if !a.deleting && !a.sheet { a.effects.push(Effect.Rescan) },
+        Msg.Choose => if !a.deleting && !a.sheet { a.effects.push(Effect.Choose) },
+        Msg.Reveal(i) => if i < a.folders.len() { a.effects.push(Effect.Reveal(a.folders[i].finding.path.clone())) },
+        Msg.PutBack(k) => if k < a.res.trashed.len() { a.effects.push(Effect.PutBack(k)) },
+        Msg.Esc => if a.auth { settle(mut a) } else { close_review(mut a) },
+        Msg.Filter(k) => a.filter = k,
+        Msg.Ask => if a.latched() > 0 && !a.deleting && !a.scanning {
+            a.sheet = true
+            a.sheet_at = a.t
+            a.rv_pos = 0
+            a.on_go = false
+            a.auth = false
+            a.rv_all = false
+            // It recoils, once the review has slid in, if anything risky is going.
+            for f in a.folders { if f.latched && asks_twice_for(f) { a.flinch_at = a.t + 0.2 } }
+            a.dropped = []
+            a.rv_note = ""
+            a.rv_open = []
+        },
+        Msg.Keep => close_review(mut a),
+        Msg.HoldStart => {
+            a.holding = true
+            a.key_hold = false
+        },
+        Msg.HoldEnd => {
+            a.holding = false
+            if a.held < 1.0 { a.held = 0.0 }
+        },
+        Msg.Confirm => confirm(mut a),
+    }
+    move cmds
+}
+
+/// Takes `these` out of the selection from the review, remembering them for Undo. The review
+/// stays open even when it empties, so Undo can still bring them back.
+fn drop_these(mut a: App, these: [u64]) {
+    if these.is_empty() { return }
+    settle(mut a)
+    let before = asks_twice(a)
+    let kept: Vec<u64> = []
+    for i in these {
+        a.folders[i].latched = false
+        kept.push(i)
+    }
+    let n = kept.len()
+    a.dropped.push(move kept)
+    after_change(mut a, before, "Excluded $n")
+}
+
+/// Says what the selection does after a change, and brings the keyboard back to Keep them
+/// when the way to confirm changed under it.
+fn after_change(mut a: App, before: bool, what: str) {
+    a.rv_note = "${what}: ${consequence(a)}."
+    if asks_twice(a) != before || a.latched() == 0 {
+        a.rv_pos = 0
+        a.on_go = false
+    }
+    let n = review_order(a).len()
+    if a.rv_pos > n { a.rv_pos = n }
+}
+
+fn toggle_bunch(mut a: App, section: u64, p: u64, lvl: u64) {
+    let key = bunch_key(a, section, p, lvl)
+    if a.rv_open.contains(key) { a.rv_open.retain { k => k != key } } else { a.rv_open.push(key) }
+}
+
+/// The one way to confirm, whatever was pressed: a click, Cmd+Return or Ctrl+Enter, or
+/// Space on the confirm button. When the selection asks twice, it never deletes directly:
+/// on macOS it asks for Touch ID, and on Linux only a completed hold deletes, so this just
+/// puts the keyboard on the hold button.
+pub fn confirm(mut a: App) {
+    if !a.sheet || a.latched() == 0 || a.auth || a.deleting { return }
+    if !asks_twice(a) { return feed(mut a) }
+    if a.linux {
+        a.rv_pos = 0
+        a.on_go = true
+    } else {
+        a.auth = true
+        a.effects.push(Effect.AskOwner(auth_reason(a)))
+    }
+}
+
+/// What the owner answered: deleting goes ahead only if the prompt is still the one asked.
+pub fn answered(mut a: App, allowed: bool) {
+    if !a.auth { return }
+    a.auth = false
+    if allowed && a.sheet && a.latched() > 0 { feed(mut a) }
+}
+
+/// Lets go of a hold in progress and of a pending Touch ID prompt.
+pub fn settle(mut a: App) {
+    a.holding = false
+    a.key_hold = false
+    a.held = 0.0
+    if a.auth {
+        a.auth = false
+        a.effects.push(Effect.StopAsking)
+    }
+}
+
+fn close_review(mut a: App) {
+    settle(mut a)
+    a.sheet = false
+    a.on_go = false
+}
+
+/// What Space did: went down, repeated while down, or (where the system says so) went up.
+@derive(Copy)
+pub enum Press { Down, Repeat, Up }
+
+/// Space did `p`.
+pub fn space(mut a: App, p: Press) {
+    if p is .Up {
+        if a.holding && a.key_hold { let_go(mut a) }
+        return
+    }
+    if p is .Repeat {
+        // Only keeps a hold alive; it never starts or confirms anything.
+        if a.holding && a.key_hold {
+            a.key_seen = a.t
+            a.key_repeated = true
+        }
+        return
+    }
+    space_down(mut a)
+    if a.holding {
+        a.key_hold = true
+        a.key_seen = a.t
+        a.key_repeated = false
+    }
+}
+
+/// Lets go of a hold short of the end.
+fn let_go(mut a: App) {
+    a.holding = false
+    a.key_hold = false
+    if a.held < 1.0 { a.held = 0.0 }
+}
+
+/// A hold goes on for `dt` seconds more, and deletes once held 1.2 seconds. Without key-up,
+/// a Space hold lets go once Space stops repeating: the first repeat comes after the system's
+/// delay (0.5 s on GNOME, 0.6 s on Hyprland and KDE), the next ones every few hundredths.
+pub fn hold_for(mut a: App, dt: f32) {
+    if !a.holding || !a.sheet { return }
+    if a.key_hold && !a.keys_lift && a.t - a.key_seen > (if a.key_repeated { 0.2 } else { 0.8 }) {
+        let_go(mut a)
+        return
+    }
+    a.held = std.f32.min(a.held + dt / 1.2, 1.0)
+    if a.held >= 1.0 { feed(mut a) }
+}
+
+/// Space presses the button the keyboard is on: Keep them by default. On the confirm button
+/// it confirms, or starts the hold where one is needed.
+fn space_down(mut a: App) {
+    if a.auth { return }
+    if a.on_go {
+        if a.linux && asks_twice(a) { a.holding = true } else { confirm(mut a) }
+    } else if a.rv_pos == 0 {
+        close_review(mut a)
+    }
+}
+
+/// Confirmed: the loop deletes the selection, one folder at a time, while the window shows
+/// how far it is.
+pub fn feed(mut a: App) {
+    a.sheet = false
+    a.holding = false
+    a.held = 0.0
+    a.auth = false
+    a.deleting = true
+    a.done = 0
+    a.doing = a.latched()
+    a.res_shown = false
+}
+
+/// What deleting did, once it is done: those deleted and trashed leave the list, the
+/// skipped stay, no longer selected, and the creature swallows what it got.
+pub fn fed(mut a: App, move o: Outcome) {
+    let left: Vec<Folder> = []
+    for f in a.folders {
+        if f.latched { continue }
+        left.push(f.clone())
+    }
+    for f in o.skipped { left.push(f.clone()) }
+    left.sort_by { x, y => y.mb.cmp(x.mb) }
+    a.fed_mb = o.freed_mb + o.trash_mb
+    a.fed_at = a.t
+    a.res = move o
+    a.res_shown = true
+    a.res_details = false
+    a.folders = move left
+    a.projects = projects_of(a.folders.view_of())
+    a.deleting = false
+    a.picked = 0
+}
+
+/// The command key. pkg/ui reports it as `cmd`: Cmd on a Mac, Ctrl on Linux.
+fn command() -> ui.Mods { ui.Mods { cmd: true } }
+
+pub fn draw(a: App, mut v: ui.View<Msg>) {
+    v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.Esc)
+    // As in the Finder: Cmd+A selects all shown, Cmd+Delete asks to delete the selection.
+    if !a.sheet {
+        v.key(ui.KeyIn.Char('a'), command(), Msg.LatchShown)
+        v.key(ui.KeyIn.Backspace, command(), Msg.Ask)
+        v.key(ui.KeyIn.Char('r'), command(), Msg.Rescan)
+        if std.os.macos() { v.key(ui.KeyIn.Char('o'), command(), Msg.Choose) }
+    }
+    // In the review, Cmd+Return (Ctrl+Enter on Linux) goes through the same confirmation as
+    // the button. While the Touch ID prompt is up, it has the keyboard.
+    if a.sheet && !a.auth {
+        v.key(ui.KeyIn.Enter, command(), Msg.Confirm)
+        v.key(ui.KeyIn.Tab, ui.Mods {}, Msg.Tab)
+        v.key(ui.KeyIn.Tab, ui.Mods { shift: true }, Msg.Tab)
+        v.key(ui.KeyIn.Down, ui.Mods {}, Msg.Focus(1))
+        v.key(ui.KeyIn.Up, ui.Mods {}, Msg.Focus(0))
+        v.key(ui.KeyIn.Right, ui.Mods {}, Msg.Fold1(true))
+        v.key(ui.KeyIn.Left, ui.Mods {}, Msg.Fold1(false))
+        v.key(ui.KeyIn.Backspace, ui.Mods {}, Msg.DropFocused)
+        v.key(ui.KeyIn.Delete, ui.Mods {}, Msg.DropFocused)
+        v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.Enter)
+    }
+    if a.sheet && !a.dropped.is_empty() { v.key(ui.KeyIn.Char('z'), command(), Msg.Undo) }
+    let root = v.style(ui.Style { bg: .Some(ink(PAPER)) })
+    v.stack("root", ui.Box { h: .Fill, style: root }) { mut v =>
+        // The review takes the whole window.
+        if a.sheet { review(a, mut v) } else { ledger_d(a, mut v) }
+    }
+}

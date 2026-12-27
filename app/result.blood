@@ -1,0 +1,125 @@
+/// What deleting did, above the list until closed.
+namespace gui
+
+/// What one round of deleting did: what was deleted for good, what went to the Trash, and
+/// what was skipped, with why.
+pub struct Outcome {
+    pub deleted: Vec<Folder>,
+    pub trashed: Vec<Folder>,
+    /// Where each of `trashed` is in the Trash, for Put Back.
+    pub dest: Vec<str>,
+    pub skipped: Vec<Folder>,
+    pub why: Vec<str>,
+    pub freed_mb: u64,
+    pub trash_mb: u64,
+}
+
+pub fn no_outcome() -> Outcome { Outcome { deleted: [], trashed: [], dest: [], skipped: [], why: [], freed_mb: 0, trash_mb: 0 } }
+
+fn plural(n: u64, one: str, many: str) -> str { if n == 1 { "$n $one" } else { "$n $many" } }
+
+/// The banner's first line, saying plainly what happened.
+pub fn outcome_title(o: Outcome) -> str {
+    let d = o.deleted.len()
+    let t = o.trashed.len()
+    if d + t == 0 { return "Nothing was deleted." }
+    if t == 0 { return "Deleted ${plural(d, "folder", "folders")} for good." }
+    if d == 0 { return "Moved ${plural(t, "folder", "folders")} to the Trash." }
+    "Deleted ${plural(d, "folder", "folders")} for good and moved $t to the Trash."
+}
+
+pub fn outcome_detail(o: Outcome) -> str {
+    let parts: Vec<str> = []
+    if o.deleted.len() > 0 { parts.push("${size_text(o.freed_mb)} freed now") }
+    if o.trashed.len() > 0 { parts.push("${size_text(o.trash_mb)} frees when you empty the Trash") }
+    if o.skipped.len() > 0 { parts.push("${plural(o.skipped.len(), "folder", "folders")} left alone: ${if o.skipped.len() == 1 { o.why[0].clone() } else { "see the details" }}") }
+    let out = ""
+    for k in 0..parts.len() {
+        if k > 0 { out.push(" · ") }
+        out.push(parts[k])
+    }
+    out
+}
+
+/// A system-style push button, as in a macOS banner.
+fn banner_button(mut v: ui.View<Msg>, key: str, label: str, move m: Msg) {
+    let s = v.style(ui.Style { radius: 6.0, pad: ui.Insets.xy(10.0, 4.0), bg: .Some(ink(0x34312e)), hover_bg: .Some(ink(0x403c38)), border: .Some(ink(0x4a4540)), border_w: 0.5 })
+    v.row(key, ui.Box { w: .Hug, style: s }) { mut v =>
+        v.on_click(move m)
+        txt(mut v, "t", label, CREAM, 12.0, 1)
+    }
+}
+
+/// The result of the last deletion, above the list, until closed.
+pub fn outcome_banner(a: App, mut v: ui.View<Msg>) {
+    let o = a.res.clone()
+    let warn = o.skipped.len() > 0
+    let card = v.style(ui.Style { radius: 10.0, bg: .Some(ink(0x1d1b19)), border: .Some(ink(if warn { 0x5c4a24 } else { 0x3a3632 })), border_w: 1.0, pad: ui.Insets.xy(12.0, 10.0) })
+    v.col("outcome", ui.Box { gap: 8.0, style: card }) { mut v =>
+        v.row("head", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            // A filled circle with a check, or a warning when something was skipped.
+            let dot = v.style(ui.Style { radius: 10.0, bg: .Some(ink(if warn { AMBER } else { 0x5f9e6e })) })
+            v.col("mark", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: dot }) { mut v =>
+                txt(mut v, "g", if warn { "!" } else { "✓" }, if warn { 0x1a1408 } else { 0xffffff }, 12.0, 3)
+            }
+            v.col("t", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                txt(mut v, "a", outcome_title(o), CREAM, 13.0, 2)
+                txt(mut v, "b", outcome_detail(o), 0xbdb7ae, 12.0, 0)
+            }
+            banner_button(mut v, "more", if a.res_details { "Hide Details" } else { "Show Details" }, Msg.ResultDetails)
+            if o.trashed.len() > 0 && !a.linux { banner_button(mut v, "trash", "Open Trash", Msg.OpenTrash) }
+            let x = v.style(ui.Style { radius: 10.0, pad: ui.Insets.xy(6.0, 2.0), color: .Some(ink(MUTE)), hover_color: .Some(ink(CREAM)), hover_bg: .Some(ink(LINE)), font: font(13.0, 1) })
+            v.text("close", "×", x)
+            v.on_click(Msg.ResultClose)
+        }
+        if a.res_details {
+            v.scroll("list", ui.Box { h: .Fixed(std.f32.min(220.0, 24.0 * (o.deleted.len() + o.trashed.len() + o.skipped.len() + 3).to_f32())), gap: 2.0 }) { mut v =>
+                if o.skipped.len() > 0 {
+                    txt(mut v, "sh", "Left alone · still here", AMBER, 11.0, 2)
+                    for k in 0..o.skipped.len() {
+                        let f = o.skipped[k].clone()
+                        v.row_ix(k, ui.Box { gap: 10.0, align: .Center, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
+                            short_path(mut v, f, CREAM, 64)
+                            txt(mut v, "w", o.why[k], 0xbdb7ae, 12.0, 0)
+                        }
+                    }
+                }
+                if o.deleted.len() > 0 {
+                    txt(mut v, "dh", "Deleted for good · rebuild to get them back", 0xbdb7ae, 11.0, 2)
+                    for k in 0..o.deleted.len() {
+                        let f = o.deleted[k].clone()
+                        v.row_ix(10000 + k, ui.Box { gap: 10.0, align: .Center, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
+                            short_path(mut v, f, 0xbdb7ae, 56)
+                            txt(mut v, "r", restore_cmd(f), MUTE, 12.0, 0)
+                            txt(mut v, "s", size_text(f.mb), 0xbdb7ae, 12.0, 6)
+                        }
+                    }
+                }
+                if o.trashed.len() > 0 {
+                    txt(mut v, "th", "In the Trash · put back until you empty it", 0xbdb7ae, 11.0, 2)
+                    for k in 0..o.trashed.len() {
+                        let f = o.trashed[k].clone()
+                        v.row_ix(20000 + k, ui.Box { gap: 10.0, align: .Center, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
+                            short_path(mut v, f, 0xbdb7ae, 56)
+                            txt(mut v, "s", size_text(f.mb), 0xbdb7ae, 12.0, 6)
+                            banner_button(mut v, "back", "Put Back", Msg.PutBack(k))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `project/…/telling-part/…`, on one line, the telling part brighter.
+fn short_path(mut v: ui.View<Msg>, f: Folder, color: u32, n: u64) {
+    let (pre, key, post) = tell("${inside(f)}${f.name}", n - std.num.min(f.project.len() + 1, n / 2))
+    v.col("pc", ui.Box { w: .Fill }) { mut v =>
+        v.row("p", ui.Box { gap: 0.0 }) { mut v =>
+            txt(mut v, "j", "${f.project}/", color, 12.0, 0)
+            if !pre.is_empty() { txt(mut v, "a", pre, MUTE, 12.0, 0) }
+            txt(mut v, "k", key, color, 12.0, 1)
+            if !post.is_empty() { txt(mut v, "b", post, MUTE, 12.0, 0) }
+        }
+    }
+}
