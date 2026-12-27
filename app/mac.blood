@@ -144,6 +144,8 @@ pub fn toolbar_d(a: App, mut v: ui.View<Msg>) {
             icon_button(hue, mut v, "rescan", "arrow.clockwise", 28.0, Msg.Rescan)
         }
         v.spacer("g", .Fill, .Fixed(1.0))
+        // Before any folder is chosen there is no list, so its controls stay away.
+        if a.welcome { return }
         // The list's controls, dimmed while there's no list to order, select or search.
         let idle = v.style(ui.Style { opacity: if a.folders.is_empty() { 0.4 } else { 1.0 } })
         v.row("list", ui.Box { w: .Hug, gap: 8.0, align: .Center, style: idle }) { mut v =>
