@@ -428,10 +428,10 @@ fn jar_3d(a: App, mut v: ui.View<Msg>) {
             }
         }
         if t >= 1.0 {
-            // The ash's rounded underside: over the blood it hides the far half of where the
-            // two meet, so the seam is the near edge's arc, as through any opaque layer.
-            layer(mut v, "tb", jar[4], 66.0, top_b - 16.0, 220.0, 32.0)
-            column(mut v, "tc", jar[5], top_t, t, false)
+            if b < 1.0 {
+                layer(mut v, "tb", jar[4], 66.0, 380.0, 220.0, 32.0)
+                column(mut v, "tc", jar[5], top_t, t, false)
+            } else { ash_over_blood(mut v, jar[5], top_t, t) }
         }
         // Blood's own surface only shows, and only breaks bubbles, with no ash above it.
         if b >= 1.0 && t < 1.0 {
@@ -453,6 +453,25 @@ fn jar_3d(a: App, mut v: ui.View<Msg>) {
             v.col("s", ui.Box { w: .Fixed(80.0), h: .Fixed(48.0), style: lift }) { mut v => v.image("i", ui.Size { w: 80.0, h: 48.0 }, jar[8]) }
         }
         layer(mut v, "front", jar[9], 0.0, 0.0, 352.0, 440.0)
+    }
+}
+
+/// The ash column `t` sprite pixels tall from `y`, resting on blood. The ash is opaque, so
+/// where the two meet shows only as the near edge's arc, dipping 16 pixels at the middle.
+/// Its stripes carry on down to that arc: one clipped copy of the column per pixel of dip,
+/// each as wide as the arc is at that depth, and centred, which shifts the sprite to match.
+fn ash_over_blood(mut v: ui.View<Msg>, id: ui.ImageId, y: f32, t: f32) {
+    let clip = v.style(ui.Style { clip_children: true })
+    for k in 0..16u64 {
+        let d = k.to_f32()
+        let r = d / 16.0
+        let half = std.f32.round(110.0 * std.f32.sqrt(1.0 - r * r)) / 2.0
+        let rows = std.f32.min(t + d, 272.0)
+        v.col("ash${k}", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 88.0 - half, top: y / 2.0 } }) { mut v =>
+            v.col("clip", ui.Box { w: .Fixed(2.0 * half), h: .Fixed(rows / 2.0), align: .Center, style: clip }) { mut v =>
+                v.image("i", ui.Size { w: 110.0, h: 136.0 }, id)
+            }
+        }
     }
 }
 

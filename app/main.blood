@@ -95,14 +95,12 @@ fn load_one(mut sh: ui.Window, path: str) -> ui.ImageId needs { std.sys.Fs, ui.W
     sh.upload_image(img.pixels.view_of(), img.w.to_u64(), img.h.to_u64())
 }
 
-/// The jar's ten layers, bottom to top, or none if any is missing. With `glass` set to
-/// `jar-light`, the glass (back, stopper, front) comes from there, lit in a bright studio
-/// for the light look, since glass shows the room around it. The liquids are opaque
-/// enough to keep their dark-studio renders, whose blood stays rich down to its base.
-fn load_jar(mut sh: ui.Window, dir: str, glass: str) -> Vec<ui.ImageId> needs { std.sys.Fs, ui.WindowHost } {
+/// The jar's ten layers from `dir/set`, bottom to top, or none if any is missing: `jar`
+/// for the dark look, or `jar-light`, whose glass was lit in a bright studio and whose
+/// liquids are the dark set's with their shadows lifted (`assets/jar/src/grade_light.sh`).
+fn load_jar(mut sh: ui.Window, dir: str, set: str) -> Vec<ui.ImageId> needs { std.sys.Fs, ui.WindowHost } {
     let out: Vec<ui.ImageId> = []
     for name in ["jar_back", "liquid_blood_base", "liquid_blood_col", "bubble", "liquid_trash_base", "liquid_trash_col", "liquid_blood_meniscus", "liquid_trash_meniscus", "jar_stopper", "jar_front"] {
-        let set = if name.starts_with("jar_") { glass } else { "jar" }
         let id = load_one(mut sh, "$dir/$set/${name}.png")
         if id.is_none() { return [] }
         out.push(id)
