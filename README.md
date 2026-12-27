@@ -68,9 +68,10 @@ leech --delete ~/Code # delete what it finds, after asking
 | `esc` | end the range, then the filter |
 | `s` | sort by size or age |
 | `r` | rescan, after deleting or building |
+| `d` | delete what is latched, after asking |
 | `c` | copy the delete commands |
 | `?` | show the keys |
-| `q` | quit and print the delete commands |
+| `q` | quit and print the delete commands for what is still latched |
 
 The filter matches words in each row, plus `safe`, `review` and `latched`. `!` excludes a word. To take every safe folder except `dist`, type `/safe !dist`, `enter`, `a`.
 
@@ -80,14 +81,15 @@ Folders hidden by the filter stay latched, and the filter line says how many the
 
 ### Delete
 
-`leech --delete` shows what it found, grouped by where each folder goes, and asks before deleting anything:
+`leech --delete`, or `d` in the TUI, shows what it would delete, grouped by where each folder goes, and asks before deleting anything. The TUI shows latched folders the filter hides too, and marks them.
 
 - Folders that rebuild from what is on your machine, and haven't changed in the last day, are deleted for good.
 - Folders that would need a download to come back, or changed in the last day, go to the Trash. That frees nothing until you empty it.
 - Package caches are deleted for good, and `dist`, `zig-out`, `.build`, `DerivedData` and Terraform's folders go to the Trash. Both ask a second time: type the number of folders.
 - Fifty folders or more ask a second time too, whatever they are.
+- Latching a package cache makes the folders that rebuild from it need a download, so they go to the Trash.
 
-`--permanent` deletes for good what would go to the Trash, and always asks twice. A folder on another disk from the Trash can only be deleted for good. `--yes` asks nothing and deletes only the first kind, listing what it left alone. Without a terminal and without `--yes`, nothing is deleted.
+`--permanent`, or `p` in the TUI's question, deletes for good what would go to the Trash, and always asks twice. A folder on another disk from the Trash can only be deleted for good. `--yes` asks nothing and deletes only the first kind, listing what it left alone. Without a terminal and without `--yes`, nothing is deleted.
 
 Just before deleting each folder, `leech` checks it again: it must be the same folder it found, still look like the same build folder, and still not be protected, synced or tracked by git. A repo cloned into it with files newer than its index counts as having work in it. Folders that fail are left alone and listed. Folders are deleted through directory handles, never following links. Each one is first moved aside under a hidden name, so whatever replaces it meanwhile isn't touched.
 

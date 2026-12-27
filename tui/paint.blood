@@ -216,6 +216,10 @@ fn put_host(mut c: Canvas, x: u64, y: u64, right: u64, s: Stage, h: Host, share:
 
 /// What the leech has to say for itself.
 fn voice(s: Stage) -> str {
+    if s.lair.sheet.open {
+        if s.lair.sheet.counting { return "to be sure, type ${s.lair.sheet.items.len()}, the number of folders: ${s.lair.sheet.typed}▏" }
+        return "all of them? y deletes."
+    }
     if !s.lair.note.is_empty() { return s.lair.note.clone() }
     let range = held(s.lair).len()
     if range > 0 { return "$range in range." }
@@ -235,7 +239,7 @@ fn put_detail(mut c: Canvas, x: u64, y: u64, name: str, value: str) {
     let _ = put(mut c, x + 9, y, right, value, MUTE)
 }
 
-const HELP: [(str, str); 13] = [
+const HELP: [(str, str); 14] = [
     ("↑↓ jk", "move"),
     ("gG", "first, last"),
     ("^d ^u", "half a page. also pgup, pgdn"),
@@ -248,6 +252,7 @@ const HELP: [(str, str); 13] = [
     ("s", "sort by size or age"),
     ("r", "rescan"),
     ("c", "copy the commands"),
+    ("d", "delete what is latched. asks first"),
     ("q", "leave, printing the commands"),
 ]
 
@@ -256,6 +261,65 @@ fn put_help(mut c: Canvas, x: u64, right: u64) {
         let _ = put(mut c, x, TOP + row, right, HELP[row].0, CREAM)
         let _ = put(mut c, x + 8, TOP + row, right, HELP[row].1, MUTE)
     }
+}
+
+const SECTIONS: [str; 3] = [
+    "deleted for good, rebuilds from this machine",
+    "deleted for good, downloads again when needed",
+    "to the Trash, which frees nothing until you empty it",
+]
+
+/// The sheet in place of the list: each folder about to go, grouped by where it goes.
+fn put_sheet(mut c: Canvas, x: u64, right: u64, height: u64, sheet: Sheet) {
+    let n = sheet.items.len()
+    let _ = put(mut c, x, TOP, right, "delete ${folders(n)}?", CREAM)
+    let last = TOP + height
+    let y = TOP + 2
+    let more: u64 = 0
+    for which in 0..3u64 {
+        let any = false
+        for d in sheet.items {
+            if section_of(d, sheet.permanent) == which { any = true }
+        }
+        if !any { continue }
+        if y + 1 < last {
+            let _ = put(mut c, x, y, right, SECTIONS[which], DIM)
+            y += 1
+        }
+        for d in sheet.items {
+            if section_of(d, sheet.permanent) != which { continue }
+            // The last row is kept for saying how many more there are.
+            if y + 1 >= last {
+                more += 1
+                continue
+            }
+            let size = measure(d.f.bytes)
+            let _ = put(mut c, x + 10 - size.len(), y, right, size, MUTE)
+            let hidden = sheet.hidden.contains(d.f.path)
+            let tag = if hidden { "  hidden by the filter" } else { "" }
+            let end = put(mut c, x + 12, y, right, keep_end(printable(d.f.path), right - x - 12 - tag.len()), CREAM)
+            let _ = put(mut c, end, y, right, tag, BLOOD)
+            y += 1
+        }
+        y += 1
+    }
+    if more > 0 { let _ = put(mut c, x + 12, last - 1, right, "and $more more", DIM) }
+}
+
+/// The sheet's totals and why it asks as it does, under it.
+fn put_sheet_details(mut c: Canvas, x: u64, y: u64, wide: u64, sheet: Sheet) {
+    let (now, later) = split_bytes(sheet.items.view_of(), sheet.permanent)
+    let frees = "${measure(now)} now"
+    if later > 0 { frees.push(", ${measure(later)} once you empty the Trash") }
+    put_detail(mut c, x, y, "frees", keep_start(frees, wide))
+    let why = second_reasons(sheet.items.view_of(), sheet.permanent)
+    let asks = if why.is_empty() { "once" } else { "twice, for ${std.text.join(why, " and ")}" }
+    put_detail(mut c, x, y + 1, "asks", keep_start(asks, wide))
+    let notes: Vec<str> = []
+    if !sheet.hidden.is_empty() { notes.push("${sheet.hidden.len()} hidden by the filter, included") }
+    if sheet.runtimes > 0 { notes.push("${sheet.runtimes} simulator runtimes stay, q prints them") }
+    if notes.is_empty() { notes.push("checked again just before each one goes") }
+    put_detail(mut c, x, y + 2, "note", keep_start(std.text.join(notes, ". "), wide))
 }
 
 /// The filter, how much it shows, and whether it hides anything latched.
@@ -277,13 +341,21 @@ fn put_filter(mut c: Canvas, x: u64, right: u64, lair: Lair, view: Vec<u64>) {
 /// The keys that matter right now.
 fn hints(lair: Lair, cols: u64) -> Vec<(str, str)> {
     if lair.help { return [("any key", "back")] }
+    if lair.sheet.open {
+        if lair.sheet.counting { return [("0-9", "count"), ("enter", "delete"), ("esc", "keep them")] }
+        let trash = if lair.sheet.permanent { "use the Trash" } else { "skip the Trash" }
+        return [("y", "delete"), ("p", trash), ("esc", "keep them")]
+    }
     if lair.typing { return [("enter", "keep"), ("esc", "clear"), ("↑↓", "move")] }
     if !lair.anchor.is_empty() { return [("↑↓", "stretch"), ("space", "latch"), ("esc", "cancel")] }
-    let out: Vec<(str, str)> = [("space", "latch"), ("v", "range"), ("a", "all"), ("/", "filter")]
+    let out: Vec<(str, str)> = [("space", "latch")]
+    // `?` lists what doesn't fit.
+    if cols >= 100 { out.push(("v", "range")) }
+    for more in [("a", "all"), ("/", "filter")] { out.push(more.clone()) }
     if cols >= 100 {
         for more in [("u", "undo"), ("s", "sort"), ("r", "rescan")] { out.push(more.clone()) }
     }
-    for more in [("c", "copy"), ("?", "keys"), ("q", "leave")] { out.push(more.clone()) }
+    for more in [("d", "delete"), ("c", "copy"), ("?", "keys"), ("q", "leave")] { out.push(more.clone()) }
     out
 }
 
@@ -319,7 +391,7 @@ pub fn paint(s: Stage, cols: u64, rows: u64) -> Canvas {
         widest = std.num.max(widest, h.bytes)
     }
     for row in 0..height {
-        if s.lair.help || first + row >= view.len() { break }
+        if s.lair.help || s.lair.sheet.open || first + row >= view.len() { break }
         let i = view[first + row]
         let focus = if i == s.lair.cursor {
             Focus.Here
@@ -343,6 +415,9 @@ pub fn paint(s: Stage, cols: u64, rows: u64) -> Canvas {
     }
     if s.lair.help {
         put_help(mut c, list, right)
+    } else if s.lair.sheet.open {
+        put_sheet(mut c, list, right, height, s.lair.sheet)
+        put_sheet_details(mut c, list, foot, cols - 2 - list - 9, s.lair.sheet)
     } else if !view.is_empty() {
         let i = s.lair.cursor
         let wide = cols - 2 - list - 9

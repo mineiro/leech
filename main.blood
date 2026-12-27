@@ -26,7 +26,7 @@ pub struct Cli {
     pub yes: bool,
 }
 
-/// Only `Reaper` can change files, and only `--delete` reaches it. `caps` in
+/// Only `Reaper` can change files, reached by `--delete` and `d` in `--tui`. `caps` in
 /// `package.blood` rules out running other programs.
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, Disk, Reaper, std.sys.Poll, std.sys.Stdio, std.sys.Tty } {
     try {
@@ -52,7 +52,7 @@ pub fn read_args(args: Vec<str>) -> Cli fails { cli.Usage } {
         fail cli.refuse("error: --tui reads the keyboard, so give --sim a file instead of -")
     }
     if (c.permanent || c.yes) && !c.delete { fail cli.refuse("error: --permanent and --yes only work with --delete") }
-    if c.delete && c.tui { fail cli.refuse("error: --delete doesn't work with --tui yet") }
+    if c.delete && c.tui { fail cli.refuse("error: in --tui, latch folders and press d to delete them") }
     if c.delete && c.sim.is_some() { fail cli.refuse("error: --delete can't delete simulator runtimes, so leave out --sim") }
     c
 }

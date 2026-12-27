@@ -192,7 +192,7 @@ test "the plan groups folders by where they go and says what is freed now" {
     let forced = plan_text(items.view_of(), true, 3 * DAY)
     assert !forced.contains("Moved to the Trash")
     assert forced.contains("frees 2.3 GB now.\n")
-    assert forced.contains("Asks twice, since this includes deleting for good what would go to the Trash.\n")
+    assert forced.contains("Asks twice, since this includes skipping the Trash.\n")
 }
 
 test "answers count only when they are plainly yes, or the exact number" {

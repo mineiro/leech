@@ -322,3 +322,90 @@ test "escape sequences parse, and unknown ones are not typed as letters" {
     assert parsed[0] == Key.Down && parsed[1] == Key.Other
     assert parsed[3] == Key.Char(106) && parsed[4] == Key.Esc
 }
+
+/// What the scan found behind `pack()`: a safe Cargo `target` for each host, old enough.
+fn pack_found(lair: Lair) -> Vec<Finding> {
+    let found: Vec<Finding> = []
+    for h in lair.hosts {
+        found.push(Finding { path: h.name.clone(), kind: Kind.CargoTarget, bytes: h.bytes, built: 1, risk: h.risk, source: "" })
+    }
+    found
+}
+
+const LATER: i64 = 1000000000000000
+
+test "d opens a sheet with everything latched, marking what the filter hides" {
+    let lair = pack()
+    weigh(mut lair, pack_found(lair).view_of(), LATER)
+    assert lair.note == "nothing latched yet." && !lair.sheet.open
+    // Latch a, then filter to safe folders, which hides it, and latch d.
+    feed(mut lair, " /safe\n ")
+    assert taken(lair) == "ad"
+    assert press(mut lair, Key.Char('d')) is Deed.Weigh
+    weigh(mut lair, pack_found(lair).view_of(), LATER)
+    assert lair.sheet.open && lair.sheet.items.len() == 2
+    assert lair.sheet.hidden.len() == 1 && lair.sheet.hidden[0] == "/w/a"
+    // `a` is review, so it goes to the Trash; `d` is safe and old, so it goes for good.
+    assert lair.sheet.items[0].level == Level.Download && lair.sheet.items[1].level == Level.Rebuild
+}
+
+test "y deletes when once is enough, and other keys don't" {
+    let lair = pack()
+    feed(mut lair, "   ")
+    weigh(mut lair, pack_found(lair).view_of(), LATER)
+    // Keys that mean something in the list do nothing here.
+    let others: Vec<u32> = ['j', ' ', 'a', 'r', 'c', 'u', '/', '3']
+    for c in others {
+        assert press(mut lair, Key.Char(c)) is Deed.Stay
+    }
+    assert lair.sheet.open && taken(lair) == "abc"
+    assert press(mut lair, Key.Char('y')) is Deed.Reap
+}
+
+test "esc, n or q keeps everything" {
+    for key in [Key.Esc, Key.Char('n'), Key.Char('q')] {
+        let lair = pack()
+        feed(mut lair, " ")
+        weigh(mut lair, pack_found(lair).view_of(), LATER)
+        assert press(mut lair, key) is Deed.Stay
+        assert !lair.sheet.open && lair.note == "nothing deleted." && taken(lair) == "a"
+    }
+}
+
+test "deleting for good what would go to the Trash asks for the count" {
+    let lair = pack()
+    feed(mut lair, "  ")
+    weigh(mut lair, pack_found(lair).view_of(), LATER)
+    feed(mut lair, "py")
+    assert lair.sheet.counting
+    // A paste can't type the count.
+    feed(mut lair, "\u{1b}[200~2\n\u{1b}[201~")
+    assert lair.sheet.typed == "" && lair.sheet.open
+    feed(mut lair, "3")
+    let wrong = press(mut lair, Key.Enter)
+    assert wrong is Deed.Stay && !lair.sheet.open && lair.note == "that isn't 2. nothing deleted."
+    weigh(mut lair, pack_found(lair).view_of(), LATER)
+    feed(mut lair, "py2")
+    assert press(mut lair, Key.Enter) is Deed.Reap
+}
+
+test "a latched package cache sends what rebuilds from it to the Trash" {
+    let lair = pack()
+    lair.hosts[3].source = "/w"
+    // d (safe) rebuilds from f, so latching f makes d need a download.
+    for i in [3u64, 5] { lair.hosts[i].latched = true }
+    weigh(mut lair, pack_found(lair).view_of(), LATER)
+    let d = lair.sheet.items[0].clone()
+    assert d.f.path == "/w/d" && d.level == Level.Download
+}
+
+test "the note after deleting says what went where" {
+    let h = Harvest.none()
+    h.freed = 2000000000
+    h.trashed = 1
+    assert harvest_note(h) == "freed 2.0 GB. 1 folder, 0 B, in the Trash until you empty it."
+    h.trashed = 0
+    h.skipped = 2
+    h.why = "it is protected"
+    assert harvest_note(h) == "freed 2.0 GB. 2 left alone, the first because it is protected."
+}

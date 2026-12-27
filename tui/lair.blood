@@ -20,6 +20,61 @@ pub struct Host {
     pub level: motion.Value,
 }
 
+/// The question asked before deleting what is latched, shown in place of the list.
+pub struct Sheet {
+    pub open: bool,
+    pub items: Vec<Doomed>,
+    /// The latched folders the filter hides, which the sheet marks so none goes unseen.
+    pub hidden: Vec<str>,
+    /// Latched simulator runtimes, which are only printed as commands.
+    pub runtimes: u64,
+    /// Delete for good what would go to the Trash.
+    pub permanent: bool,
+    /// Asking for the folder count, the second confirmation, and what is typed so far.
+    pub counting: bool,
+    pub typed: str,
+}
+
+pub fn Sheet.closed() -> Sheet {
+    Sheet { open: false, items: [], hidden: [], runtimes: 0, permanent: false, counting: false, typed: "" }
+}
+
+/// The levels of what the sheet would delete.
+pub fn sheet_levels(sheet: Sheet) -> Vec<Level> {
+    let levels: Vec<Level> = []
+    for d in sheet.items { levels.push(d.level) }
+    levels
+}
+
+/// Opens the sheet for what is latched, from what the scan `found`. A latched package
+/// cache makes what rebuilds from it need a download, which sends that to the Trash.
+pub fn weigh(mut lair: Lair, found: [Finding], now: i64) {
+    let view = shown(lair)
+    let sheet = Sheet.closed()
+    for i in 0..lair.hosts.len() {
+        if !lair.hosts[i].latched { continue }
+        if !is_folder(lair.hosts[i]) {
+            sheet.runtimes += 1
+            continue
+        }
+        for f in found {
+            if f.path != lair.hosts[i].name { continue }
+            let g = f.clone()
+            g.risk = risk_now(lair, lair.hosts[i])
+            let level = level_of(g, now)
+            sheet.items.push(Doomed { f: move g, level })
+            if place_in(view, i) == .None { sheet.hidden.push(f.path.clone()) }
+            break
+        }
+    }
+    if sheet.items.is_empty() {
+        lair.note = if sheet.runtimes > 0 { "simulator runtimes aren't deleted here. q prints their commands." } else { "nothing latched yet." }
+        return
+    }
+    sheet.open = true
+    lair.sheet = move sheet
+}
+
 /// Largest first, or longest untouched first.
 @derive(Copy, Eq)
 pub enum Order { Size, Age }
@@ -53,6 +108,7 @@ pub struct Lair {
     /// How many were not searched because they sync to other devices.
     pub synced: u64,
     pub note: str,
+    pub sheet: Sheet,
 }
 
 pub fn Lair.new() -> Lair {
@@ -74,11 +130,21 @@ pub fn Lair.new() -> Lair {
         guarded: 0,
         synced: 0,
         note: "",
+        sheet: Sheet.closed(),
     }
 }
 
 @derive(Copy)
-pub enum Deed { Stay, Copy, Rescan, Leave }
+pub enum Deed {
+    Stay,
+    Copy,
+    Rescan,
+    Leave,
+    /// Open the sheet for what is latched.
+    Weigh,
+    /// The sheet was confirmed: delete what it lists.
+    Reap,
+}
 
 /// What was pressed. What it means depends on whether the filter is being typed.
 @derive(Copy, Eq)
@@ -118,6 +184,7 @@ pub fn press(mut lair: Lair, key: Key) -> Deed {
         snap(mut lair)
         return Deed.Stay
     }
+    if lair.sheet.open { return sheet_key(mut lair, key) }
     if lair.help {
         lair.help = false
         return Deed.Stay
@@ -188,8 +255,41 @@ fn command_key(mut lair: Lair, key: Key) -> Deed {
         return Deed.Rescan
     } else if c == 'c' {
         return Deed.Copy
+    } else if c == 'd' {
+        return Deed.Weigh
     } else if c == 'q' {
         return Deed.Leave
+    }
+    Deed.Stay
+}
+
+/// Keys while the sheet asks. Only `y`, then the count when one is needed, deletes.
+fn sheet_key(mut lair: Lair, key: Key) -> Deed {
+    let n = lair.sheet.items.len()
+    let keep = key == Key.Esc || key == Key.Char('n') || key == Key.Char('q')
+    if keep {
+        lair.sheet = Sheet.closed()
+        lair.note = "nothing deleted."
+        return Deed.Stay
+    }
+    if lair.sheet.counting {
+        match key {
+            Key.Char(c) => if c >= '0' && c <= '9' && lair.sheet.typed.len() < 8 { std.text.push_scalar(mut lair.sheet.typed, c) },
+            Key.Back => lair.sheet.typed = but_last(lair.sheet.typed),
+            Key.Enter => {
+                if is_count(lair.sheet.typed, n) { return Deed.Reap }
+                lair.sheet = Sheet.closed()
+                lair.note = "that isn't $n. nothing deleted."
+            },
+            _ => {},
+        }
+        return Deed.Stay
+    }
+    if key == Key.Char('p') {
+        lair.sheet.permanent = !lair.sheet.permanent
+    } else if key == Key.Char('y') {
+        if !needs_second(sheet_levels(lair.sheet).view_of(), lair.sheet.permanent) { return Deed.Reap }
+        lair.sheet.counting = true
     }
     Deed.Stay
 }

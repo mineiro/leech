@@ -102,10 +102,51 @@ test "the filter line says when it hides something latched" {
 
 test "help and the key bar fit the smallest screen" {
     let s = staged(pack())
-    assert row_text(paint(s, 72, 20), 19).contains("? keys  q leave")
+    assert row_text(paint(s, 72, 20), 19).contains("d delete  c copy  ? keys  q leave")
     s.lair.help = true
     let c = paint(s, 72, 20)
     for row in 0..HELP.len() {
         assert row_text(c, TOP + row).contains(HELP[row].1)
+    }
+}
+
+test "the sheet lists each folder where it goes, and the keys say how to answer" {
+    let s = staged(pack())
+    feed(mut s.lair, " /safe\n ")
+    weigh(mut s.lair, pack_found(s.lair).view_of(), LATER)
+    animate(mut s, 100, 24, 0.0, true)
+    let c = paint(s, 100, 24)
+    let all = ""
+    for y in 0..24u64 { all.push("${row_text(c, y)}\n") }
+    assert row_text(c, TOP).contains("delete 2 folders?")
+    assert all.contains("deleted for good, rebuilds from this machine")
+    assert all.contains("to the Trash, which frees nothing until you empty it")
+    assert all.contains("/w/a  hidden by the filter")
+    assert all.contains("frees    6 B now, 9 B once you empty the Trash")
+    assert all.contains("asks     once")
+    assert all.contains("all of them? y deletes.")
+    assert row_text(c, 23).contains("y delete  p skip the Trash  esc keep them")
+    feed(mut s.lair, "py")
+    let counting = paint(s, 100, 24)
+    let text = ""
+    for y in 0..24u64 { text.push("${row_text(counting, y)}\n") }
+    assert text.contains("type 2, the number of folders: ▏")
+    assert text.contains("asks     twice, for skipping the Trash")
+}
+
+test "a long sheet says how many more there are, at every size" {
+    let lair = Lair.new()
+    for i in 0..60u64 {
+        let h = named("/w/p$i", 100 + i)
+        h.latched = true
+        place(mut lair, move h)
+    }
+    for size in [(72u64, 20u64), (110, 32), (240, 70)] {
+        let s = staged(lair)
+        weigh(mut s.lair, pack_found(s.lair).view_of(), LATER)
+        animate(mut s, size.0, size.1, 0.0, true)
+        let c = paint(s, size.0, size.1)
+        assert row_text(c, TOP + s.lair.page - 1).contains("more")
+        assert row_text(c, size.1 - FOOT + 2).contains("twice, for 50 folders or more")
     }
 }
