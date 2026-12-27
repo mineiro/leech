@@ -1,0 +1,6 @@
+// leech, the command, and Leech, the app around it. The command keeps its own narrow
+// capabilities: the app is a separate package that only the app's build links in.
+Workspace {
+    members: [".", "app"]
+    toolchain: "0.0.24"
+}

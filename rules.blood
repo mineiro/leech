@@ -151,6 +151,39 @@ pub fn restore_hint(kind: Kind) -> str {
     }
 }
 
+/// What leech saw that shows a folder of this kind rebuilds, as `classify` checks it.
+pub fn evidence(kind: Kind) -> str {
+    match kind {
+        Kind.CargoTarget => "Cargo.toml beside it",
+        Kind.NodeModules | Kind.NextBuild | Kind.ParcelCache => "package.json beside it",
+        Kind.SwiftBuild => "Package.swift beside it",
+        Kind.GradleBuild | Kind.GradleProject => "a Gradle build beside it",
+        Kind.PythonVenv => "Python packages listed beside it",
+        Kind.XcodeDerived => "it is in Xcode's DerivedData",
+        Kind.TerraformInit => ".tf files beside it",
+        Kind.TurboCache => "turbo.json in the project",
+        Kind.DistBuild => "a build script in package.json",
+        Kind.PackageCache => "it is a package manager's download cache",
+        Kind.MavenTarget => "pom.xml beside it",
+        Kind.CocoaPods => "a Podfile beside it",
+        Kind.DartTool => "pubspec.yaml beside it",
+        Kind.DotnetBuild | Kind.DotnetBin => "a .NET project file beside it",
+        Kind.NuxtBuild => "a Nuxt config beside it",
+        Kind.SvelteKitBuild => "a Svelte config beside it",
+        Kind.AstroBuild => "an Astro config beside it",
+        Kind.AngularCache => "angular.json beside it",
+        Kind.ZigCache | Kind.ZigOut => "build.zig beside it",
+        Kind.PythonTestEnvs => "tox.ini or noxfile.py beside it",
+        Kind.ComposerVendor => "composer.json and its lock beside it",
+        Kind.LakeBuild => "a lakefile in the project",
+        Kind.CabalBuild => "a Cabal project beside it",
+        Kind.StackWork => "stack.yaml beside it",
+        Kind.MixBuild => "mix.exs beside it",
+        Kind.UnityLibrary => "a Unity project around it",
+        Kind.XcodeProjectDerived => "an Xcode project beside it",
+    }
+}
+
 /// The folder name a kind uses, and the manifest that must sit beside it.
 pub fn classify(name: str, siblings: [std.sys.DirEntry]) -> Option<Kind> {
     if name == "target" && has_file(siblings, "Cargo.toml") { return .Some(Kind.CargoTarget) }

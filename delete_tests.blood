@@ -75,6 +75,26 @@ test "the Linux Trash keeps a record of where each folder came from" {
     }
 }
 
+test "a folder put in the Trash can be put back, with its record gone, unless something took its place" {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("/w/app/node_modules/x")?
+        std.sys.write_text("/w/app/package.json", "")?
+        let places = at_w(cargo_home(), Trash { dir: "/h/.local/share/Trash", freedesktop: true }, "/h/log/deletions.log")
+        let f = found_at(places, "/w/app/node_modules")
+        let .Trashed(dest) = reap(places, f, level_of(f, 0), false, std.sys.Clock.wall()) else { assert false; return }
+        // Something new where it was: it stays in the Trash.
+        std.sys.Fs.make_dir_all("/w/app/node_modules")?
+        assert put_back(places, f, dest, std.sys.Clock.wall()) == .Some("something else is where it was")
+        std.sys.Fs.remove("/w/app/node_modules")?
+        assert put_back(places, f, dest, std.sys.Clock.wall()).is_none()
+        assert std.sys.Fs.exists("/w/app/node_modules/x")?
+        assert !std.sys.Fs.exists(dest)?
+        assert !std.sys.Fs.exists("/h/.local/share/Trash/info/app-node_modules.trashinfo")?
+        assert std.sys.Fs.read_text("/h/log/deletions.log")?.contains("\tput back\tput back\t")
+        assert put_back(places, f, dest, std.sys.Clock.wall()) == .Some("it is no longer in the Trash")
+    }
+}
+
 test "the Mac Trash gets a free name when the same folder name is already there" {
     provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
         std.sys.Fs.make_dir_all("/w/app/node_modules")?

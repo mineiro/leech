@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Installs the Blood version pinned in package.blood into DIR, for GitHub's runners.
+# Installs the Blood version pinned in workspace.blood into DIR, for GitHub's runners.
 # The download must match a hash below, so a replaced release is refused.
 # To change version, update the pin, these hashes from Blood's release page, and the
 # notices in licenses/blood.
 set -euo pipefail
 dir=${1:?usage: install-blood.sh DIR}
 
-version=$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' "$(dirname "$0")/../package.blood")
+version=$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' "$(dirname "$0")/../workspace.blood")
 case "$version $(uname -sm)" in
     "0.0.24 Darwin arm64")
         host=macos-arm64

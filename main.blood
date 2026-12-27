@@ -73,7 +73,7 @@ fn run(c: Cli) -> u8 needs { std.sys.Clock, std.sys.Env, Disk, Reaper, std.sys.P
     }
     if c.tui {
         let hosts: Vec<Host> = if c.sim.is_some() { runtime_hosts(runtimes)? } else { [] }
-        haunt(find_places(c.root ?? "", c.xcode, c.caches)?, hosts, c.still)?
+        haunt(find_places(c.root ?? "", Reach { xcode: c.xcode, caches: c.caches })?, hosts, c.still)?
         return 0
     }
     if c.sim.is_some() {
@@ -81,15 +81,24 @@ fn run(c: Cli) -> u8 needs { std.sys.Clock, std.sys.Env, Disk, Reaper, std.sys.P
         // On its own, --sim lists only runtimes.
         if c.root.is_none() && !c.xcode && !c.caches { return 0 }
     }
-    let places = find_places(c.root ?? "", c.xcode, c.caches)?
+    let places = find_places(c.root ?? "", Reach { xcode: c.xcode, caches: c.caches })?
     if c.delete { return if cull(places, c.permanent, c.yes)? { 0 } else { 1 } }
     std.sys.Stdio.write_out(render(scan(places), std.sys.Clock.wall().ns))?
     0
 }
 
+/// What to look in besides the folder itself.
+@derive(Copy)
+pub struct Reach {
+    /// Xcode's DerivedData.
+    pub xcode: bool = false,
+    /// The package caches.
+    pub caches: bool = false,
+}
+
 /// Makes `root` absolute, since commands are pasted into some other shell. Empty means
 /// the current folder. Refuses one that can't be read, which would look like a clean scan.
-priv fn find_places(root: str, xcode: bool, caches: bool) -> Places needs { std.sys.Env, Disk, std.sys.Stdio } fails { cli.Usage } {
+pub fn find_places(root: str, reach: Reach) -> Places needs { std.sys.Env, Disk, std.sys.Stdio } fails { cli.Usage } {
     let full = root.clone()
     if !root.starts_with("/") {
         let pwd = std.sys.Env.var("PWD") ?? ""
@@ -121,7 +130,7 @@ priv fn find_places(root: str, xcode: bool, caches: bool) -> Places needs { std.
     for path in guards.missing {
         std.sys.Stdio.eprintln("leech: protected, but not there: ${printable(path)}")
     }
-    Places { root: full, derived, xcode, stores, caches, guards, trash: trash_of(home), log: log_of(home) }
+    Places { root: full, derived, xcode: reach.xcode, stores, caches: reach.caches, guards, trash: trash_of(home), log: log_of(home) }
 }
 
 /// Where deleted folders go: the Mac's own Trash, or the freedesktop.org one on Linux.

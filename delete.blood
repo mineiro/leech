@@ -212,6 +212,22 @@ fn into_trash(trash: Trash, f: Finding, at: std.time.Timestamp) -> Outcome needs
     Outcome.Skipped("the Trash has no free name for it")
 }
 
+/// Moves the folder `reap` put in the Trash at `dest` back to `path`, where it was found as
+/// `f`. Returns why it can't, or `None` once it is back. It must still be that folder, and
+/// nothing may have taken its place.
+pub fn put_back(places: Places, f: Finding, dest: str, at: std.time.Timestamp) -> Option<str> needs { Disk, Reaper } {
+    if !is_same(dest, f) { return .Some("it is no longer in the Trash") }
+    if Disk.exists(f.path) ?? true { return .Some("something else is where it was") }
+    if !note(places.log, at, "put back", f, "start") { return .Some("the log could not be written") }
+    let moved = try { Reaper.rename(dest, f.path)?; true } catch { std.sys.IoError { .. } => false }
+    let _ = note(places.log, at, "put back", f, if moved { "put back" } else { "failed" })
+    if !moved { return .Some("it could not be moved back") }
+    if places.trash.freedesktop {
+        let _ = try { Reaper.remove("${places.trash.dir}/info/${last_part(dest)}.trashinfo")?; true } catch { std.sys.IoError { .. } => false }
+    }
+    .None
+}
+
 /// Whether `path` is the folder found as `f`.
 fn is_same(path: str, f: Finding) -> bool needs { Disk } {
     let st: std.sys.Stat = Disk.lstat(path) catch { std.sys.IoError { .. } => return false }
