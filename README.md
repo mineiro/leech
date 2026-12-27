@@ -152,7 +152,7 @@ On Linux, download `leech-app-linux-x86_64.tar.gz` or `leech-app-linux-arm64.tar
 gh release download -R mineiro/leech -p 'leech-app-linux-x86_64.tar.gz' -O - | tar -xz -C ~/.local
 ```
 
-It needs glibc 2.39 or later (Ubuntu 24.04, Debian 13, Fedora 40 and newer), a Vulkan driver, and the usual desktop libraries: Wayland or X11, xkbcommon, FreeType, HarfBuzz and Fontconfig. It draws with [wgpu-native](https://github.com/gfx-rs/wgpu-native), linked in. To build it yourself, `app/linux.sh` makes the same archive in `build/`.
+It needs glibc 2.39 or later (Ubuntu 24.04, Debian 13, Fedora 40 and newer), a Vulkan driver, and the usual desktop libraries: Wayland or X11, xkbcommon, FreeType, HarfBuzz and Fontconfig. It draws with [wgpu-native](https://github.com/gfx-rs/wgpu-native), linked in. With Nix, it's `github:mineiro/leech#leech-app` here too, and `pkgs.leech-app` through the overlay; on NixOS it needs `hardware.graphics.enable`, as any Vulkan program does. To build it yourself, `app/linux.sh` makes the same archive in `build/`.
 
 ## What it finds
 

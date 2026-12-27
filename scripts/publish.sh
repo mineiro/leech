@@ -33,6 +33,8 @@ macos_arm64=$(hash_of macos-arm64)
 macos_x86_64=$(hash_of macos-x86_64)
 linux_x86_64=$(hash_of linux-x86_64)
 linux_arm64=$(hash_of linux-arm64)
+app_linux_x86_64=$(hash_of app-linux-x86_64)
+app_linux_arm64=$(hash_of app-linux-arm64)
 (cd "$dir" && shasum -a 256 -c "$zip.sha256" >/dev/null) || fail "$zip doesn't match its checksum."
 gh attestation verify "$dir/$zip" -R "$repo" --signer-workflow "$repo/.github/workflows/release.yml" >/dev/null || fail "$zip has no valid attestation."
 ditto -x -k "$dir/$zip" "$dir/app"
@@ -50,7 +52,11 @@ cat > nix/release.json <<EOF
     "linux-x86_64": "$linux_x86_64",
     "linux-arm64": "$linux_arm64"
   },
-  "app": "$app_sum"
+  "app": "$app_sum",
+  "app-linux": {
+    "linux-x86_64": "$app_linux_x86_64",
+    "linux-arm64": "$app_linux_arm64"
+  }
 }
 EOF
 if [ -n "$(git status --porcelain nix/release.json)" ]; then
