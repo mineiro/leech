@@ -78,7 +78,7 @@ pub fn outcome_banner(a: App, mut v: ui.View<Msg>) {
                     txt(mut v, "sh", "Left alone · still here", AMBER, 11.0, 2)
                     for k in 0..o.skipped.len() {
                         let f = o.skipped[k].clone()
-                        v.row_ix(k, ui.Box { gap: 10.0, align: .Center, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
+                        v.row_ix(3 * k, ui.Box { gap: 10.0, align: .Center, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
                             short_path(mut v, f, CREAM, 64)
                             txt(mut v, "w", o.why[k], 0xbdb7ae, 12.0, 0)
                         }
@@ -88,7 +88,7 @@ pub fn outcome_banner(a: App, mut v: ui.View<Msg>) {
                     txt(mut v, "dh", "Deleted for good · rebuild to get them back", 0xbdb7ae, 11.0, 2)
                     for k in 0..o.deleted.len() {
                         let f = o.deleted[k].clone()
-                        v.row_ix(10000 + k, ui.Box { gap: 10.0, align: .Center, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
+                        v.row_ix(3 * k + 1, ui.Box { gap: 10.0, align: .Center, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
                             short_path(mut v, f, 0xbdb7ae, 56)
                             txt(mut v, "r", restore_cmd(f), MUTE, 12.0, 0)
                             txt(mut v, "s", size_text(f.mb), 0xbdb7ae, 12.0, 6)
@@ -99,7 +99,7 @@ pub fn outcome_banner(a: App, mut v: ui.View<Msg>) {
                     txt(mut v, "th", "In the Trash · put back until you empty it", 0xbdb7ae, 11.0, 2)
                     for k in 0..o.trashed.len() {
                         let f = o.trashed[k].clone()
-                        v.row_ix(20000 + k, ui.Box { gap: 10.0, align: .Center, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
+                        v.row_ix(3 * k + 2, ui.Box { gap: 10.0, align: .Center, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
                             short_path(mut v, f, 0xbdb7ae, 56)
                             txt(mut v, "s", size_text(f.mb), 0xbdb7ae, 12.0, 6)
                             banner_button(mut v, "back", "Put Back", Msg.PutBack(k))

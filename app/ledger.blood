@@ -255,7 +255,9 @@ fn table_d(a: App, mut v: ui.View<Msg>) {
                 }
                 let state: u64 = if taken == 0 { 0 } else if taken == shown.len() { 1 } else { 2 }
                 let head = v.style(ui.Style { pad: ui.Insets { left: 10.0, top: 10.0, right: 10.0, bottom: 4.0 } })
-                v.row_ix(p * 1000, ui.Box { gap: 10.0, align: .Center, style: head }) { mut v =>
+                // Projects and folders are siblings here, so their ids must never meet: even
+                // for projects, odd for folders.
+                v.row_ix(2 * p, ui.Box { gap: 10.0, align: .Center, style: head }) { mut v =>
                     v.col("tick", ui.Box { w: .Hug }) { mut v =>
                         v.on_click(Msg.LatchProject(p))
                         mac_check(mut v, "b", state)
@@ -277,7 +279,7 @@ fn table_d(a: App, mut v: ui.View<Msg>) {
                         bg: .Some(ink(if f.latched { SEL_ROW } else { PAPER })), hover_bg: .Some(ink(if f.latched { 0x272421 } else { PANEL })),
                         border: .Some(ink(if picked { 0x5a544c } else if f.latched { SEL_ROW } else { PAPER })), border_w: 1.0,
                     })
-                    v.row_ix(i, ui.Box { gap: 10.0, align: .Center, style: row }) { mut v =>
+                    v.row_ix(2 * i + 1, ui.Box { gap: 10.0, align: .Center, style: row }) { mut v =>
                         v.on_click(Msg.Latch(i))
                         mac_check(mut v, "b", if f.latched { 1 } else { 0 })
                         // The part that tells it apart is bright; the rest is dim and shortens

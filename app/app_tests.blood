@@ -204,3 +204,40 @@ test "a repeat alone never starts a hold, and key-up lets go where it is reporte
     space(mut a, Press.Up)
     assert !a.holding && a.held == 0.0
 }
+
+/// Clicks the middle of the list row of folder `i`, as the pointer would.
+fn click_folder(mut a: App, i: u64) {
+    let w = ui.Scene.open<Msg>(64u64, 1180.0, 760.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let _ = w.step_with(a, mut sh, text, draw)
+    let id = ui.key("root").child("ledger-d").child("content").child("body").child("main").child("rows").index(2 * i + 1)
+    let .Some(row) = w.slab.shown.find(id) else { assert false; return }
+    let r = w.slab.shown.presented[row]
+    let x = r.x + r.w / 2.0
+    let y = r.y + r.h / 2.0
+    w.input_with(mut a, ui.Input.Down { x, y }, draw, on)
+    w.input_with(mut a, ui.Input.Up { x, y }, draw, on)
+}
+
+test "clicking the first folder of the first project selects that folder alone" {
+    provide { std.sys.MemFs, leech.Disk.Live, leech.Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        // Project "big" holds the biggest folder, then a smaller one.
+        std.sys.Fs.make_dir_all("/w/big/target")?
+        std.sys.write_text("/w/big/Cargo.toml", "")?
+        std.sys.write_text("/w/big/target/f", "x".repeat(40000))?
+        std.sys.Fs.make_dir_all("/w/big/tool/target")?
+        std.sys.write_text("/w/big/tool/Cargo.toml", "")?
+        std.sys.write_text("/w/big/tool/target/f", "x".repeat(20000))?
+        std.sys.Fs.make_dir_all("/h/.cargo")?
+        let s = scanner_at_w()
+        let a = scanned(mut s)
+        assert a.folders.len() == 2 && a.projects.len() == 1
+        assert a.folders[0].finding.path == "/w/big/target"
+        click_folder(mut a, 0)
+        assert a.folders[0].latched && !a.folders[1].latched
+        click_folder(mut a, 1)
+        assert a.folders[0].latched && a.folders[1].latched
+    }
+}
