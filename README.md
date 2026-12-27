@@ -1,12 +1,58 @@
-# leech
+<p align="center">
+  <img src="assets/icons/linux/leech-mascot-256.png" width="128" height="128" alt="Leech's icon: a pink leech, frowning">
+</p>
 
-Finds build folders you can rebuild, shows how much space they take and how long ago they changed, and gives you the commands to delete them. With `--delete` it deletes them itself, after asking.
+<h1 align="center">leech</h1>
 
-![leech draining build folders](docs/leech.gif)
+<p align="center">
+  Finds the build folders you can rebuild, and gives you the space back.<br>
+  An app for macOS and Linux, and a command line.
+</p>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/app-dark.png">
+  <img src="docs/app-light.png" alt="Leech's window: build folders listed by project, each saying where it goes, with four selected and a jar filling with the space they free">
+</picture>
+
+leech looks through your projects for build folders and dependencies that can be made again, such as `target`, `node_modules` and `.build`, and shows how much space each takes and how long ago it changed. You choose what goes, review it, and it's deleted, or moved to the Trash when it would need a download to come back. It never touches a folder with files git tracks, one that syncs to other devices, or one you've protected.
+
+The app does it in a window. The command prints the commands to delete them, or with `--delete` deletes them itself, after asking, and `--tui` lets you pick them in the terminal:
+
+![leech draining build folders in the terminal](docs/leech.gif)
 
 ## Install
 
 leech runs on macOS 15 or later, on Apple silicon and Intel, and on Linux, on x86-64 and arm64.
+
+### The app
+
+On a Mac, with [Homebrew](https://brew.sh):
+
+```sh
+brew install --cask mineiro/tap/leech-app
+```
+
+Or download `Leech-VERSION.dmg` from the [latest release](https://github.com/mineiro/leech/releases/latest) and drag Leech to Applications. It's signed with a Developer ID and notarized by Apple, so it opens without a warning.
+
+On Linux, download `leech-app-linux-x86_64.tar.gz` or `leech-app-linux-arm64.tar.gz` from the [latest release](https://github.com/mineiro/leech/releases/latest) and unpack it into `~/.local` (or `/usr/local`). It brings `bin/leech-app`, its pictures, a desktop entry and icons:
+
+```sh
+gh release download -R mineiro/leech -p 'leech-app-linux-x86_64.tar.gz' -O - | tar -xz -C ~/.local
+```
+
+It needs glibc 2.39 or later (Ubuntu 24.04, Debian 13, Fedora 40 and newer), a Vulkan driver, and the usual desktop libraries: Wayland or X11, xkbcommon, FreeType, HarfBuzz and Fontconfig. It draws with [wgpu-native](https://github.com/gfx-rs/wgpu-native), linked in.
+
+With [Nix](https://nixos.org), on a Mac or Linux:
+
+```sh
+nix profile install github:mineiro/leech#leech-app
+```
+
+Through the overlay below it's `pkgs.leech-app`. On NixOS it needs `hardware.graphics.enable`, as any Vulkan program does.
+
+To build it yourself, `app/app.sh` makes `build/Leech.app` on a Mac (`--universal` for Intel too), and `app/linux.sh` makes the Linux archive in `build/`.
+
+### The command
 
 With [Homebrew](https://brew.sh):
 
@@ -45,7 +91,20 @@ blood pkg fetch
 blood build -o ~/.local/bin/leech
 ```
 
-## Use
+## The app
+
+Leech's window has the same scan and the same rules, with the folders listed by project, a review of everything before it goes, a jar filling with what it frees, and how much room your disk will have after.
+
+The first time, it asks which folder to clean: it offers the usual places for code that you have, such as `~/Code`, `~/Developer` or `~/Projects`, and your home folder, or lets you pick any other. On Linux the picker is zenity or kdialog, whichever is installed; without either, you type the path. After that it opens the folder you chose last, kept in `~/Library/Application Support/Leech` on a Mac and `~/.config/leech` on Linux. A folder given on the command line is scanned that once.
+
+- On a Mac it asks for Touch ID (or your password) every time it deletes, however you confirm. Trashed folders can be put back from the window, and each folder can be shown in the Finder.
+- On Linux, under Wayland, you confirm by pressing the button: what asks twice is held down for 1.2 seconds, with the pointer or with Space, and letting go cancels.
+
+It's light or dark as the system is, and follows it when it changes: on Linux, as GNOME's colour scheme or `GTK_THEME` says, else dark. `--light`, `--dark` or `LEECH_THEME=light` choose one.
+
+`⌘A` (`Ctrl+A` on Linux) selects everything shown, `⌘⌫` reviews the selection, `⌘R` scans again and `⌘O` picks another folder. About Leech is in the app menu, or behind the ⓘ button on Linux.
+
+## The command
 
 ```sh
 leech ~/Code          # plain report
@@ -117,42 +176,6 @@ xcrun simctl runtime list -j | leech --sim -
 xcrun simctl runtime list -j > runtimes.json
 leech --tui ~/Code --sim runtimes.json
 ```
-
-## The app
-
-Leech is also a window: the same scan and the same rules, with the folders listed by project, a review of everything before it goes, a jar filling with what it frees, and how much room your disk will have after.
-
-- On a Mac it asks for Touch ID (or your password) every time it deletes, however you confirm. Trashed folders can be put back from the window, and each folder can be shown in the Finder.
-- On Linux, under Wayland, you confirm by pressing the button: what asks twice is held down for 1.2 seconds, with the pointer or with Space, and letting go cancels.
-
-It's light or dark as the system is, and follows it when it changes: on Linux, as GNOME's colour scheme or `GTK_THEME` says, else dark. `--light`, `--dark` or `LEECH_THEME=light` choose one.
-
-`⌘A` (`Ctrl+A` on Linux) selects everything shown, `⌘⌫` reviews the selection, `⌘R` scans again and `⌘O` picks another folder. About Leech is in the app menu, or behind the ⓘ button on Linux.
-
-The first time, it asks which folder to clean: it offers the usual places for code that you have, such as `~/Code`, `~/Developer` or `~/Projects`, and your home folder, or lets you pick any other. On Linux the picker is zenity or kdialog, whichever is installed; without either, you type the path. After that it opens the folder you chose last, kept in `~/Library/Application Support/Leech` on a Mac and `~/.config/leech` on Linux. A folder given on the command line is scanned that once.
-
-On a Mac, with Homebrew:
-
-```sh
-brew install --cask mineiro/tap/leech-app
-```
-
-Or download `Leech-VERSION.dmg` from the [latest release](https://github.com/mineiro/leech/releases/latest) and drag Leech to Applications. It's signed with a Developer ID and notarized by Apple, so it opens without a warning. With Nix, it's `github:mineiro/leech#leech-app`, and `pkgs.leech-app` through the overlay.
-
-To build it yourself, on a Mac:
-
-```sh
-app/app.sh          # build/Leech.app; --universal for Intel too
-open build/Leech.app
-```
-
-On Linux, download `leech-app-linux-x86_64.tar.gz` or `leech-app-linux-arm64.tar.gz` from the [latest release](https://github.com/mineiro/leech/releases/latest) and unpack it into `~/.local` (or `/usr/local`): it brings `bin/leech-app`, its pictures, a desktop entry and icons.
-
-```sh
-gh release download -R mineiro/leech -p 'leech-app-linux-x86_64.tar.gz' -O - | tar -xz -C ~/.local
-```
-
-It needs glibc 2.39 or later (Ubuntu 24.04, Debian 13, Fedora 40 and newer), a Vulkan driver, and the usual desktop libraries: Wayland or X11, xkbcommon, FreeType, HarfBuzz and Fontconfig. It draws with [wgpu-native](https://github.com/gfx-rs/wgpu-native), linked in. With Nix, it's `github:mineiro/leech#leech-app` here too, and `pkgs.leech-app` through the overlay; on NixOS it needs `hardware.graphics.enable`, as any Vulkan program does. To build it yourself, `app/linux.sh` makes the same archive in `build/`.
 
 ## What it finds
 
@@ -247,7 +270,7 @@ Age is the time since the newest file in the folder, or the folder itself, was m
 | `sim.blood` | simulator runtimes |
 | `tui.blood` | terminal loop |
 | `tui/` | state, layout, drawing and the leech |
-| `app/` | the app, a package of its own: window, review, native Touch ID and Finder (`app/native/`) |
+| `app/` | the app, a package of its own: window, review, About, and the system's Touch ID, Finder and folder picker (`app/native/`) |
 
 ## Develop
 
@@ -267,10 +290,15 @@ git config core.hooksPath .githooks
 | `scripts/sign.sh` | signs `build/Leech.app` and has Apple notarize it; GitHub runs it |
 | `scripts/try.sh` | tries a signed app the way a new Mac would; GitHub runs it |
 | `scripts/publish.sh` | points the Nix flake, the Homebrew formula and the cask at the new release |
+| `scripts/install-wgpu.sh` | installs wgpu-native, pinned by hash, for building the app on Linux |
+| `scripts/linux-app.sh` | builds the app's archive on Linux, as a release does, and checks it |
 | `app/app.sh` | builds `build/Leech.app` on a Mac |
 | `app/linux.sh` | builds the app's archive on Linux |
+| `app/native/picker_test.sh` | tests the Linux folder picker; `check.sh` runs it |
+| `design/social/render.sh` | renders GitHub's social preview |
+| `design/readme/render.sh` | renders the app's pictures above, from a made-up `~/Code` |
 
-To release, run `scripts/release.sh 0.2.0`. It raises the version of the command and the app, checks and builds everything here, and pushes the tag. GitHub then builds the command for each system and the app for both kinds of Mac. A job that runs none of the built code signs the app and has Apple notarize it, and others try it on macOS 15 and 26. The release is published with attestations, and the script then points Homebrew and Nix at it. If it stops halfway, `scripts/publish.sh` finishes the job. GitHub also checks each push to `main` and each pull request on Linux; the audit runs only on your machine.
+To release, run `scripts/release.sh 0.2.0`. It raises the version of the command and the app, checks and builds everything here, and pushes the tag. GitHub then builds the command for each system, and the app for both kinds of Mac and both kinds of Linux machine. A job that runs none of the built code signs the Mac app and has Apple notarize it, and others try it on macOS 15, on Apple silicon and Intel, and on macOS 26. The release is published with attestations, and the script then points Homebrew and Nix at it. If it stops halfway, `scripts/publish.sh` finishes the job. GitHub also checks each push to `main` and each pull request on Linux; the audit runs only on your machine.
 
 ## Contribute
 
@@ -278,4 +306,4 @@ Issues are welcome: bugs, folders leech should find, and ideas. Pull requests ar
 
 ## License
 
-[MIT](LICENSE). The program also contains parts of Blood, under the licenses in [`licenses/blood`](licenses/blood).
+[MIT](LICENSE). The command and the app also contain parts of Blood, under the licenses in [`licenses/blood`](licenses/blood), and the Linux app contains wgpu-native, under those in [`licenses/wgpu-native`](licenses/wgpu-native).
