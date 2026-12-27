@@ -1,5 +1,7 @@
 // What Leech asks of the system on Linux. There is no Touch ID or Finder here: confirming
 // is a hold, and the Trash is the freedesktop.org one, which leech writes itself.
+#include <errno.h>
+#include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -64,19 +66,44 @@ static const char *picker(void) {
 
 int32_t leech_gui_can_choose(void) { return picker() != NULL; }
 
-// Waits for the picker, as the Mac's panel waits: the folder's path, or -1.
-int64_t leech_gui_choose_folder(uint8_t *out, size_t cap) {
+// The picker runs beside the window, which keeps drawing and answering the compositor
+// (a window that stops answering is called "not responding"): begin starts it, and each
+// frame, poll reads what it has said so far.
+static FILE *chooser;
+static char said[4096];
+static size_t said_n;
+
+// 1 if the picker is up, 0 if there is none.
+int32_t leech_gui_choose_begin(void) {
+    if (chooser != NULL) return 1;
     const char *cmd = picker();
-    if (cmd == NULL) return -1;
-    FILE *p = popen(cmd, "r");
-    if (p == NULL) return -1;
-    char line[4096] = {0};
-    char *got = fgets(line, sizeof line, p);
-    int status = pclose(p);
-    if (got == NULL || status != 0) return -1;
-    size_t n = strcspn(line, "\n");
-    if (n == 0 || line[0] != '/' || n > cap) return -1;
-    memcpy(out, line, n);
+    if (cmd == NULL) return 0;
+    chooser = popen(cmd, "r");
+    if (chooser == NULL) return 0;
+    int fd = fileno(chooser);
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+    said_n = 0;
+    return 1;
+}
+
+// -2 while the picker is up; then the chosen folder's path, or -1 if none was chosen.
+int64_t leech_gui_choose_poll(uint8_t *out, size_t cap) {
+    if (chooser == NULL) return -1;
+    int fd = fileno(chooser);
+    while (said_n < sizeof said) {
+        ssize_t r = read(fd, said + said_n, sizeof said - said_n);
+        if (r > 0) { said_n += (size_t)r; continue; }
+        if (r < 0 && errno == EINTR) continue;
+        if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return -2;
+        break;
+    }
+    // It has finished, or said more than any path: wait for it to go.
+    int status = pclose(chooser);
+    chooser = NULL;
+    size_t n = 0;
+    while (n < said_n && said[n] != '\n') n++;
+    if (status != 0 || n == 0 || n == sizeof said || said[0] != '/' || n > cap) return -1;
+    memcpy(out, said, n);
     return (int64_t)n;
 }
 

@@ -111,6 +111,8 @@ pub struct App {
     pub starts_shown: Vec<str>,
     pub can_choose: bool,
     pub typed: str,
+    /// The system's folder picker is up.
+    pub choosing: bool,
     /// The review's list is scrolled, so its top edge needs a line under the title.
     pub rv_scrolled: bool,
     /// The project whose header is pinned over the list (its index plus one, 0 for none), how
@@ -134,7 +136,7 @@ pub fn App.empty(hold: bool) -> App {
         t: 0.0, px: 590.0, py: 380.0, sheet: false,
         linux: hold,
         tone: Tone { light: false }, holding: false, held: 0.0, shift: false, key_hold: false, key_seen: 0.0, key_repeated: false, keys_lift: std.os.macos(), fed_mb: 0, fed_at: -10.0, picked: 0, note: "", filter: 0, search: "", sort: 0, closed: [], rv_open: [], sheet_at: -10.0, rv_pos: 0, on_go: false, rv_all: false, auth: false, dropped: [], rv_note: "", res: no_outcome(), res_shown: false, res_details: false,
-        reduced: false, jar: [], jar_light: [], jar_b: 0.0, jar_t: 0.0, jar_bv: 0.0, jar_tv: 0.0, win_h: 760.0, welcome: false, starts: [], starts_shown: [], can_choose: std.os.macos(), typed: "", rv_scrolled: false, pin: 0, pin_y: 0.0, pin_h: 0.0, disk_name: "", disk_total_mb: 0, disk_free_mb: 0, disk_at: -10.0,
+        reduced: false, jar: [], jar_light: [], jar_b: 0.0, jar_t: 0.0, jar_bv: 0.0, jar_tv: 0.0, win_h: 760.0, welcome: false, starts: [], starts_shown: [], can_choose: std.os.macos(), typed: "", choosing: false, rv_scrolled: false, pin: 0, pin_y: 0.0, pin_h: 0.0, disk_name: "", disk_total_mb: 0, disk_free_mb: 0, disk_at: -10.0,
     }
 }
 
@@ -326,7 +328,7 @@ pub fn on(mut a: App, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         },
         Msg.OpenTrash => a.effects.push(Effect.OpenTrash),
         Msg.Rescan => if !a.deleting && !a.sheet && !a.welcome { a.effects.push(Effect.Rescan) },
-        Msg.Choose => if !a.deleting && !a.sheet && a.can_choose { a.effects.push(Effect.Choose) },
+        Msg.Choose => if !a.deleting && !a.sheet && a.can_choose && !a.choosing { a.effects.push(Effect.Choose) },
         Msg.Start(k) => if !a.deleting && !a.sheet && k < a.starts.len() { a.effects.push(Effect.Scan(a.starts[k].clone())) },
         Msg.Typed(t) => a.typed = t,
         Msg.StartTyped => if !a.deleting && !a.sheet && !a.typed.trim().is_empty() { a.effects.push(Effect.Scan(a.typed.trim())) },

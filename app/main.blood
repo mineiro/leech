@@ -438,11 +438,15 @@ fn run() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui
                 Effect.PutBack(k) => put_back(mut a, s, k),
                 Effect.Reveal(path) => { let _ = reveal(path) },
                 Effect.Rescan => start_scan(mut a, mut s, s.places.root.clone()),
-                Effect.Choose => {
-                    let picked = choose_folder()
-                    if !picked.is_empty() { begin(mut a, mut s, picked, shooting) }
-                },
+                Effect.Choose => a.choosing = choose_begin(),
                 Effect.Scan(path) => begin(mut a, mut s, expand(path, s.home), shooting),
+            }
+        }
+        if a.choosing {
+            let (done, picked) = chosen()
+            if done {
+                a.choosing = false
+                if !picked.is_empty() { begin(mut a, mut s, picked, shooting) }
             }
         }
         delete_some(mut a, mut round, s)
@@ -536,7 +540,7 @@ fn run() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui
             break
         }
         let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0u64, 16u64)
-        let wait: u64 = if lively || busy || shooting { 16 } else { 250 }
+        let wait: u64 = if lively || busy || shooting || a.choosing { 16 } else { 250 }
         let n = sh.poll_window(wait, mut into, mut w, ui.OutlineText { advance: 8.0 })
         for i in 0..n {
             let e = into[i]

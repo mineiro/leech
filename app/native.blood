@@ -12,7 +12,8 @@ pub extern service Native {
     priv fn reveal(path: [u8]) -> i32 = "leech_gui_reveal";
     priv fn reduce_motion() -> i32 = "leech_gui_reduce_motion";
     priv fn dark() -> i32 = "leech_gui_dark";
-    priv fn choose_folder(mut out: [u8]) -> i64 = "leech_gui_choose_folder";
+    priv fn choose_begin() -> i32 = "leech_gui_choose_begin";
+    priv fn choose_poll(mut out: [u8]) -> i64 = "leech_gui_choose_poll";
     priv fn can_choose() -> i32 = "leech_gui_can_choose";
     priv fn disk_name(path: [u8], mut out: [u8]) -> i64 = "leech_gui_disk_name";
     priv fn disk_total_mb(path: [u8]) -> i64 = "leech_gui_disk_total_mb";
@@ -42,11 +43,15 @@ pub fn resources() -> str needs { Native } {
 /// Whether the system has a folder picker: always on a Mac; on Linux, zenity or kdialog.
 pub fn can_choose() -> bool needs { Native } { Native.can_choose() == 1 }
 
-/// The folder the person picked in the system's panel, or nothing.
-pub fn choose_folder() -> str needs { Native } {
+/// Puts up the system's folder picker. False if there is none.
+pub fn choose_begin() -> bool needs { Native } { Native.choose_begin() == 1 }
+
+/// Whether the picker is done, and if so the folder chosen, or nothing.
+pub fn chosen() -> (bool, str) needs { Native } {
     let buf: Vec<u8> = Vec.filled(4096, 0u8)
-    let n = Native.choose_folder(mut buf.items.slice_mut(0, 4096))
-    text_of(buf, n)
+    let n = Native.choose_poll(mut buf.items.slice_mut(0, 4096))
+    if n == -2 { return (false, "") }
+    (true, text_of(buf, n))
 }
 
 fn text_of(buf: Vec<u8>, n: i64) -> str {

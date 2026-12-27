@@ -105,7 +105,11 @@ int32_t leech_gui_reduce_motion(void) {
 // none was chosen.
 int32_t leech_gui_can_choose(void) { return 1; }
 
-int64_t leech_gui_choose_folder(uint8_t *out, size_t cap) {
+// The panel runs the app's events itself while it's up, so the window goes on drawing:
+// begin waits for it, and poll hands over the folder chosen.
+static NSString *chosen;
+
+int32_t leech_gui_choose_begin(void) {
     @autoreleasepool {
         NSOpenPanel *panel = [NSOpenPanel openPanel];
         panel.canChooseFiles = NO;
@@ -113,9 +117,16 @@ int64_t leech_gui_choose_folder(uint8_t *out, size_t cap) {
         panel.allowsMultipleSelection = NO;
         panel.prompt = @"Scan";
         panel.message = @"Choose a folder to look for build folders in.";
-        if ([panel runModal] != NSModalResponseOK || panel.URL == nil) return -1;
-        return copy_out(panel.URL.path, out, cap);
+        chosen = ([panel runModal] == NSModalResponseOK && panel.URL != nil) ? panel.URL.path : nil;
+        return 1;
     }
+}
+
+int64_t leech_gui_choose_poll(uint8_t *out, size_t cap) {
+    NSString *path = chosen;
+    chosen = nil;
+    if (path == nil) return -1;
+    return copy_out(path, out, cap);
 }
 
 // The disk `path` is on: its name, as the Finder shows it, and its size and free space in
