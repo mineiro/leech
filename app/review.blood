@@ -51,16 +51,6 @@ fn open_group(a: App, section: u64, project: str) -> bool {
 
 
 
-/// The way back, beside the macOS window buttons (at the left edge on Linux).
-fn back_bar(a: App, mut v: ui.View<Msg>) {
-    let hue = a.tone
-    let n = a.latched()
-    v.row("bar", ui.Box { h: .Fixed(TOOLBAR), gap: 10.0, align: .Center, pad: ui.Insets { left: if a.linux { 12.0 } else { LIGHTS + 8.0 }, right: 16.0, top: 2.0 } }) { mut v =>
-        capsule(hue, mut v, "back", "chevron.left", "Folders", Msg.Keep)
-        toolbar_title(hue, mut v, "Review", "${n} selected")
-    }
-    v.rect("rule", ui.Box { h: .Fixed(0.5), style: v.style(ui.Style { bg: .Some(ink(hue, 0x2e2a27)) }) })
-}
 
 
 
@@ -174,9 +164,9 @@ pub fn restore_cmd(f: Folder) -> str {
 fn path_line(hue: Tone, mut v: ui.View<Msg>, f: Folder, with_project: bool) {
     let rel = "${inside(f)}${f.name}"
     let (pre, key, post) = tell(rel, if with_project { 60 - std.num.min(f.project.len(), 30) } else { 64 })
-    let dim = if with_project { 0xa8a298 } else { MUTE }
+    let dim = if with_project { TEXT2 } else { MUTE }
     v.row("p", ui.Box { gap: 0.0 }) { mut v =>
-        if with_project { txt(hue, mut v, "j", "${f.project}/", 0xbdb7ae, 13.0, 1) }
+        if with_project { txt(hue, mut v, "j", "${f.project}/", TEXT2, 13.0, 1) }
         if !pre.is_empty() { txt(hue, mut v, "a", pre, dim, 13.0, 0) }
         txt(hue, mut v, "k", key, CREAM, 13.0, 2)
         if !post.is_empty() { txt(hue, mut v, "b", post, dim, 13.0, 0) }
@@ -266,7 +256,8 @@ fn is_focused(a: App, code: u64) -> bool {
 
 /// The style of a row the keyboard is on.
 fn focus_ring(hue: Tone, mut v: ui.View<Msg>, on: bool, pad: ui.Insets, radius: f32) -> ui.StyleId {
-    v.style(ui.Style { radius, pad, border: .Some(if on { ui.Color.from_rgb(hue.of(SEL), 0.7) } else { ui.Color.from_rgb(0x000000, 0.0) }), border_w: 1.0, bg: .Some(if on { ink(hue, 0x24211e) } else { ui.Color.from_rgb(0x000000, 0.0) }), hover_bg: .Some(ink(hue, 0x1c1a19)) })
+    // Focus by contrast: the accent's soft fill, as a selected row; hover is quieter.
+    v.style(ui.Style { radius, pad, bg: .Some(if on { ink(hue, ACCENT_SOFT) } else { ui.Color.from_rgb(0x000000, 0.0) }), hover_bg: .Some(ink(hue, if on { ACCENT_SOFT } else { LINE })) })
 }
 
 /// What the system asks for Touch ID, in leech's words. The real app hands this text to
@@ -319,19 +310,25 @@ fn head_of(a: App, p: u64) -> str {
     if pr.folders.is_empty() { pr.name.clone() } else { a.folders[pr.folders[0]].head.clone() }
 }
 
-/// The review before deleting, in the whole window, as a Mac confirmation: what it does in
-/// one sentence, the folders in two plain lists, and Cancel beside the action. It slides
-/// in from the right, as the next step.
+/// The review before deleting, as a Mac sheet over the dimmed window: what it does in one
+/// sentence, the folders in two plain lists, and Cancel beside the action.
 pub fn review(a: App, mut v: ui.View<Msg>) {
     let hue = a.tone
-    let k = if a.reduced { 1.0 } else { std.f32.clamp((a.t - a.sheet_at) / 0.18, 0.0, 1.0) }
+    let k = if a.reduced { 1.0 } else { std.f32.clamp((a.t - a.sheet_at) / 0.22, 0.0, 1.0) }
     let ease = 1.0 - (1.0 - k) * (1.0 - k) * (1.0 - k)
-    let page = v.style(ui.Style { bg: .Some(ink(hue, PANEL)), opacity: ease })
-    v.col("review-page", ui.Box { h: .Fill, pad: ui.Insets { left: 28.0 * (1.0 - ease) }, style: page }) { mut v =>
-        v.col("review", ui.Box { h: .Fill }) { mut v =>
-            back_bar(a, mut v)
+    let scrim = (if hue.light { 0.08 } else { 0.25 }) * ease
+    // An overlay that takes the pointer, so nothing under the sheet answers clicks or hover.
+    let dim = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x000000, scrim)) })
+    v.col("review-page", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 40.0, top: TOOLBAR - 8.0, right: 40.0, bottom: 28.0 }, style: dim }) { mut v =>
+        let sheet = v.style(ui.Style {
+            overlay: true, blocks_input: true, radius: 26.0, bg: .Some(ink(hue, CHROME)), border: .Some(ink(hue, HAIRLINE_STRONG)), border_w: 1.0, clip_children: true,
+            shadow_blur: 40.0, shadow_dy: 12.0, shadow_alpha: if hue.light { 0.22 } else { 0.5 },
+            opacity: ease, scale: 0.97 + 0.03 * ease, anchor_y: 0.0,
+        })
+        v.col("review", ui.Box { h: .Fill, max_w: 780.0, style: sheet }) { mut v =>
+            v.describe_dialog()
             review_head(a, mut v)
-            v.scroll("manifest", ui.Box { h: .Fill, gap: 22.0, pad: ui.Insets { left: 28.0, top: 4.0, right: 28.0, bottom: 20.0 } }) { mut v =>
+            v.scroll("manifest", ui.Box { h: .Fill, gap: 20.0, pad: ui.Insets { left: 20.0, top: 4.0, right: 20.0, bottom: 20.0 } }) { mut v =>
                 for section in 0..2u64 { manifest_section(a, mut v, section) }
             }
             review_foot(a, mut v)
@@ -350,15 +347,15 @@ pub fn frees_line(a: App) -> str {
 
 fn review_head(a: App, mut v: ui.View<Msg>) {
     let hue = a.tone
-    v.col("head", ui.Box { gap: 4.0, pad: ui.Insets { left: 28.0, top: 22.0, right: 28.0, bottom: 18.0 } }) { mut v =>
-        txt(hue, mut v, "q", action_question(a), CREAM, 20.0, 2)
-        txt(hue, mut v, "s", frees_line(a), 0xbdb7ae, 13.0, 0)
+    v.col("head", ui.Box { gap: 3.0, pad: ui.Insets { left: 22.0, top: 20.0, right: 22.0, bottom: 16.0 } }) { mut v =>
+        txt(hue, mut v, "q", action_question(a), CREAM, 17.0, 3)
+        txt(hue, mut v, "s", frees_line(a), MUTE, 12.0, 0)
     }
 }
 
 /// Takes folders out of the selection: a quiet minus that darkens under the pointer.
 fn exclude_button(hue: Tone, mut v: ui.View<Msg>, key: str, move m: Msg) {
-    let s = v.style(ui.Style { radius: 11.0, hover_bg: .Some(ink(hue, GLASS)) })
+    let s = v.style(ui.Style { radius: 11.0, hover_bg: .Some(ink(hue, QUIET_ON)) })
     v.col(key, ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), align: .Center, justify: .Center, style: s }) { mut v =>
         v.on_click(move m)
         symbol(hue, mut v, "i", "minus.circle", 16.0, 13.0, 1, MUTE)
@@ -390,7 +387,7 @@ fn flag_slot(hue: Tone, mut v: ui.View<Msg>, flagged: bool) {
 fn folder_row(a: App, mut v: ui.View<Msg>, i: u64, flagged: bool) {
     let hue = a.tone
     let f = a.folders[i].clone()
-    v.row_ix(i, ui.Box { gap: 10.0, align: .Center, style: focus_ring(hue, mut v, is_focused(a, i), ui.Insets.xy(10.0, 6.0), 7.0) }) { mut v =>
+    v.row_ix(i, ui.Box { gap: 10.0, align: .Center, style: focus_ring(hue, mut v, is_focused(a, i), ui.Insets.xy(10.0, 6.0), 10.0) }) { mut v =>
         flag_slot(hue, mut v, flagged)
         v.col("w", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
             path_line(hue, mut v, f, flagged)
@@ -424,13 +421,13 @@ fn bunch_row(a: App, mut v: ui.View<Msg>, section: u64, p: u64, lvl: u64) {
     if keys.len() > 4 { names.push(", and ${keys.len() - 4} more") }
     let kind = if f0.restore.starts_with("terraform") { "Terraform folders" } else if lvl == 1 { "package caches" } else { "folders" }
     let open = bunch_open(a, section, p, lvl)
-    let st = focus_ring(hue, mut v, is_focused(a, bunch_code(section, p, lvl)), ui.Insets.xy(10.0, 6.0), 7.0)
+    let st = focus_ring(hue, mut v, is_focused(a, bunch_code(section, p, lvl)), ui.Insets.xy(10.0, 6.0), 10.0)
     v.row_ix(2000000 + lvl * 100000 + p, ui.Box { gap: 10.0, align: .Center, style: st }) { mut v =>
         v.on_click(Msg.BunchFold(section, p, lvl))
         flag_slot(hue, mut v, true)
         v.col("w", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
             v.row("p", ui.Box { gap: 6.0, align: .Center }) { mut v =>
-                txt(hue, mut v, "j", "${a.projects[p].name}/", 0xbdb7ae, 13.0, 0)
+                txt(hue, mut v, "j", "${a.projects[p].name}/", TEXT2, 13.0, 0)
                 txt(hue, mut v, "k", "${rows.len()} $kind", CREAM, 13.0, 1)
                 disclosure(hue, mut v, "c", open)
             }
@@ -462,14 +459,14 @@ fn project_head(a: App, mut v: ui.View<Msg>, section: u64, p: u64) {
     let open = open_group(a, section, pr.name)
     // Open, it heads its folders, sitting close over them; folded, it's a row of its own.
     let pad = if open { ui.Insets { left: 10.0, top: 9.0, right: 10.0, bottom: 3.0 } } else { ui.Insets.xy(10.0, 7.0) }
-    let head = focus_ring(hue, mut v, is_focused(a, group_code(section, p)), pad, 7.0)
+    let head = focus_ring(hue, mut v, is_focused(a, group_code(section, p)), pad, 10.0)
     v.row_ix(1000000 + p, ui.Box { gap: 10.0, align: .Center, style: head }) { mut v =>
         if section == 1 {
             v.on_click(Msg.ReviewFold(section, p))
             v.col("c", ui.Box { w: .Fixed(16.0), align: .Center }) { mut v => disclosure(hue, mut v, "d", open) }
         } else { v.spacer("c", .Fixed(16.0), .Fixed(1.0)) }
         v.row("n", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-            txt(hue, mut v, "n", head_of(a, p), 0xbdb7ae, 12.0, 2)
+            txt(hue, mut v, "n", head_of(a, p), TEXT2, 12.0, 2)
             if !open { txt(hue, mut v, "k", "${n} folder${if n == 1 { "" } else { "s" }}, ${restore_cmd(a.folders[first])}", MUTE, 12.0, 0) }
         }
         // A project with one folder shown says its size and minus once, on the folder.
@@ -521,7 +518,7 @@ fn manifest_section(a: App, mut v: ui.View<Msg>, section: u64) {
                 v.row("n", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                     swatch(hue, mut v, "k", if section == 0 { BLOOD } else { TRASHED })
                     txt(hue, mut v, "t", if section == 0 { "Deleted for good" } else { "Moved to the Trash" }, CREAM, 14.0, 2)
-                    txt(hue, mut v, "c", "${count} folder${if count == 1 { "" } else { "s" }}, ${size_text(mb)}", MUTE, 12.0, 0)
+                    txt(hue, mut v, "c", "${count} folder${if count == 1 { "" } else { "s" }} · ${size_text(mb)}", MUTE, 12.0, 0)
                 }
                 v.row("w", ui.Box { pad: ui.Insets { left: 18.0 } }) { mut v =>
                     txt(hue, mut v, "w", if section == 0 { "Gone right away. Building again brings them back." } else { "You can put them back from the Trash until you empty it." }, MUTE, 12.0, 0)
@@ -529,7 +526,7 @@ fn manifest_section(a: App, mut v: ui.View<Msg>, section: u64) {
             }
             if flagged > 0 { quiet_button(hue, mut v, "drop", "Exclude ${flagged} flagged", Msg.DropRisky(section)) }
         }
-        let card = v.style(ui.Style { radius: 10.0, bg: .Some(ink(hue, CARD)), border: .Some(ink(hue, HAIRLINE)), border_w: 0.5, pad: ui.Insets.xy(4.0, 4.0) })
+        let card = v.style(ui.Style { radius: 14.0, bg: .Some(ink(hue, CARD)), border: .Some(ink(hue, HAIRLINE)), border_w: 1.0, pad: ui.Insets.all(6.0) })
         v.col("card", ui.Box { gap: 0.0, style: card }) { mut v =>
             // A hairline sets off each open project, and the flagged folders from the rest;
             // folded projects follow one another as plain rows.
@@ -555,10 +552,10 @@ fn manifest_section(a: App, mut v: ui.View<Msg>, section: u64) {
                     },
                     Entry.Row(i) => folder_row(a, mut v, i, false),
                     Entry.More(n) => {
-                        let st = focus_ring(hue, mut v, is_focused(a, MORE + section), ui.Insets { left: 36.0, top: 8.0, right: 10.0, bottom: 8.0 }, 7.0)
+                        let st = focus_ring(hue, mut v, is_focused(a, MORE + section), ui.Insets { left: 36.0, top: 8.0, right: 10.0, bottom: 8.0 }, 10.0)
                         v.row("more", ui.Box { align: .Center, style: st }) { mut v =>
                             v.on_click(Msg.ShowAll)
-                            txt(hue, mut v, "t", "Show ${n} more", SEL, 12.0, 1)
+                            txt(hue, mut v, "t", "Show ${n} more", ACCENT, 12.0, 1)
                         }
                     },
                 }
@@ -584,29 +581,30 @@ pub fn verb(a: App) -> str {
 
 fn review_foot(a: App, mut v: ui.View<Msg>) {
     let hue = a.tone
-    v.rect("rule", ui.Box { h: .Fixed(0.5), style: v.style(ui.Style { bg: .Some(ink(hue, HAIRLINE)) }) })
-    let bar = v.style(ui.Style { bg: .Some(ink(hue, CHROME)) })
-    v.row("foot", ui.Box { gap: 12.0, align: .Center, pad: ui.Insets.xy(28.0, 14.0), style: bar }) { mut v =>
+    v.rect("rule", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(ink(hue, HAIRLINE)) }) })
+    v.row("foot", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets.xy(20.0, 14.0) }) { mut v =>
         if !a.dropped.is_empty() { capsule(hue, mut v, "undo", "arrow.uturn.backward", "Undo", Msg.Undo) }
         v.col("why", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-            if !a.rv_note.is_empty() { txt(hue, mut v, "chg", a.rv_note, CREAM, 12.0, 0) }
+            if !a.rv_note.is_empty() { txt(hue, mut v, "chg", a.rv_note, TEXT2, 12.0, 0) }
             let gate = gate_line(a)
             if !gate.is_empty() { txt(hue, mut v, "r", gate, MUTE, 12.0, 0) }
         }
         let on_keep = a.rv_pos == 0 && !a.on_go
-        let quiet = v.style(ui.Style { radius: 8.0, pad: ui.Insets.xy(18.0, 0.0), bg: .Some(ink(hue, CONTROL)), hover_bg: .Some(ink(hue, CONTROL_HI)), border: .Some(ink(hue, if on_keep { SEL } else { HAIRLINE })), border_w: if on_keep { 1.5 } else { 0.5 } })
-        v.row("keep", ui.Box { w: .Hug, h: .Fixed(32.0), align: .Center, style: quiet }) { mut v =>
+        // The keyboard's place is a 2-point ring in the accent, as macOS draws it.
+        let quiet = v.style(ui.Style { radius: 15.0, pad: ui.Insets.xy(15.0, 0.0), bg: .Some(ink(hue, CONTROL)), hover_bg: .Some(ink(hue, CONTROL_HI)), pressed_bg: .Some(ink(hue, QUIET_ON)), border: .Some(ink(hue, if on_keep { ACCENT } else { HAIRLINE })), border_w: if on_keep { 2.0 } else { 1.0 } })
+        v.row("keep", ui.Box { w: .Hug, h: .Fixed(30.0), align: .Center, style: quiet }) { mut v =>
             v.on_click(Msg.Keep)
-            txt(hue, mut v, "t", "Cancel", CREAM, 13.0, 1)
+            txt(hue, mut v, "t", "Cancel", CREAM, 12.5, 0)
         }
         let twice = asks_twice(a)
         if a.latched() == 0 {} else if twice && a.linux { hold_button(a, mut v) } else {
             let (dn, _, _, _) = split(a)
-            let go = v.style(ui.Style { radius: 8.0, pad: ui.Insets.xy(18.0, 0.0), bg: .Some(ink(hue, if dn > 0 { BLOOD } else { ASH_BUTTON })), hover_bg: .Some(ink(hue, if dn > 0 { 0xf02a46 } else { 0x92817a })), border: .Some(if a.on_go { ink(hue, SEL) } else { ink(hue, if dn > 0 { BLOOD } else { ASH_BUTTON }) }), border_w: if a.on_go { 2.0 } else { 0.0 } })
-            v.row("go", ui.Box { w: .Hug, h: .Fixed(32.0), gap: 7.0, align: .Center, style: go }) { mut v =>
+            let base = if dn > 0 { BLOOD } else { ASH_BUTTON }
+            let go = v.style(ui.Style { radius: 15.0, pad: ui.Insets.xy(15.0, 0.0), bg: .Some(ink(hue, base)), hover_bg: .Some(ink(hue, if dn > 0 { 0xf02a46 } else { 0x92817a })), border: .Some(ink(hue, if a.on_go { ACCENT } else { base })), border_w: if a.on_go { 2.0 } else { 0.0 } })
+            v.row("go", ui.Box { w: .Hug, h: .Fixed(30.0), gap: 6.0, align: .Center, style: go }) { mut v =>
                 v.on_click(Msg.Confirm)
-                if twice { v.icon("touch", "touchid", ui.Size { w: 15.0, h: 15.0 }, ui.IconSpec {}) }
-                txt(hue, mut v, "t", verb(a), 0xffffff, 13.0, 2)
+                if twice { v.icon("touch", "touchid", ui.Size { w: 14.0, h: 14.0 }, ui.IconSpec {}) }
+                txt(hue, mut v, "t", verb(a), 0xffffff, 12.5, 2)
             }
         }
     }

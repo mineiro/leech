@@ -601,7 +601,8 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
     if a.sheet && !a.dropped.is_empty() { v.key(ui.KeyIn.Char('z'), command(), Msg.Undo) }
     let root = v.style(ui.Style { bg: .Some(ink(hue, PAPER)) })
     v.stack("root", ui.Box { h: .Fill, style: root }) { mut v =>
-        // The review takes the whole window.
-        if a.sheet { review(a, mut v) } else { ledger_d(a, mut v) }
+        // The review is a sheet over the window, which stays under it, dimmed.
+        ledger_d(a, mut v)
+        if a.sheet { review(a, mut v) }
     }
 }

@@ -1,18 +1,41 @@
 /// Colours, text, and the hold-to-confirm button.
 namespace gui
 
-pub const PAPER: u32 = 0x0c0c0c
-pub const PANEL: u32 = 0x151313
-pub const LINE: u32 = 0x262222
-pub const CREAM: u32 = 0xedece7
-pub const MUTE: u32 = 0x8f8a82
+// The palette, as a Mac app's tokens (after Bruco's warm Ember theme). Each is written as
+// it is in the dark; `Tone.of` gives its light value.
+
+/// The window: title bar, sidebar, and sheets.
+pub const PAPER: u32 = 0x161210
+pub const CHROME: u32 = 0x161210
+/// The inset content panel, and the lists in a sheet.
+pub const PANEL: u32 = 0x1b1613
+pub const CARD: u32 = 0x1b1613
+/// Row hover, quiet fills, and the size bars' track.
+pub const LINE: u32 = 0x251e1a
+/// Borders and rules, and the stronger ones round sheets and toasts.
+pub const HAIRLINE: u32 = 0x2c2420
+pub const HAIRLINE_STRONG: u32 = 0x3d322c
+/// Text: primary, secondary, and captions.
+pub const CREAM: u32 = 0xefe8e4
+pub const TEXT2: u32 = 0xaca097
+pub const MUTE: u32 = 0x8b7e76
 pub const DIM: u32 = 0x4b4743
+/// Buttons and the search field, and their hover.
+pub const CONTROL: u32 = 0x2a2320
+pub const CONTROL_HI: u32 = 0x342b27
+pub const FIELD: u32 = 0x1a1512
+/// The Mac's accent: checkboxes, the keyboard's focus, links, and the primary button.
+pub const ACCENT: u32 = 0x0a84ff
+/// The accent blended into the panel, for the picked row and tinted fills.
+pub const ACCENT_SOFT: u32 = 0x163555
+/// A quiet control that's on: a segment, a sidebar item.
+pub const QUIET_ON: u32 = 0x302825
+/// The panel blended with the warning amber, behind a banner that warns.
+pub const WARN_SOFT: u32 = 0x2b2216
 pub const BLOOD: u32 = 0xdc1f3a
 /// The confirm button when everything goes to the Trash: active, but not blood.
 pub const ASH_BUTTON: u32 = 0x7f6f67
 pub const GLASS: u32 = 0x3a3434
-/// A list's surface, a step up from the window: lighter in the dark, white in the light.
-pub const CARD: u32 = 0x1d1b1a
 
 /// The light or dark look. Colours are written as they are in the dark, and `of` gives their
 /// light counterpart.
@@ -42,7 +65,22 @@ pub fn Tone.of(k: Tone, rgb: u32) -> u32 {
         0x6b5d57 => 0x9c8d86,
         0x7f6f67 => 0x6f5f57,
         0x92817a => 0x7d6c65,
-        0x1d1b1a => 0xfdfcfb,
+        // The tokens, as Bruco's Ember theme has them in the light.
+        0x161210 => 0xf3efec,
+        0x1b1613 => 0xffffff,
+        0x251e1a => 0xf1ece8,
+        0x2c2420 => 0xe7e1dc,
+        0x3d322c => 0xd2c9c2,
+        0xefe8e4 => 0x1f1a17,
+        0xaca097 => 0x62574f,
+        0x8b7e76 => 0x6f6359,
+        0x2a2320 => 0xebe5e0,
+        0x342b27 => 0xe0d9d3,
+        0x1a1512 => 0xffffff,
+        0x0a84ff => 0x007aff,
+        0x163555 => 0xd9ebff,
+        0x302825 => 0xe6e0db,
+        0x2b2216 => 0xfbf1e0,
         // Text that sits on blood or ash stays white.
         0xffffff => 0xffffff,
         _ => flip_lightness(rgb),
@@ -91,8 +129,8 @@ fn hold_button(a: App, mut v: ui.View<Msg>) {
     // ash when everything goes to the Trash. Holding sweeps a lighter fill across.
     let (dn, _, _, _) = split(a)
     let base = if dn > 0 { BLOOD } else { ASH_BUTTON }
-    let frame = v.style(ui.Style { radius: 8.0, bg: .Some(ink(hue, base)), border: .Some(ink(hue, if a.on_go { SEL } else { base })), border_w: if a.on_go { 2.5 } else { 1.5 }, clip_children: true })
-    v.stack("hold", ui.Box { w: .Fixed(250.0), h: .Fixed(32.0), style: frame }) { mut v =>
+    let frame = v.style(ui.Style { radius: 15.0, bg: .Some(ink(hue, base)), border: .Some(ink(hue, if a.on_go { ACCENT } else { base })), border_w: 2.0, clip_children: true })
+    v.stack("hold", ui.Box { w: .Fixed(250.0), h: .Fixed(30.0), style: frame }) { mut v =>
         v.on_input { move e => match e.kind {
             ui.InputKind.Down { .. } => ui.Reply.Send(Msg.HoldStart),
             ui.InputKind.Up { .. } | ui.InputKind.Cancel | ui.InputKind.Leave => ui.Reply.Send(Msg.HoldEnd),
@@ -101,7 +139,7 @@ fn hold_button(a: App, mut v: ui.View<Msg>) {
         let fill = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xffffff, 0.28)) })
         v.rect("fill", ui.Box { w: .Fixed(250.0 * a.held), h: .Fill, style: fill })
         v.col("label", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            txt(hue, mut v, "t", if a.holding { "Keep holding…" } else { hold_label(a) }, 0xffffff, 13.0, 2)
+            txt(hue, mut v, "t", if a.holding { "Keep holding…" } else { hold_label(a) }, 0xffffff, 12.5, 2)
         }
     }
 }

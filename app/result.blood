@@ -41,21 +41,16 @@ pub fn outcome_detail(o: Outcome) -> str {
     out
 }
 
-/// A system-style push button, as in a macOS banner.
-fn banner_button(hue: Tone, mut v: ui.View<Msg>, key: str, label: str, move m: Msg) {
-    let s = v.style(ui.Style { radius: 6.0, pad: ui.Insets.xy(10.0, 4.0), bg: .Some(ink(hue, 0x34312e)), hover_bg: .Some(ink(hue, 0x403c38)), border: .Some(ink(hue, 0x4a4540)), border_w: 0.5 })
-    v.row(key, ui.Box { w: .Hug, style: s }) { mut v =>
-        v.on_click(move m)
-        txt(hue, mut v, "t", label, CREAM, 12.0, 1)
-    }
-}
+/// A small capsule button, as in a banner.
+fn banner_button(hue: Tone, mut v: ui.View<Msg>, key: str, label: str, move m: Msg) { small_capsule(hue, mut v, key, label, move m) }
 
 /// The result of the last deletion, above the list, until closed.
 pub fn outcome_banner(a: App, mut v: ui.View<Msg>) {
     let hue = a.tone
     let o = a.res.clone()
     let warn = o.skipped.len() > 0
-    let card = v.style(ui.Style { radius: 10.0, bg: .Some(ink(hue, 0x1d1b19)), border: .Some(ink(hue, if warn { 0x5c4a24 } else { 0x3a3632 })), border_w: 1.0, pad: ui.Insets.xy(12.0, 10.0) })
+    // Quiet when it all went; a warm tint and border when something was left alone.
+    let card = v.style(ui.Style { radius: 12.0, bg: .Some(ink(hue, if warn { WARN_SOFT } else { LINE })), border: .Some(if warn { ui.Color.from_rgb(hue.of(AMBER), 0.45) } else { ink(hue, LINE) }), border_w: 1.0, pad: ui.Insets { left: 12.0, top: 8.0, right: 8.0, bottom: 8.0 } })
     v.col("outcome", ui.Box { gap: 8.0, style: card }) { mut v =>
         v.row("head", ui.Box { gap: 10.0, align: .Center }) { mut v =>
             // A filled circle with a check, or a warning when something was skipped.
@@ -64,14 +59,12 @@ pub fn outcome_banner(a: App, mut v: ui.View<Msg>) {
                 txt(hue, mut v, "g", if warn { "!" } else { "✓" }, if warn { 0x1a1408 } else { 0xffffff }, 12.0, 3)
             }
             v.col("t", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-                txt(hue, mut v, "a", outcome_title(o), CREAM, 13.0, 2)
-                txt(hue, mut v, "b", outcome_detail(o), 0xbdb7ae, 12.0, 0)
+                txt(hue, mut v, "a", outcome_title(o), CREAM, 12.5, 1)
+                txt(hue, mut v, "b", outcome_detail(o), TEXT2, 11.5, 0)
             }
             banner_button(hue, mut v, "more", if a.res_details { "Hide Details" } else { "Show Details" }, Msg.ResultDetails)
             if o.trashed.len() > 0 && !a.linux { banner_button(hue, mut v, "trash", "Open Trash", Msg.OpenTrash) }
-            let x = v.style(ui.Style { radius: 10.0, pad: ui.Insets.xy(6.0, 2.0), color: .Some(ink(hue, MUTE)), hover_color: .Some(ink(hue, CREAM)), hover_bg: .Some(ink(hue, LINE)), font: font(13.0, 1) })
-            v.text("close", "×", x)
-            v.on_click(Msg.ResultClose)
+            icon_button(hue, mut v, "close", "xmark", 24.0, Msg.ResultClose)
         }
         if a.res_details {
             v.scroll("list", ui.Box { h: .Fixed(std.f32.min(220.0, 24.0 * (o.deleted.len() + o.trashed.len() + o.skipped.len() + 3).to_f32())), gap: 2.0 }) { mut v =>
@@ -81,28 +74,28 @@ pub fn outcome_banner(a: App, mut v: ui.View<Msg>) {
                         let f = o.skipped[k].clone()
                         v.row_ix(3 * k, ui.Box { gap: 10.0, align: .Center, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
                             short_path(hue, mut v, f, CREAM, 64)
-                            txt(hue, mut v, "w", o.why[k], 0xbdb7ae, 12.0, 0)
+                            txt(hue, mut v, "w", o.why[k], TEXT2, 12.0, 0)
                         }
                     }
                 }
                 if o.deleted.len() > 0 {
-                    txt(hue, mut v, "dh", "Deleted for good · rebuild to get them back", 0xbdb7ae, 11.0, 2)
+                    txt(hue, mut v, "dh", "Deleted for good · rebuild to get them back", TEXT2, 11.0, 2)
                     for k in 0..o.deleted.len() {
                         let f = o.deleted[k].clone()
                         v.row_ix(3 * k + 1, ui.Box { gap: 10.0, align: .Center, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
-                            short_path(hue, mut v, f, 0xbdb7ae, 56)
+                            short_path(hue, mut v, f, TEXT2, 56)
                             txt(hue, mut v, "r", restore_cmd(f), MUTE, 12.0, 0)
-                            txt(hue, mut v, "s", size_text(f.mb), 0xbdb7ae, 12.0, 6)
+                            txt(hue, mut v, "s", size_text(f.mb), TEXT2, 12.0, 6)
                         }
                     }
                 }
                 if o.trashed.len() > 0 {
-                    txt(hue, mut v, "th", "In the Trash · put back until you empty it", 0xbdb7ae, 11.0, 2)
+                    txt(hue, mut v, "th", "In the Trash · put back until you empty it", TEXT2, 11.0, 2)
                     for k in 0..o.trashed.len() {
                         let f = o.trashed[k].clone()
                         v.row_ix(3 * k + 2, ui.Box { gap: 10.0, align: .Center, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
-                            short_path(hue, mut v, f, 0xbdb7ae, 56)
-                            txt(hue, mut v, "s", size_text(f.mb), 0xbdb7ae, 12.0, 6)
+                            short_path(hue, mut v, f, TEXT2, 56)
+                            txt(hue, mut v, "s", size_text(f.mb), TEXT2, 12.0, 6)
                             banner_button(hue, mut v, "back", "Put Back", Msg.PutBack(k))
                         }
                     }

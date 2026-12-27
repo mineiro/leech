@@ -213,7 +213,7 @@ fn click_folder_with(mut a: App, i: u64, mods: u32) {
     let sh = ui.FakeShell {}
     let text = ui.OutlineText {}
     let _ = w.step_with(a, mut sh, text, draw)
-    let id = ui.key("root").child("ledger-d").child("content").child("body").child("main").child("rows").index(2 * i + 1)
+    let id = ui.key("root").child("ledger-d").child("content").child("inset").child("body").child("main").child("rows").index(2 * i + 1)
     let .Some(row) = w.slab.shown.find(id) else { assert false; return }
     let r = w.slab.shown.presented[row]
     let x = ((r.x + r.w / 2.0) * 16.0).to_i32()
