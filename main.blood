@@ -1,6 +1,6 @@
 namespace leech
 
-const VERSION: str = "0.1.7"
+const VERSION: str = "0.1.8"
 
 /// Finds build folders you can rebuild, and prints the commands to delete them, or with
 /// `--delete` deletes them after asking.
