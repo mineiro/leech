@@ -205,8 +205,9 @@ test "a repeat alone never starts a hold, and key-up lets go where it is reporte
     assert !a.holding && a.held == 0.0
 }
 
-/// Clicks the middle of the list row of folder `i`, as the pointer would.
-fn click_folder(mut a: App, i: u64) {
+/// Clicks the middle of the list row of folder `i` with modifier bits `mods` (1 Cmd, 2 Shift),
+/// as the window's host would send it.
+fn click_folder_with(mut a: App, i: u64, mods: u32) {
     let w = ui.Scene.open<Msg>(64u64, 1180.0, 760.0)
     w.prefer(.Instant)
     let sh = ui.FakeShell {}
@@ -215,10 +216,49 @@ fn click_folder(mut a: App, i: u64) {
     let id = ui.key("root").child("ledger-d").child("content").child("body").child("main").child("rows").index(2 * i + 1)
     let .Some(row) = w.slab.shown.find(id) else { assert false; return }
     let r = w.slab.shown.presented[row]
-    let x = r.x + r.w / 2.0
-    let y = r.y + r.h / 2.0
-    w.input_with(mut a, ui.Input.Down { x, y }, draw, on)
-    w.input_with(mut a, ui.Input.Up { x, y }, draw, on)
+    let x = ((r.x + r.w / 2.0) * 16.0).to_i32()
+    let y = ((r.y + r.h / 2.0) * 16.0).to_i32()
+    for kind in [ui.engine.EV_MOVE, ui.engine.EV_DOWN, ui.engine.EV_UP] {
+        let e = ui.engine.HostEvent { kind, mods: mods, a: x, b: y, t_ns: 0u64 }
+        note_mods(mut a, e)
+        let _ = ui.engine.dispatch_host_event_with(e, mut w, mut a, draw, on)
+    }
+}
+
+fn click_folder(mut a: App, i: u64) { click_folder_with(mut a, i, 0u32) }
+
+/// Four rebuild outputs in one project, biggest first.
+fn four_folders() -> App needs { std.sys.Clock, leech.Disk, std.tasks.Tasks, std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/w/big")?
+    std.sys.write_text("/w/big/Cargo.toml", "")?
+    let names = ["a", "b", "c", "d"]
+    for j in 0..4 {
+        let k = names[j]
+        let n = (4 - j) * 10000
+        std.sys.Fs.make_dir_all("/w/big/$k/target")?
+        std.sys.write_text("/w/big/$k/Cargo.toml", "")?
+        std.sys.write_text("/w/big/$k/target/f", "x".repeat(n))?
+    }
+    std.sys.Fs.make_dir_all("/h/.cargo")?
+    let s = scanner_at_w()
+    scanned(mut s)
+}
+
+test "Cmd-click ticks and unticks one row, and Shift-click ticks every row since the last clicked" {
+    provide { std.sys.MemFs, leech.Disk.Live, leech.Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        let a = four_folders()?
+        assert a.folders.len() == 4
+        click_folder_with(mut a, 0, 1u32)
+        assert a.folders[0].latched
+        click_folder_with(mut a, 3, 2u32)
+        assert a.folders[0].latched && a.folders[1].latched && a.folders[2].latched && a.folders[3].latched
+        // Shift-click on a ticked row unticks the range back to the last one clicked.
+        click_folder(mut a, 1)
+        click_folder_with(mut a, 2, 2u32)
+        assert !a.folders[1].latched && !a.folders[2].latched && a.folders[0].latched && a.folders[3].latched
+        click_folder_with(mut a, 2, 1u32)
+        assert a.folders[2].latched
+    }
 }
 
 test "clicking the first folder of the first project selects that folder alone" {

@@ -119,6 +119,16 @@ pub fn action_question(a: App) -> str {
     "Delete ${dn} and move ${tn} to the Trash?"
 }
 
+/// Every folder row shown now, top to bottom: folded projects' rows don't show.
+pub fn shown_rows(a: App) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for p in 0..a.projects.len() {
+        if a.closed.contains(a.projects[p].name) { continue }
+        for i in shown_of(a, p) { out.push(i) }
+    }
+    out
+}
+
 /// The folders of project `p` that show now, in the chosen order.
 fn shown_of(a: App, p: u64) -> Vec<u64> {
     let out: Vec<u64> = []

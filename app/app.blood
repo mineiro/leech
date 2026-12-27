@@ -61,6 +61,8 @@ pub struct App {
     pub linux: bool,
     pub holding: bool,
     pub held: f32,
+    /// Shift is down, as the last pointer or modifier event said.
+    pub shift: bool,
     /// A hold by Space rather than the pointer. Where the system doesn't say when a key is let
     /// go (Wayland, through pkg/ui), such a hold lasts only while Space keeps repeating: when
     /// Space was last seen, whether it has repeated yet, and whether key-up is reported at all.
@@ -120,7 +122,7 @@ pub fn App.empty(hold: bool) -> App {
         t: 0.0, frames: [], gulp: [], flinch: [], sated: ui.ImageId.none(), gaze: [], blink: ui.ImageId.none(),
         flinch_at: -10.0, px: 590.0, py: 380.0, eased_x: 590.0, eased_y: 380.0, moved_at: -10.0, attention: 0.0, hop_at: -10.0, sheet: false,
         linux: hold,
-        holding: false, held: 0.0, key_hold: false, key_seen: 0.0, key_repeated: false, keys_lift: std.os.macos(), fed_mb: 0, fed_at: -10.0, picked: 0, note: "", filter: 0, search: "", sort: 0, closed: [], rv_open: [], sheet_at: -10.0, rv_pos: 0, on_go: false, rv_all: false, auth: false, dropped: [], rv_note: "", res: no_outcome(), res_shown: false, res_details: false,
+        holding: false, held: 0.0, shift: false, key_hold: false, key_seen: 0.0, key_repeated: false, keys_lift: std.os.macos(), fed_mb: 0, fed_at: -10.0, picked: 0, note: "", filter: 0, search: "", sort: 0, closed: [], rv_open: [], sheet_at: -10.0, rv_pos: 0, on_go: false, rv_all: false, auth: false, dropped: [], rv_note: "", res: no_outcome(), res_shown: false, res_details: false,
         reduced: false, jar: [], jar_b: 0.0, jar_t: 0.0, jar_bv: 0.0, jar_tv: 0.0,
     }
 }
@@ -191,8 +193,24 @@ pub fn on(mut a: App, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if (a.deleting || a.scanning) && selects(m) { return move cmds }
     match m {
         Msg.Latch(i) => {
+            // Shift-click ticks or unticks, as this row goes, every row shown from the last
+            // one clicked to this one.
+            let to = !a.folders[i].latched
+            if a.shift && a.picked > 0 && a.picked - 1 != i {
+                let rows = shown_rows(a)
+                // Both must show; a row filtered away since isn't part of any range.
+                let x = rows.len()
+                let y = rows.len()
+                for k in 0..rows.len() {
+                    if rows[k] == a.picked - 1 { x = k }
+                    if rows[k] == i { y = k }
+                }
+                if x < rows.len() && y < rows.len() {
+                    for k in std.num.min(x, y)..std.num.max(x, y) + 1 { a.folders[rows[k]].latched = to }
+                }
+            }
             a.picked = i + 1
-            a.folders[i].latched = !a.folders[i].latched
+            a.folders[i].latched = to
             if a.folders[i].latched { a.hop_at = a.t }
             if a.folders[i].latched && risky(a.folders[i]) { a.flinch_at = a.t }
         },
@@ -454,6 +472,13 @@ fn close_review(mut a: App) {
 /// What Space did: went down, repeated while down, or (where the system says so) went up.
 @derive(Copy)
 pub enum Press { Down, Repeat, Up }
+
+/// Keeps up with Shift, which a click's message doesn't carry.
+pub fn note_mods(mut a: App, e: ui.engine.HostEvent) {
+    if e.kind == ui.engine.EV_DOWN || e.kind == ui.engine.EV_UP || e.kind == ui.engine.EV_MODS {
+        a.shift = ui.engine.mac_mods(e.mods).shift
+    }
+}
 
 /// Space did `p`.
 pub fn space(mut a: App, p: Press) {

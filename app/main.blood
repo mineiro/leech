@@ -409,6 +409,7 @@ fn run() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui
                 if a.held < 1.0 { a.held = 0.0 }
             }
             if e.kind == ui.engine.EV_FOCUS { focused = true }
+            note_mods(mut a, e)
             if e.kind == ui.engine.EV_MOVE {
                 a.px = e.a.to_f32() / 16.0
                 a.py = e.b.to_f32() / 16.0
