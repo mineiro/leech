@@ -1,0 +1,34 @@
+<!doctype html><meta charset="utf-8">
+<!-- GitHub's social preview, 1280 x 640. Render it with design/social/render.sh. -->
+<style>
+html, body { margin: 0; width: 1280px; height: 640px; overflow: hidden; background: #3b2d50 }
+body { position: relative; font-family: -apple-system, system-ui, sans-serif }
+.bg {
+  position: absolute; inset: 0;
+  /* The mascot's backdrop, as its left edge has it from top to bottom, deepening leftwards. */
+  background:
+    linear-gradient(to right, rgba(20, 12, 28, .72), rgba(20, 12, 28, 0) 62%),
+    linear-gradient(#624878, #5a426f 12%, #503a65 25%, #45325a 37%, #3b2d50 50%, #403354 62%, #403150 75%, #453354 88%, #4a3758);
+}
+/* Behind the mascot, its backdrop's paler purples, so the fade has nothing to cross. */
+.glow { position: absolute; left: 540px; top: -100px; width: 860px; height: 840px;
+  background: radial-gradient(closest-side at 55% 55%, #5f5276, #54476b 45%, rgba(80, 64, 100, 0)) }
+.mascot {
+  position: absolute; left: 590px; top: -70px; width: 780px; height: 780px;
+  /* The picture is a rounded square, 81% of its width; this fades out well inside it. */
+  -webkit-mask-image: radial-gradient(closest-side, #000 58%, transparent 79%);
+}
+.words { position: absolute; left: 88px; top: 168px }
+h1 { margin: 0; font-size: 132px; font-weight: 800; letter-spacing: -5px; line-height: 1; color: #f6e9ee }
+p { margin: 26px 0 0; font-size: 36px; font-weight: 500; line-height: 1.32; color: #f1e4ec; letter-spacing: -.3px }
+p .quiet { color: #b7a6c4 }
+.where { margin-top: 40px; font-size: 22px; font-weight: 500; color: #a896b8; letter-spacing: .2px }
+</style>
+<div class="bg"></div>
+<div class="glow"></div>
+<img class="mascot" src="../../assets/icons/leech-mascot.png" alt="">
+<div class="words">
+  <h1>leech</h1>
+  <p>Finds the build folders you can rebuild,<br><span class="quiet">and gives you the space back.</span></p>
+  <div class="where">macOS and Linux · command line and app</div>
+</div>
