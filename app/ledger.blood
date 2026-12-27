@@ -401,7 +401,7 @@ fn column(mut v: ui.View<Msg>, key: str, id: ui.ImageId, y: f32, rows: f32, bott
 /// The rendered jar, its two liquids at their sprung levels, bubbles rising in the blood,
 /// and the stopper popping as the creature swallows.
 fn jar_3d(a: App, mut v: ui.View<Msg>) {
-    // Lit for the look it sits in: glass shows the room around it.
+    // Glass lit for the look it sits in: it shows the room around it.
     let jar = if a.tone.light && a.jar_light.len() == 10 { a.jar_light.clone() } else { a.jar.clone() }
     let b = std.f32.round(std.f32.clamp(a.jar_b, 0.0, 272.0))
     let t = std.f32.round(std.f32.clamp(a.jar_b + a.jar_t, 0.0, 272.0)) - b
@@ -428,10 +428,13 @@ fn jar_3d(a: App, mut v: ui.View<Msg>) {
             }
         }
         if t >= 1.0 {
-            if b < 1.0 { layer(mut v, "tb", jar[4], 66.0, 380.0, 220.0, 32.0) }
+            // The ash's rounded underside: over the blood it hides the far half of where the
+            // two meet, so the seam is the near edge's arc, as through any opaque layer.
+            layer(mut v, "tb", jar[4], 66.0, top_b - 16.0, 220.0, 32.0)
             column(mut v, "tc", jar[5], top_t, t, false)
         }
-        if b >= 1.0 {
+        // Blood's own surface only shows, and only breaks bubbles, with no ash above it.
+        if b >= 1.0 && t < 1.0 {
             surface(mut v, "bm", jar[6], top_b, slosh)
             // Where a bubble reaches the surface it pops: a ripple and two droplets.
             if b > 24.0 && !a.reduced {
@@ -453,11 +456,12 @@ fn jar_3d(a: App, mut v: ui.View<Msg>) {
     }
 }
 
-/// A liquid's surface ellipse centred on `y`, flattened or stretched by `slosh`.
+/// A liquid's surface ellipse centred on `y`. While the liquid moves its surface tips toward
+/// the eye, `slosh` deepening the ellipse; it never widens, as the glass holds it in.
 fn surface(mut v: ui.View<Msg>, key: str, id: ui.ImageId, y: f32, slosh: f32) {
-    v.col(key, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 33.0, top: (y - 16.0) / 2.0 } }) { mut v =>
-        let s = v.style(ui.Style { scale: 1.0 + slosh, anchor_x: 0.5, anchor_y: 0.5 })
-        v.col("s", ui.Box { w: .Fixed(110.0), h: .Fixed(16.0), style: s }) { mut v => v.image("i", ui.Size { w: 110.0, h: 16.0 }, id) }
+    let h = 16.0 * (1.0 + 2.0 * slosh)
+    v.col(key, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 33.0, top: (y - h) / 2.0 } }) { mut v =>
+        v.image("i", ui.Size { w: 110.0, h: h }, id)
     }
 }
 

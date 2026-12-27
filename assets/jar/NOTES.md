@@ -53,12 +53,17 @@ Use `--device CUDA`, `METAL`, `CPU`, or `AUTO` as appropriate. Add `--only jar_f
 
 ## The light set
 
-`src/jar-light.blend` is the same jar in a bright-field studio, for the app's light look; its layers go to `app/assets/jar-light/` with the same names, sizes and paint order. It was made from `jar.blend` by `src/light.js` (Baku, Psychoscript):
+`src/jar-light.blend` is the same jar in a bright-field studio, for the app's light look. The app keeps only its glass (`jar_back`, `jar_stopper`, `jar_front`) in `app/assets/jar-light/`: glass shows the room, but the liquids are opaque enough to keep the dark set's renders, whose blood stays crimson down to its base where the bright studio's went grey. It was made from `jar.blend` by `src/light.js` (Baku, Psychoscript):
 
 - `whiteroom()`: a warm white world (0.86, 0.85, 0.82) at strength 1, the plum and rose fills made neutral and halved, two black flags (hidden from the camera) beyond the frame's left and right so the walls keep crisp dark edges, and the acid etch frosted grey instead of glowing.
 - `flag_reflections(0.15)`: glossy rays see the room at 0.15 of its strength, as flags above the set would, so the blood's surface stays crimson instead of mirroring the ceiling.
 - The contact card is 0.04 higher (z = −2.311) so its shadow meets the foot. The dark set's `jar_back.png` had its shadow lifted the same 4 px after rendering.
 
 ```sh
-blender -b src/jar-light.blend --python-exit-code 1 -P src/render_layers.py -- --out ../../app/assets/jar-light --device METAL --samples 512
+blender -b src/jar-light.blend --python-exit-code 1 -P src/render_layers.py -- --out ../../app/assets/jar-light --device METAL --samples 512 --only jar_back jar_stopper jar_front
 ```
+
+## How the app departs from the paint order
+
+- With ash over blood, the app draws the ash base at (66, B − 16) after the blood and skips the blood meniscus and its popping bubbles. The ash is opaque, so the far half of the interface is hidden and the seam is the near edge's arc.
+- A moving surface deepens (its ellipse grows taller, up to 30%) but never widens, so it stays inside the glass.
