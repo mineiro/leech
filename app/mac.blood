@@ -83,7 +83,7 @@ pub fn icon_button(hue: Tone, mut v: ui.View<Msg>, key: str, icon: str, d: f32, 
 /// A macOS checkbox: 0 off, 1 on, 2 mixed, in the accent.
 pub fn mac_check(hue: Tone, mut v: ui.View<Msg>, key: str, state: u64) {
     let on = state > 0
-    let box = v.style(ui.Style { radius: 4.0, border_w: if on { 0.0 } else { 1.0 }, border: .Some(ink(hue, HAIRLINE_STRONG)), bg: .Some(ink(hue, if on { ACCENT } else { FIELD })) })
+    let box = v.style(ui.Style { radius: 4.0, border_w: if on { 0.0 } else { 1.0 }, border: .Some(ink(hue, BOX_EDGE)), bg: .Some(ink(hue, if on { ACCENT } else { FIELD })) })
     v.col(key, ui.Box { w: .Fixed(14.0), h: .Fixed(14.0), align: .Center, justify: .Center, style: box }) { mut v =>
         if on { symbol(hue, mut v, "m", if state == 1 { "checkmark" } else { "minus" }, 12.0, 9.0, 3, 0xffffff) }
     }
@@ -137,7 +137,7 @@ pub fn toolbar_d(a: App, mut v: ui.View<Msg>) {
     let hue = a.tone
     v.row("toolbar", ui.Box { h: .Fixed(TOOLBAR), gap: 8.0, align: .Center, pad: ui.Insets { left: 6.0, right: 10.0 } }) { mut v =>
         let n = a.folders.len()
-        let sub = if a.scanning { "Scanning ${a.root_shown}… ${a.scan_found} found" } else if n == 0 { a.root_shown.clone() } else { "${a.root_shown} · ${n} folder${if n == 1 { "" } else { "s" }} · ${size_text(a.total_mb())}" }
+        let sub = if a.scanning { "Scanning ${place(a)}… ${a.scan_found} found" } else if n == 0 { place(a) } else { "${place(a)} · ${n} folder${if n == 1 { "" } else { "s" }} · ${size_text(a.total_mb())}" }
         toolbar_title(hue, mut v, filter_d(a.filter), sub)
         if !a.linux { icon_button(hue, mut v, "choose", "folder", 28.0, Msg.Choose) }
         icon_button(hue, mut v, "rescan", "arrow.clockwise", 28.0, Msg.Rescan)
@@ -183,9 +183,9 @@ pub fn suggestion(a: App, mut v: ui.View<Msg>) {
     for f in a.folders { if suggested(f) { n += 1; mb += f.mb } }
     if n == 0 { return }
     let asks = if n >= 50 { "asks twice, as any 50 or more do" } else { "asks once" }
-    let card = v.style(ui.Style { radius: 12.0, bg: .Some(ink(hue, ACCENT_SOFT)), pad: ui.Insets { left: 12.0, top: 8.0, right: 8.0, bottom: 8.0 } })
+    let card = v.style(ui.Style { radius: 12.0, bg: .Some(ink(hue, LINE)), pad: ui.Insets { left: 12.0, top: 8.0, right: 8.0, bottom: 8.0 } })
     v.row("suggest", ui.Box { gap: 10.0, align: .Center, style: card }) { mut v =>
-        symbol(hue, mut v, "i", "sparkles", 18.0, 14.0, 1, ACCENT)
+        symbol(hue, mut v, "i", "clock", 18.0, 14.0, 1, TEXT2)
         v.col("t", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
             txt(hue, mut v, "a", "${n} rebuild output${if n == 1 { "" } else { "s" }} untouched for 14 days or more", CREAM, 12.5, 1)
             txt(hue, mut v, "b", "${size_text(mb)} frees now · ${asks} · you review them before anything goes", TEXT2, 11.5, 0)

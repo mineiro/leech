@@ -393,12 +393,13 @@ fn run() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui
         let busy = a.scanning || a.deleting || a.auth || a.holding
         let lively = focused && !a.reduced
         if lively || busy || shooting { w.invalidate() }
+        a.win_h = w.vp().h
         let kind = w.step_host_with(a, mut sh, draw)
         // Keep the review's keyboard focus in view: when it moved, scroll the list as a wheel
         // over it would, then put the pointer back.
         if a.sheet && a.rv_pos != revealed {
             revealed = a.rv_pos
-            let list = ui.key("root").child("review-page").child("review").child("manifest")
+            let list = ui.key("root").child("review-page").child("frame").child("review").child("manifest")
             match (w.rect_of(list), w.rect_of(focus_id(a))) {
                 (.Some(lr), .Some(rr)) => {
                     let margin: f32 = 28.0

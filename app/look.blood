@@ -1,37 +1,44 @@
 /// Colours, text, and the hold-to-confirm button.
 namespace gui
 
-// The palette, as a Mac app's tokens (after Bruco's warm Ember theme). Each is written as
+// The palette, as a Mac app's tokens (after Bruco's warm Ember theme, with the dark
+// window lifted above its panel as macOS draws it). Each is written as
 // it is in the dark; `Tone.of` gives its light value.
 
 /// The window: title bar, sidebar, and sheets.
-pub const PAPER: u32 = 0x161210
-pub const CHROME: u32 = 0x161210
+pub const PAPER: u32 = 0x272220
+pub const CHROME: u32 = 0x272220
 /// The inset content panel, and the lists in a sheet.
-pub const PANEL: u32 = 0x1b1613
-pub const CARD: u32 = 0x1b1613
+pub const PANEL: u32 = 0x1a1715
+pub const CARD: u32 = 0x1a1715
 /// Row hover, quiet fills, and the size bars' track.
-pub const LINE: u32 = 0x251e1a
+pub const LINE: u32 = 0x25201d
 /// Borders and rules, and the stronger ones round sheets and toasts.
-pub const HAIRLINE: u32 = 0x2c2420
-pub const HAIRLINE_STRONG: u32 = 0x3d322c
+pub const HAIRLINE: u32 = 0x352e2a
+pub const HAIRLINE_STRONG: u32 = 0x463c36
 /// Text: primary, secondary, and captions.
 pub const CREAM: u32 = 0xefe8e4
 pub const TEXT2: u32 = 0xaca097
 pub const MUTE: u32 = 0x8b7e76
 pub const DIM: u32 = 0x4b4743
 /// Buttons and the search field, and their hover.
-pub const CONTROL: u32 = 0x2a2320
-pub const CONTROL_HI: u32 = 0x342b27
-pub const FIELD: u32 = 0x1a1512
+pub const CONTROL: u32 = 0x37302c
+pub const CONTROL_HI: u32 = 0x413935
+pub const FIELD: u32 = 0x1e1a18
 /// The Mac's accent: checkboxes, the keyboard's focus, links, and the primary button.
 pub const ACCENT: u32 = 0x0a84ff
 /// The accent blended into the panel, for the picked row and tinted fills.
-pub const ACCENT_SOFT: u32 = 0x163555
+pub const ACCENT_SOFT: u32 = 0x153656
 /// A quiet control that's on: a segment, a sidebar item.
-pub const QUIET_ON: u32 = 0x302825
+pub const QUIET_ON: u32 = 0x3b3330
 /// The panel blended with the warning amber, behind a banner that warns.
 pub const WARN_SOFT: u32 = 0x2b2216
+/// An unticked checkbox's edge.
+pub const BOX_EDGE: u32 = 0x6b6058
+/// The primary button: ink, cream in the dark; its hover; and the words on it.
+pub const INK_BUTTON: u32 = 0xe9e2dc
+pub const INK_BUTTON_HI: u32 = 0xf5f0eb
+pub const INK_ON: u32 = 0x1d1815
 pub const BLOOD: u32 = 0xdc1f3a
 /// The confirm button when everything goes to the Trash: active, but not blood.
 pub const ASH_BUTTON: u32 = 0x7f6f67
@@ -66,20 +73,24 @@ pub fn Tone.of(k: Tone, rgb: u32) -> u32 {
         0x7f6f67 => 0x6f5f57,
         0x92817a => 0x7d6c65,
         // The tokens, as Bruco's Ember theme has them in the light.
-        0x161210 => 0xf3efec,
-        0x1b1613 => 0xffffff,
-        0x251e1a => 0xf1ece8,
-        0x2c2420 => 0xe7e1dc,
-        0x3d322c => 0xd2c9c2,
+        0x272220 => 0xf3efec,
+        0x1a1715 => 0xffffff,
+        0x25201d => 0xf1ece8,
+        0x352e2a => 0xe7e1dc,
+        0x463c36 => 0xd2c9c2,
         0xefe8e4 => 0x1f1a17,
         0xaca097 => 0x62574f,
         0x8b7e76 => 0x6f6359,
-        0x2a2320 => 0xebe5e0,
-        0x342b27 => 0xe0d9d3,
-        0x1a1512 => 0xffffff,
+        0x37302c => 0xebe5e0,
+        0x413935 => 0xe0d9d3,
+        0x1e1a18 => 0xffffff,
         0x0a84ff => 0x007aff,
-        0x163555 => 0xd9ebff,
-        0x302825 => 0xe6e0db,
+        0x153656 => 0xd9ebff,
+        0x6b6058 => 0xb8afa8,
+        0xe9e2dc => 0x231e1b,
+        0xf5f0eb => 0x3a3330,
+        0x1d1815 => 0xfaf8f6,
+        0x3b3330 => 0xe6e0db,
         0x2b2216 => 0xfbf1e0,
         // Text that sits on blood or ash stays white.
         0xffffff => 0xffffff,

@@ -262,9 +262,17 @@ fn table_d(a: App, mut v: ui.View<Msg>) {
                 let open = !a.closed.contains(pr.name)
                 let taken: u64 = 0
                 let mb: u64 = 0
+                // Where its folders go, and what else to know, when they all agree: said once
+                // in the header, so the rows keep only what's particular to them.
+                let fate0 = fate(a.folders[shown[0]])
+                let note0 = fate_note(a.folders[shown[0]])
+                let one_fate = true
+                let one_note = true
                 for i in shown {
                     if a.folders[i].latched { taken += 1 }
                     mb += a.folders[i].mb
+                    if fate(a.folders[i]) != fate0 { one_fate = false }
+                    if fate_note(a.folders[i]) != note0 { one_note = false }
                 }
                 let state: u64 = if taken == 0 { 0 } else if taken == shown.len() { 1 } else { 2 }
                 let head = v.style(ui.Style { pad: ui.Insets { left: 12.0, top: 10.0, right: 12.0, bottom: 3.0 } })
@@ -280,7 +288,10 @@ fn table_d(a: App, mut v: ui.View<Msg>) {
                         v.on_click(Msg.Fold(p))
                         disclosure(hue, mut v, "c", open)
                         txt(hue, mut v, "n", pr.name, CREAM, 13.0, 2)
-                        txt(hue, mut v, "k", "${shown.len()} folder${if shown.len() == 1 { "" } else { "s" }} · ${size_text(mb)}", MUTE, 11.5, 0)
+                        v.row("k", ui.Box { w: .Hug, gap: 0.0, align: .Center }) { mut v =>
+                            txt(hue, mut v, "k", "${shown.len()} folder${if shown.len() == 1 { "" } else { "s" }} · ${size_text(mb)}${if one_fate { " · ${fate0}" } else { "" }}", MUTE, 11.5, 0)
+                            if one_note && !note0.is_empty() { txt(hue, mut v, "w", " · ${note0}", AMBER, 11.5, 1) }
+                        }
                     }
                 }
                 if !open { continue }
@@ -304,10 +315,15 @@ fn table_d(a: App, mut v: ui.View<Msg>) {
                             txt(hue, mut v, "n", key, CREAM, 13.0, 1)
                             if !post.is_empty() { txt(hue, mut v, "out", post, MUTE, 13.0, 0) }
                         }
-                        v.row("f", ui.Box { w: .Fixed(200.0), gap: 0.0, align: .Center }) { mut v =>
-                            txt(hue, mut v, "t", fate(f), TEXT2, 12.5, 0)
-                            let note = fate_note(f)
-                            if !note.is_empty() { txt(hue, mut v, "n", " · $note", AMBER, 12.5, 1) }
+                        // Its fate's colour always; the words only where the project's header
+                        // can't say them for every row.
+                        v.row("f", ui.Box { w: .Fixed(200.0), gap: 8.0, align: .Center }) { mut v =>
+                            swatch(hue, mut v, "k", if frees_now(f) { BLOOD } else { TRASHED })
+                            let note = if one_note { "" } else { fate_note(f) }
+                            v.row("w", ui.Box { gap: 0.0, align: .Center }) { mut v =>
+                                if !one_fate { txt(hue, mut v, "t", fate(f), TEXT2, 12.5, 0) }
+                                if !note.is_empty() { txt(hue, mut v, "n", if one_fate { note } else { " · $note" }, AMBER, 12.5, 1) }
+                            }
                         }
                         v.row("s", ui.Box { w: .Fixed(140.0), gap: 8.0, align: .Center }) { mut v =>
                             v.col("n", ui.Box { w: .Fixed(64.0), align: .End }) { mut v => txt(hue, mut v, "t", size_text(f.mb), TEXT2, 12.5, 6) }
@@ -361,22 +377,23 @@ fn jar_d(a: App, mut v: ui.View<Msg>) {
             txt(hue, mut v, "t", "Selected", TEXT2, 11.0, 2)
             txt(hue, mut v, "n", if dn + tn == 0 { "Nothing selected" } else { "${dn + tn} folder${if dn + tn == 1 { "" } else { "s" }}" }, CREAM, 17.0, 3)
         }
+        // The figures stand right over the jar they describe, the jar just over the button.
+        v.spacer("room", .Fill, .Fill)
         figure(hue, mut v, "now", BLOOD, "Frees now", dm, dn, "")
         figure(hue, mut v, "later", TRASHED, "To the Trash", tm, tn, "Frees when you empty it")
         let t = a.t
-        // The jar stands on the floor of the column, just above the button.
-        v.col("glass", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Center, pad: ui.Insets { bottom: 10.0 } }) { mut v =>
+        v.col("glass", ui.Box { w: .Fill, justify: .End, align: .Center, pad: ui.Insets { top: 4.0, bottom: 10.0 } }) { mut v =>
             if a.jar.len() == JAR_LAYERS { jar_3d(a, mut v) } else {
                 v.canvas("jar", ui.Size { w: 176.0, h: 220.0 }) { mut c, _ => slim_jar(hue, mut c, 176.0, 220.0, dm.to_f32() / total, tm.to_f32() / total, t) }
             }
         }
-        // The primary button: the accent, white words; dim until something is selected.
+        // The primary button in ink, so the only colour here is the jar's; plain grey until
+        // something is selected.
         let enabled = dn + tn > 0
-        let fill = if enabled { ink(hue, ACCENT) } else { ui.Color.from_rgb(hue.of(ACCENT), 0.4) }
-        let shape = v.style(ui.Style { radius: 15.0, pad: ui.Insets.xy(15.0, 0.0), bg: .Some(fill), hover_bg: .Some(fill), pressed_bg: .Some(ui.Color.from_rgb(hue.of(ACCENT), 0.8)) })
+        let shape = v.style(ui.Style { radius: 15.0, pad: ui.Insets.xy(15.0, 0.0), bg: .Some(ink(hue, if enabled { INK_BUTTON } else { CONTROL })), hover_bg: .Some(ink(hue, if enabled { INK_BUTTON_HI } else { CONTROL })), border: .Some(ink(hue, if enabled { INK_BUTTON } else { HAIRLINE })), border_w: 1.0 })
         v.row("ask", ui.Box { h: .Fixed(30.0), justify: .Center, align: .Center, style: shape }) { mut v =>
             if enabled { v.on_click(Msg.Ask) }
-            txt(hue, mut v, "t", action_label(a), 0xffffff, 12.5, if enabled { 2 } else { 1 })
+            txt(hue, mut v, "t", action_label(a), if enabled { INK_ON } else { MUTE }, 12.5, if enabled { 2 } else { 0 })
         }
     }
 }
@@ -546,32 +563,51 @@ fn burst(mut c: ui.canvas.Ctx, cx: f32, cy: f32, s: f32) {
     }
 }
 
-/// When the list was made, in the sidebar's last line.
+/// The scanned folder in a few words: `~/Code` as it is, a long path by its last name, so
+/// it never wraps in the title bar.
+pub fn place(a: App) -> str {
+    let s = a.root_shown.clone()
+    if chars_len(s) <= 28 { return s }
+    let parts = s.split("/")
+    let last = parts[parts.len() - 1].clone()
+    if last.is_empty() { s } else { clip(last, 28) }
+}
+
+/// When the list was made, in the sidebar's last line. The title bar says where.
 fn scanned_text(a: App) -> str {
-    if a.scanning { return "Scanning ${a.root_shown}…" }
+    if a.scanning { return "Scanning…" }
     let ago = a.t - a.scanned_at
     let when = if ago < 60.0 { "just now" } else if ago < 3600.0 { "${(ago / 60.0).to_u64()} min ago" } else { "${(ago / 3600.0).to_u64()} h ago" }
-    "Scanned ${a.root_shown} $when"
+    "Scanned $when"
 }
 
 /// What the list says when it has nothing to show: still scanning, nothing found, or
 /// nothing matching the search or the sidebar.
 fn empty_state(a: App, mut v: ui.View<Msg>) {
     let hue = a.tone
-    v.col("empty", ui.Box { gap: 6.0, align: .Center, pad: ui.Insets { top: 80.0 } }) { mut v =>
+    // As a Mac empty state: a light symbol, a short title, and one centred line.
+    let centred = v.style(ui.Style { color: .Some(ink(hue, TEXT2)), font: font(12.5, 0), text_align: .Some(.Center) })
+    v.col("empty", ui.Box { gap: 0.0, align: .Center, pad: ui.Insets { top: 120.0, left: 40.0, right: 40.0 } }) { mut v =>
         if a.scanning {
             ui.kit.spinner(mut v, "spin", 22.0, ink(hue, MUTE))
+            v.spacer("g1", .Fixed(1.0), .Fixed(12.0))
             txt(hue, mut v, "t", "Looking for folders you can rebuild…", CREAM, 15.0, 2)
-            txt(hue, mut v, "a", clip_left(a.scan_at, 70), MUTE, 12.0, 0)
-            txt(hue, mut v, "n", if a.scan_found == 1 { "1 found so far" } else { "${a.scan_found} found so far" }, MUTE, 12.0, 6)
-        } else if !a.search.is_empty() {
-            txt(hue, mut v, "t", "No folder's path contains “${a.search}”.", MUTE, 13.0, 0)
-        } else if a.folders.is_empty() {
-            txt(hue, mut v, "t", "Nothing to clean in ${a.root_shown}.", CREAM, 15.0, 2)
-            if a.left_out > 0 { txt(hue, mut v, "a", "${a.left_out} build folder${if a.left_out == 1 { " was" } else { "s were" }} left out: git tracks files in them, you protect them, or they sync.", MUTE, 12.0, 0) }
-        } else {
-            txt(hue, mut v, "t", "Nothing here.", MUTE, 13.0, 0)
+            v.spacer("g2", .Fixed(1.0), .Fixed(6.0))
+            txt(hue, mut v, "n", if a.scan_found == 1 { "1 found so far" } else { "${a.scan_found} found so far" }, TEXT2, 12.5, 6)
+            return
         }
+        let (icon, title, line) = if !a.search.is_empty() {
+            ("magnifyingglass", "No Results", "No folder’s path contains “${clip(a.search, 40)}”.")
+        } else if a.folders.is_empty() {
+            ("checkmark.circle", "Nothing to Clean", if a.left_out > 0 { "${a.left_out} build folder${if a.left_out == 1 { " was" } else { "s were" }} left out of ${place(a)}: git tracks files in them, you protect them, or they sync." } else { "${place(a)} has no build folders to rebuild." })
+        } else {
+            ("folder", "Nothing Here", "No folder in this list.")
+        }
+        symbol(hue, mut v, "i", icon, 34.0, 28.0, 0, MUTE)
+        v.spacer("g1", .Fixed(1.0), .Fixed(12.0))
+        txt(hue, mut v, "t", title, CREAM, 15.0, 2)
+        v.spacer("g2", .Fixed(1.0), .Fixed(8.0))
+        v.col("l", ui.Box { w: .Fill, max_w: 320.0, align: .Center }) { mut v => v.text("l", line, centred) }
     }
 }
 
