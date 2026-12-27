@@ -1,0 +1,34 @@
+namespace leech
+
+/// The only way leech changes files: it can move a folder, remove one, and write its
+/// Trash records and its log. Every use goes through `delete.blood`, which checks the
+/// folder again first. Like `disk.blood`, this file is the only other one that may use
+/// `std.sys.Fs`.
+pub shareable service Reaper default Reaper.Live {
+    fn rename(from: str, to: str) fails { std.sys.IoError };
+    /// Removes the tree at `path` through directory handles, unlinking links and never
+    /// following them.
+    fn remove_tree(path: str) fails { std.sys.IoError };
+    fn make_dir_all(path: str) fails { std.sys.IoError };
+    /// Writes `text` to a new file at `path`, failing if anything is already there.
+    fn create_new(path: str, text: str) fails { std.sys.IoError };
+    fn append(path: str, text: str) fails { std.sys.IoError };
+    fn remove(path: str) fails { std.sys.IoError };
+}
+
+pub layer Reaper.Live: Reaper needs { std.sys.Fs } {
+    fn rename(from: str, to: str) fails { std.sys.IoError } { std.sys.Fs.rename(from, to)? }
+    fn remove_tree(path: str) fails { std.sys.IoError } { std.sys.Fs.remove_tree(path)? }
+    fn make_dir_all(path: str) fails { std.sys.IoError } { std.sys.Fs.make_dir_all(path)? }
+    fn create_new(path: str, text: str) fails { std.sys.IoError } {
+        let fd = std.sys.Fs.open(path, std.sys.OpenHow.CreateNew)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, std.bytes.of_str(text).view_of())?
+    }
+    fn append(path: str, text: str) fails { std.sys.IoError } {
+        let fd = std.sys.Fs.open(path, std.sys.OpenHow.Append)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, std.bytes.of_str(text).view_of())?
+    }
+    fn remove(path: str) fails { std.sys.IoError } { std.sys.Fs.remove(path)? }
+}

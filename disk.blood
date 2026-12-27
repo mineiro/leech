@@ -1,7 +1,7 @@
 namespace leech
 
-/// The only way leech touches files: it can look, and has no operation that writes or
-/// deletes. `std.sys.Fs` can do both, so nothing outside this file may use it.
+/// How leech looks at files: it has no operation that writes or deletes. `std.sys.Fs` can
+/// do both, so only this file and `reap.blood`, which deletes, may use it.
 pub shareable service Disk default Disk.Live {
     fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError };
     fn lstat(path: str) -> std.sys.Stat fails { std.sys.IoError };

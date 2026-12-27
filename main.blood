@@ -108,7 +108,27 @@ priv fn find_places(root: str, xcode: bool, caches: bool) -> Places needs { std.
     for path in guards.missing {
         std.sys.Stdio.eprintln("leech: protected, but not there: ${printable(path)}")
     }
-    Places { root: full, derived, xcode, stores, caches, guards }
+    Places { root: full, derived, xcode, stores, caches, guards, trash: trash_of(home), log: log_of(home) }
+}
+
+/// Where deleted folders go: the Mac's own Trash, or the freedesktop.org one on Linux.
+fn trash_of(home: str) -> Trash needs { std.sys.Env } {
+    if home.is_empty() { return Trash { dir: "", freedesktop: false } }
+    if std.os.macos() { return Trash { dir: "$home/.Trash", freedesktop: false } }
+    Trash { dir: "${xdg_dir("XDG_DATA_HOME", home, ".local/share")}/Trash", freedesktop: true }
+}
+
+/// Where every deletion is written down, which Console shows on a Mac.
+fn log_of(home: str) -> str needs { std.sys.Env } {
+    if home.is_empty() { return "" }
+    if std.os.macos() { return "$home/Library/Logs/leech/deletions.log" }
+    "${xdg_dir("XDG_STATE_HOME", home, ".local/state")}/leech/deletions.log"
+}
+
+/// The folder an XDG `variable` names if it is absolute, or else `name` in the home folder.
+fn xdg_dir(variable: str, home: str, name: str) -> str needs { std.sys.Env } {
+    let set = std.sys.Env.var(variable) ?? ""
+    if set.starts_with("/") { set } else { "$home/$name" }
 }
 
 /// Where Cabal may keep its store: in `CABAL_DIR`, or in the old or the XDG place.

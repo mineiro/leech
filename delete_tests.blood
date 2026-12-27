@@ -1,0 +1,176 @@
+namespace leech
+
+fn at_w(stores: Stores, trash: Trash, log: str) -> Places {
+    Places { root: "/w", derived: "", xcode: false, stores: stores.clone(), caches: false, guards: unguarded(), trash: trash.clone(), log: log.clone() }
+}
+
+fn cargo_home() -> Stores { Stores { home: "/h", cargo: "/h/.cargo", gradle: "" } }
+
+fn found_at(places: Places, path: str) -> Finding needs { Disk, std.tasks.Tasks } {
+    for f in scan(places).found {
+        if f.path == path { return f.clone() }
+    }
+    assert false
+    scan(places).found[0].clone()
+}
+
+const DAY: i64 = 86400000000000
+
+test "levels follow what deleting could lose" {
+    let f = Finding { path: "/w/a/target", kind: Kind.CargoTarget, bytes: 0, built: DAY, risk: Risk.Safe, source: "" }
+    assert level_of(f, 3 * DAY) == Level.Rebuild
+    // Changed within a day, or at an unknown time, a build may still be writing to it.
+    assert level_of(f, DAY + DAY / 2) == Level.Download
+    assert level_of(Finding { built: 0, ..f.clone() }, 3 * DAY) == Level.Download
+    assert level_of(Finding { risk: Risk.Review, ..f.clone() }, 3 * DAY) == Level.Download
+    assert level_of(Finding { kind: Kind.PackageCache, ..f.clone() }, 3 * DAY) == Level.Cache
+    for k in [Kind.DistBuild, Kind.ZigOut, Kind.SwiftBuild, Kind.XcodeDerived, Kind.XcodeProjectDerived, Kind.TerraformInit] {
+        assert level_of(Finding { kind: k, ..f.clone() }, 3 * DAY) == Level.Precious
+    }
+    assert !to_trash(Level.Rebuild) && to_trash(Level.Download) && !to_trash(Level.Cache) && to_trash(Level.Precious)
+}
+
+test "a second confirmation guards caches, precious folders, deleting for good, and many at once" {
+    assert !needs_second([Level.Rebuild, Level.Download], false)
+    assert needs_second([Level.Rebuild, Level.Cache], false)
+    assert needs_second([Level.Precious], false)
+    assert needs_second([Level.Download], true)
+    assert !needs_second([Level.Rebuild], true)
+    let many: Vec<Level> = []
+    for _ in 0..MANY { many.push(Level.Rebuild) }
+    assert needs_second(many.view_of(), false)
+}
+
+test "deleting for good moves the folder aside, removes it, and logs before and after" {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("/w/app/target/debug")?
+        std.sys.Fs.make_dir_all("/h/.cargo/registry")?
+        std.sys.write_text("/w/app/Cargo.toml", "")?
+        std.sys.write_text("/w/app/target/debug/app", "binary")?
+        let places = at_w(cargo_home(), Trash { dir: "", freedesktop: false }, "/h/log/deletions.log")
+        let f = found_at(places, "/w/app/target")
+        let outcome = reap(places, f, Level.Rebuild, false, std.sys.Clock.wall())
+        assert outcome is Outcome.Deleted
+        assert !std.sys.Fs.exists("/w/app/target")?
+        assert !std.sys.Fs.exists("/w/app/.target.leech-deleting")?
+        assert std.sys.Fs.exists("/w/app/Cargo.toml")?
+        let log = std.sys.Fs.read_text("/h/log/deletions.log")?
+        assert log.lines().len() == 2
+        assert log.contains("\tdelete\tstart\t") && log.contains("\tdelete\tdeleted\t") && log.contains("/w/app/target")
+    }
+}
+
+test "the Linux Trash keeps a record of where each folder came from" {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("/w/my app/node_modules/x")?
+        std.sys.write_text("/w/my app/package.json", "")?
+        let places = at_w(cargo_home(), Trash { dir: "/h/.local/share/Trash", freedesktop: true }, "")
+        let f = found_at(places, "/w/my app/node_modules")
+        let outcome = reap(places, f, level_of(f, 0), false, std.sys.Clock.wall())
+        assert outcome is Outcome.Trashed("/h/.local/share/Trash/files/my app-node_modules")
+        assert std.sys.Fs.exists("/h/.local/share/Trash/files/my app-node_modules/x")?
+        assert !std.sys.Fs.exists("/w/my app/node_modules")?
+        let record = std.sys.Fs.read_text("/h/.local/share/Trash/info/my app-node_modules.trashinfo")?
+        assert record.starts_with("[Trash Info]\nPath=/w/my%20app/node_modules\nDeletionDate=1970-01-01T00:00:00\n")
+    }
+}
+
+test "the Mac Trash gets a free name when the same folder name is already there" {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("/w/app/node_modules")?
+        std.sys.Fs.make_dir_all("/h/.Trash/app-node_modules")?
+        std.sys.write_text("/w/app/package.json", "")?
+        let places = at_w(cargo_home(), Trash { dir: "/h/.Trash", freedesktop: false }, "")
+        let f = found_at(places, "/w/app/node_modules")
+        assert reap(places, f, Level.Download, false, std.sys.Clock.wall()) is Outcome.Trashed("/h/.Trash/app-node_modules 2")
+        // Deleting for good was asked for, so it skips the Trash.
+        std.sys.Fs.make_dir_all("/w/app/node_modules")?
+        let again = found_at(places, "/w/app/node_modules")
+        assert reap(places, again, Level.Download, true, std.sys.Clock.wall()) is Outcome.Deleted
+        assert !std.sys.Fs.exists("/h/.Trash/app-node_modules 3")?
+    }
+}
+
+test "a folder that changed since the scan is left alone" {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        for dir in ["/w/swap/target", "/w/bare/target", "/w/kept/target", "/h/.cargo/registry"] { std.sys.Fs.make_dir_all(dir)? }
+        for file in ["/w/swap/Cargo.toml", "/w/bare/Cargo.toml", "/w/kept/Cargo.toml"] { std.sys.write_text(file, "")? }
+        let places = at_w(cargo_home(), Trash { dir: "", freedesktop: false }, "")
+        let swap = found_at(places, "/w/swap/target")
+        let bare = found_at(places, "/w/bare/target")
+        let kept = found_at(places, "/w/kept/target")
+        // Replaced by another folder of the same name.
+        std.sys.Fs.remove_tree("/w/swap/target")?
+        std.sys.Fs.make_dir_all("/w/swap/target")?
+        assert reap(places, swap, Level.Rebuild, false, std.sys.Clock.wall()) is Outcome.Skipped("it was replaced since the scan")
+        // Its manifest is gone, so nothing says it is a build folder any more.
+        std.sys.Fs.remove("/w/bare/Cargo.toml")?
+        assert reap(places, bare, Level.Rebuild, false, std.sys.Clock.wall()) is Outcome.Skipped("it no longer looks like the same build folder")
+        // Protected after the scan.
+        std.sys.write_text("/h/protected", "/w/kept\n")?
+        let guarded = Places { guards: read_guards("/h/protected", "/h")?, ..places }
+        assert reap(guarded, kept, Level.Rebuild, false, std.sys.Clock.wall()) is Outcome.Skipped("it is protected")
+        for dir in ["/w/swap/target", "/w/bare/target", "/w/kept/target"] { assert std.sys.Fs.exists(dir)? }
+    }
+}
+
+test "a clone with files newer than its index is left alone" {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("/w/pkg/.build/checkouts/dep/.git")?
+        std.sys.write_text("/w/pkg/Package.swift", "")?
+        std.sys.write_text("/w/pkg/.build/checkouts/dep/Sources.swift", "")?
+        std.sys.write_text("/w/pkg/.build/checkouts/dep/.git/index", "")?
+        let places = at_w(cargo_home(), Trash { dir: "", freedesktop: false }, "")
+        let f = found_at(places, "/w/pkg/.build")
+        let later = std.sys.FileTime.At { value: std.time.Timestamp { ns: 4000000000000000000 } }
+        std.sys.Fs.set_times("/w/pkg/.build/checkouts/dep/Sources.swift", later, later)?
+        let outcome = reap(places, f, Level.Precious, false, std.sys.Clock.wall())
+        assert outcome is Outcome.Skipped("a repo in it may have changes not committed")
+        assert std.sys.Fs.exists("/w/pkg/.build/checkouts/dep/Sources.swift")?
+    }
+}
+
+test "nothing is deleted when the log can't be written" {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("/w/app/target")?
+        std.sys.Fs.make_dir_all("/h/.cargo/registry")?
+        std.sys.write_text("/w/app/Cargo.toml", "")?
+        // A file stands where the log's folder should be.
+        std.sys.write_text("/h/log", "")?
+        let places = at_w(cargo_home(), Trash { dir: "", freedesktop: false }, "/h/log/deletions.log")
+        let f = found_at(places, "/w/app/target")
+        assert reap(places, f, Level.Rebuild, false, std.sys.Clock.wall()) is Outcome.Skipped("the log could not be written")
+        assert std.sys.Fs.exists("/w/app/target")?
+    }
+}
+
+/// Deletes one folder and trashes another under `w`, then says whether only they changed.
+fn real_disk_round(w: str) -> bool needs { std.sys.Fs, std.sys.Clock, Disk, Reaper, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed } {
+    for dir in ["app/target/debug", "app/node_modules/x", "home/.cargo/registry", "trash"] {
+        std.sys.Fs.make_dir_all("$w/$dir")?
+    }
+    for file in ["app/Cargo.toml", "app/package.json", "app/target/debug/app", "app/node_modules/x/index.js"] {
+        std.sys.write_text("$w/$file", "x")?
+    }
+    let places = Places {
+        root: w.clone(), derived: "", xcode: false, stores: Stores { home: "$w/home", cargo: "$w/home/.cargo", gradle: "" },
+        caches: false, guards: unguarded(), trash: Trash { dir: "$w/trash", freedesktop: false }, log: "$w/home/log",
+    }
+    let target = found_at(places, "$w/app/target")
+    let modules = found_at(places, "$w/app/node_modules")
+    let deleted = reap(places, target, Level.Rebuild, false, std.sys.Clock.wall()) is Outcome.Deleted
+    let trashed = reap(places, modules, Level.Download, false, std.sys.Clock.wall()) is Outcome.Trashed(_)
+    deleted && trashed && !std.sys.Fs.exists("$w/app/target")? && !std.sys.Fs.exists("$w/app/node_modules")?
+        && std.sys.Fs.exists("$w/trash/app-node_modules/x/index.js")? && std.sys.Fs.exists("$w/app/Cargo.toml")?
+        && std.sys.Fs.exists("$w/app/package.json")? && std.sys.Fs.read_text("$w/home/log")?.lines().len() == 4
+}
+
+test "on a real disk, folders go to the Trash or are deleted, and nothing else is touched" {
+    provide { std.sys.Host, Disk.Live, Reaper.Live, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.with_prefix("leech-delete")?
+        // Resolved, since the scan reports real paths and macOS links /var to /private/var.
+        let ok = try { real_disk_round(std.sys.Fs.resolve(tmp.path())?)? } catch { std.sys.IoError { .. } => false, std.Malformed { .. } => false }
+        tmp.close()?
+        assert ok
+    }
+}

@@ -1,0 +1,271 @@
+namespace leech
+
+/// A Trash folder. The freedesktop.org one on Linux keeps each folder in `files`, with a
+/// record in `info` of where it came from. The Mac's holds the folders themselves.
+pub struct Trash { pub dir: str, pub freedesktop: bool }
+
+/// What deleting a folder could cost, which decides how it is confirmed and where it goes.
+@derive(Copy, Eq)
+pub enum Level {
+    /// Rebuilds from what is on this machine. Deleted for good, since the Trash wouldn't
+    /// free the space.
+    Rebuild,
+    /// Rebuilding downloads it again, or may bring back other versions. Goes to the Trash.
+    Download,
+    /// A package manager's downloads. Deleted for good, after a second confirmation.
+    Cache,
+    /// May hold what no build brings back: releases, logs, or clones with work in them.
+    /// Goes to the Trash, after a second confirmation.
+    Precious,
+}
+
+pub fn level_of(f: Finding, now: i64) -> Level {
+    if f.kind == Kind.PackageCache { return Level.Cache }
+    if f.kind == Kind.DistBuild || f.kind == Kind.ZigOut || holds_clones(f.kind) { return Level.Precious }
+    if f.risk == Risk.Review { return Level.Download }
+    // Changed in the last day, or at an unknown time: a build may still be writing to it.
+    if f.built <= 0 || now - f.built < DAY_NS { return Level.Download }
+    Level.Rebuild
+}
+
+/// Whether a folder at `level` goes to the Trash unless deleting for good is asked for.
+pub fn to_trash(level: Level) -> bool { level == Level.Download || level == Level.Precious }
+
+/// How many folders at once need a second confirmation whatever they are, so selecting
+/// everything by accident can't delete it all at one keypress.
+pub const MANY: u64 = 50
+
+/// Whether deleting folders at `levels` needs a second confirmation, of a different kind
+/// from the first. Deleting for good what would go to the Trash needs one too.
+pub fn needs_second(levels: [Level], permanent: bool) -> bool {
+    if levels.len() >= MANY { return true }
+    for l in levels {
+        if l == Level.Cache || l == Level.Precious || (permanent && to_trash(l)) { return true }
+    }
+    false
+}
+
+pub enum Outcome {
+    Deleted,
+    /// Where in the Trash it went.
+    Trashed(str),
+    /// Why it was left alone.
+    Skipped(str),
+}
+
+/// Deletes the folder found as `f`: to the Trash if `level` sends it there and `permanent`
+/// doesn't ask otherwise, or else for good. Checks the folder again first, and writes the
+/// log before and after. Without the log, nothing is deleted.
+pub fn reap(places: Places, f: Finding, level: Level, permanent: bool, at: std.time.Timestamp) -> Outcome needs { Disk, Reaper, std.sys.Clock } {
+    if recheck(places, f) is .Some(why) { return Outcome.Skipped(why) }
+    let trash = to_trash(level) && !permanent
+    let how = if trash { "trash" } else { "delete" }
+    if !note(places.log, at, how, f, "start") { return Outcome.Skipped("the log could not be written") }
+    let outcome = if trash { into_trash(places.trash, f, at) } else { remove_for_good(f) }
+    let what = match outcome {
+        Outcome.Deleted => "deleted",
+        Outcome.Trashed(_) => "trashed",
+        Outcome.Skipped(why) => "skipped: $why",
+    }
+    let _ = note(places.log, at, how, f, what)
+    outcome
+}
+
+/// Why the folder found as `f` must not be deleted now, or `None` if it still may. It must
+/// be the same folder, still of the same kind, and still not tracked, protected or synced.
+pub fn recheck(places: Places, f: Finding) -> Option<str> needs { Disk } {
+    let path = f.path.clone()
+    let meta: std.sys.Stat = Disk.lstat(path) catch { std.sys.IoError { .. } => return .Some("it is gone") }
+    if meta.kind != std.sys.FileKind.Dir { return .Some("it is no longer a folder") }
+    if f.id.is_none() || meta.file_id() != f.id { return .Some("it was replaced since the scan") }
+    if f.mixed { return .Some("part of it is on another disk") }
+    if is_guarded(places.guards, path) { return .Some("it is protected") }
+    let dir = (std.path.parent(path) ?? "/").clone()
+    let s = Scan.new(Places {
+        root: dir.clone(),
+        derived: places.derived.clone(),
+        xcode: places.xcode,
+        stores: places.stores.clone(),
+        caches: false,
+        guards: places.guards.clone(),
+    })
+    if !s.report.synced.is_empty() { return .Some("it syncs to other devices") }
+    let now: Option<Kind> = if f.kind == Kind.PackageCache {
+        if find_caches(places.stores).contains(path) { .Some(Kind.PackageCache) } else { .None }
+    } else {
+        kind_now(mut s, dir, path)
+    }
+    if now != .Some(f.kind) { return .Some("it no longer looks like the same build folder") }
+    if f.kind != Kind.PackageCache && repo_of(mut s.repos, dir) is .Some(i) && may_track(s.repos[i], path) {
+        return .Some("git may track files in it")
+    }
+    if holds_clones(f.kind) && has_unsaved_clone(path) { return .Some("a repo in it may have changes not committed") }
+    .None
+}
+
+/// What kind of build folder `path`, in `dir`, is now, by the same rules as the scan.
+fn kind_now(mut s: Scan, dir: str, path: str) -> Option<Kind> needs { Disk } {
+    let entries = entries_of(dir)
+    let holder = holder_of(dir)
+    let project = if holder.is_empty() { [] } else { entries_of(std.path.parent(dir) ?? "") }
+    let found = kind_in(mut s, dir, holder, project.view_of(), entries.view_of(), last_part(path))
+    if found.is_some() { return found }
+    if has_tag(entries_of(path).view_of()) { return tag_of(path) }
+    .None
+}
+
+/// Whether a git repo in `path` may hold changes that aren't committed: a file in its work
+/// tree newer than its index, which git writes after checking files out. What can't be
+/// read counts as changed.
+fn has_unsaved_clone(path: str) -> bool needs { Disk } {
+    let todo: Vec<str> = [path.clone()]
+    loop {
+        let dir = todo.pop() catch { NotFound => break }
+        let entries = Disk.list(dir) catch { std.sys.IoError { .. } => return true }
+        if has_file(entries.view_of(), ".git") {
+            // A `.git` file, as in a submodule, has no index here, which counts as changed.
+            let index = Disk.lstat("$dir/.git/index") catch { std.sys.IoError { .. } => return true }
+            if has_newer(dir, index.modified.ns) { return true }
+            continue
+        }
+        for e in entries {
+            if e.kind == std.sys.FileKind.Dir { todo.push(std.path.join(dir, e.name)) }
+        }
+    }
+    false
+}
+
+/// Whether anything in the work tree at `root`, outside its `.git`, changed after `than`.
+fn has_newer(root: str, than: i64) -> bool needs { Disk } {
+    let todo: Vec<str> = [root.clone()]
+    loop {
+        let dir = todo.pop() catch { NotFound => break }
+        let entries = Disk.list(dir) catch { std.sys.IoError { .. } => return true }
+        for e in entries {
+            if dir == root && e.name == ".git" { continue }
+            let path = std.path.join(dir, e.name)
+            if e.kind == std.sys.FileKind.Dir {
+                todo.push(path)
+                continue
+            }
+            let st: std.sys.Stat = Disk.lstat(path) catch { std.sys.IoError { .. } => return true }
+            if st.modified.ns > than { return true }
+        }
+    }
+    false
+}
+
+/// Moves `f` aside under a hidden name, checks it is still the folder that was checked, and
+/// removes it there, so nothing put in its place meanwhile is what gets removed.
+fn remove_for_good(f: Finding) -> Outcome needs { Disk, Reaper } {
+    let dir = (std.path.parent(f.path) ?? "/").clone()
+    let aside = std.path.join(dir, ".${last_part(f.path)}.leech-deleting")
+    if Disk.exists(aside) ?? true { return Outcome.Skipped("${printable(aside)} is in the way") }
+    let moved = try { Reaper.rename(f.path, aside)?; true } catch { std.sys.IoError { .. } => false }
+    if !moved { return Outcome.Skipped("it could not be moved aside to delete") }
+    if !is_same(aside, f) {
+        let _ = try { Reaper.rename(aside, f.path)?; true } catch { std.sys.IoError { .. } => false }
+        return Outcome.Skipped("it changed while being moved")
+    }
+    let gone = try { Reaper.remove_tree(aside)?; true } catch { std.sys.IoError { .. } => false }
+    if !gone { return Outcome.Skipped("only part of it was deleted; the rest is in ${printable(aside)}") }
+    Outcome.Deleted
+}
+
+/// Moves `f` into `trash` under a free name, with a record of where it came from on Linux.
+fn into_trash(trash: Trash, f: Finding, at: std.time.Timestamp) -> Outcome needs { Disk, Reaper, std.sys.Clock } {
+    if trash.dir.is_empty() { return Outcome.Skipped("there is no Trash to move it to") }
+    let files = if trash.freedesktop { "${trash.dir}/files" } else { trash.dir.clone() }
+    let info = "${trash.dir}/info"
+    let made = try {
+        Reaper.make_dir_all(files)?
+        if trash.freedesktop { Reaper.make_dir_all(info)? }
+        true
+    } catch { std.sys.IoError { .. } => false }
+    if !made { return Outcome.Skipped("the Trash could not be made") }
+    // Moving to another disk would copy it, and a copy frees nothing.
+    let dev = try { Disk.lstat(files)?.dev } catch { std.sys.IoError { .. } => return Outcome.Skipped("the Trash can't be read") }
+    if dev != f.dev { return Outcome.Skipped("it is on another disk than the Trash, so it can only be deleted for good") }
+    let since = trash_date(at)
+    let base = trash_name(f.path)
+    for n in 1..1000u64 {
+        let name = if n == 1 { base.clone() } else { "$base $n" }
+        let dest = std.path.join(files, name)
+        if Disk.exists(dest) ?? true { continue }
+        let record = "$info/$name.trashinfo"
+        if trash.freedesktop {
+            // Creating the record is what claims the name, as the specification asks.
+            let claimed = try {
+                Reaper.create_new(record, "[Trash Info]\nPath=${uri_path(f.path)}\nDeletionDate=$since\n")?
+                true
+            } catch { std.sys.IoError { .. } => false }
+            if !claimed { continue }
+        }
+        let moved = try { Reaper.rename(f.path, dest)?; true } catch { std.sys.IoError { .. } => false }
+        if !moved || !is_same(dest, f) {
+            if moved { let _ = try { Reaper.rename(dest, f.path)?; true } catch { std.sys.IoError { .. } => false } }
+            if trash.freedesktop { let _ = try { Reaper.remove(record)?; true } catch { std.sys.IoError { .. } => false } }
+            return Outcome.Skipped(if moved { "it changed while being moved" } else { "it could not be moved to the Trash" })
+        }
+        return Outcome.Trashed(dest)
+    }
+    Outcome.Skipped("the Trash has no free name for it")
+}
+
+/// Whether `path` is the folder found as `f`.
+fn is_same(path: str, f: Finding) -> bool needs { Disk } {
+    let st: std.sys.Stat = Disk.lstat(path) catch { std.sys.IoError { .. } => return false }
+    st.kind == std.sys.FileKind.Dir && f.id.is_some() && st.file_id() == f.id
+}
+
+/// The name in the Trash: the project's name before the folder's, since `node_modules`
+/// from many projects would clash, and a leading dot would hide it.
+fn trash_name(path: str) -> str {
+    let parent = (std.path.parent(path) ?? "").clone()
+    "${last_part(parent)}-${last_part(path)}"
+}
+
+fn last_part(path: str) -> str {
+    let i = path.len()
+    loop {
+        if i == 0 || path.byte(i - 1) == '/' { break }
+        i -= 1
+    }
+    path[i..path.len()].clone()
+}
+
+/// `path` as the Trash specification wants it, with bytes outside a URI's plain set escaped.
+fn uri_path(path: str) -> str {
+    let out = ""
+    let hex = "0123456789ABCDEF"
+    for i in 0..path.len() {
+        let b = path.byte(i)
+        let plain = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+            || b == '/' || b == '-' || b == '_' || b == '.' || b == '~'
+        if plain {
+            out.push(path[i..i + 1])
+        } else {
+            let high = (b >> 4).to_u64()
+            let low = (b & 15).to_u64()
+            out.push("%${hex[high..high + 1]}${hex[low..low + 1]}")
+        }
+    }
+    out
+}
+
+/// When it was deleted, in local time as the Trash specification asks.
+fn trash_date(at: std.time.Timestamp) -> str needs { std.sys.Clock } {
+    let local = std.time.local(at) catch { std.sys.IoError { .. } => return std.time.format_rfc3339(at)[0..19].clone() }
+    std.time.format_civil(local, "%Y-%m-%dT%H:%M:%S")
+}
+
+/// One line of the log: when, how, what happened, its size, and where it was.
+fn note(log: str, at: std.time.Timestamp, how: str, f: Finding, what: str) -> bool needs { Reaper } {
+    if log.is_empty() { return true }
+    let line = "${std.time.format_rfc3339(at)}\t$how\t$what\t${f.bytes}\t${escaped(f.path)}\n"
+    try {
+        Reaper.make_dir_all(std.path.parent(log) ?? "/")?
+        Reaper.append(log, line)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
