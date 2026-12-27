@@ -3,7 +3,7 @@
 // for Touch ID and the Finder.
 Package {
     name: "leech-app"
-    version: "0.1.9"
+    version: "0.1.10"
     entry: "gui.main"
     // `.Fs` reads the app's pictures, and is what leech's `Disk.Live` and `Reaper.Live`
     // need. No `.Process` or `.Net`.
