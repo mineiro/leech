@@ -22,15 +22,9 @@ if otool -L "$app/Contents/MacOS/Leech" | grep -E "^[[:space:]]" | grep -vE "^[[
 fi
 cp -R app/assets/jar app/assets/jar-light "$app/Contents/Resources/"
 cp assets/icons/leech-mascot.icns "$app/Contents/Resources/Leech.icns"
+cp assets/icons/leech-rest.png "$app/Contents/Resources/"
+cp -R assets/icons/alternates "$app/Contents/Resources/"
 cp assets/icons/linux/leech-mascot-256.png "$app/Contents/Resources/mascot.png"
-# What the About panel says under the copyright.
-cat > "$app/Contents/Resources/Credits.html" <<'HTML'
-<div style="font: 11px -apple-system; text-align: center">
-Finds the build folders you can rebuild, and gives you the space back.<br><br>
-<a href="https://github.com/mineiro/leech">github.com/mineiro/leech</a><br><br>
-Written in <a href="https://github.com/anomalyco/blood">Blood</a>. Licences are in the app's Resources.
-</div>
-HTML
 cp LICENSE "$app/Contents/Resources/Licenses/Leech.txt"
 cat licenses/blood/* > "$app/Contents/Resources/Licenses/Blood.txt"
 version=$(sed -n 's/^ *version: "\(.*\)"$/\1/p' app/package.blood)

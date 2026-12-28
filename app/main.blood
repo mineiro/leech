@@ -367,6 +367,10 @@ fn follow_look(mut a: App, mut sh: ui.Window, asked: str) needs { Native, ui.Win
     let _ = sh.set_theme(if light { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark })
 }
 
+fn resting(a: App) -> bool {
+    a.res_shown && a.res.skipped.is_empty() && (!a.res.deleted.is_empty() || !a.res.trashed.is_empty())
+}
+
 fn run() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui.WindowHost, Native, leech.Disk, leech.Reaper, std.tasks.Tasks } {
     let o = options()
     let shooting = !o.shot.is_empty()
@@ -385,8 +389,9 @@ fn run() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui
     a.jar = load_jar(mut sh, dir, "jar")
     a.jar_light = load_jar(mut sh, dir, "jar-light")
     a.mascot = load_one(mut sh, "$dir/mascot.png")
+    if !std.os.macos() && !a.mascot.is_none() { load_icons(mut a, mut sh, dir) }
     a.about = o.about
-    // On a Mac, About Leech is the system's, in the app menu.
+    // On a Mac, About Leech and the Dock icon picker live in the app menu.
     add_about()
     let s = Scanner { scan: .None, places: leech.Places { root: "", derived: "", xcode: false, stores: leech.Stores { home: "", cargo: "", gradle: "" }, caches: false, guards: leech.guards_of([]) }, home: std.sys.Env.var("HOME") ?? "", now: 0 }
     a.can_choose = can_choose()
@@ -419,6 +424,7 @@ fn run() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui
     let revealed: u64 = 0
     let focused = true
     let scrolled = false
+    let asleep = false
     let before = start
     let open = true
     while open {
@@ -448,6 +454,13 @@ fn run() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui
                 Effect.Rescan => start_scan(mut a, mut s, s.places.root.clone()),
                 Effect.Choose => a.choosing = choose_begin(),
                 Effect.Site => { if !shooting { open_site() } },
+                Effect.Icon(i) => if !shooting && !std.os.macos() {
+                    a.icon_error = !save_icon(launcher_dir(), resources(), i)
+                    if !a.icon_error {
+                        a.icon_index = i
+                        a.mascot = a.icons[i]
+                    }
+                },
                 Effect.Scan(path) => begin(mut a, mut s, expand(path, s.home), shooting),
             }
         }
@@ -459,6 +472,10 @@ fn run() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui
             }
         }
         delete_some(mut a, mut round, s)
+        if std.os.macos() && !shooting && asleep != resting(a) {
+            asleep = !asleep
+            rest_dock(asleep)
+        }
         if a.auth {
             match owner_answer() {
                 Auth.Allowed => answered(mut a, true),

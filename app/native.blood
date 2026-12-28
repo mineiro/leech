@@ -16,6 +16,7 @@ pub extern service Native {
     priv fn choose_poll(mut out: [u8]) -> i64 = "leech_gui_choose_poll";
     priv fn can_choose() -> i32 = "leech_gui_can_choose";
     priv fn add_about() = "leech_gui_add_about";
+    priv fn rest(resting: i32) = "leech_gui_rest";
     priv fn open_site() = "leech_gui_open_site";
     priv fn disk_name(path: [u8], mut out: [u8]) -> i64 = "leech_gui_disk_name";
     priv fn disk_total_mb(path: [u8]) -> i64 = "leech_gui_disk_total_mb";
@@ -47,6 +48,8 @@ pub fn can_choose() -> bool needs { Native } { Native.can_choose() == 1 }
 
 /// Puts About Leech at the top of the app menu, where the system has one.
 pub fn add_about() needs { Native } { Native.add_about() }
+
+pub fn rest_dock(resting: bool) needs { Native } { Native.rest(if resting { 1 } else { 0 }) }
 
 /// Opens the project's page in the browser.
 pub fn open_site() needs { Native } { Native.open_site() }

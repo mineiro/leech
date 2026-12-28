@@ -105,15 +105,180 @@ int32_t leech_gui_reduce_motion(void) {
 // none was chosen.
 int32_t leech_gui_can_choose(void) { return 1; }
 
-// About Leech, first in the app menu, as every Mac app has it: the standard panel, which
-// shows the icon, the version and copyright from Info.plist, and Credits.html.
+// The running Dock tile is per user. Never modify the signed bundle or Finder icon.
+@interface LeechDock : NSObject
+@property(nonatomic, strong) NSMenu *menu;
+@property(nonatomic, strong) NSImage *rest;
+@property(nonatomic) BOOL resting;
+@property(nonatomic, strong) NSPanel *panel;
+@property(nonatomic, strong) NSImageView *preview;
+@property(nonatomic, strong) NSStackView *picker;
+@property(nonatomic, strong) NSTextField *caption;
+- (void)apply;
+- (void)showAbout:(id)sender;
+@end
+
+static LeechDock *dock;
+static NSString *const dockKey = @"LeechDockIcon";
+
+@implementation LeechDock
+- (instancetype)init {
+    if (!(self = [super init])) return nil;
+    _menu = [[NSMenu alloc] initWithTitle:@"Dock Icon"];
+    NSBundle *bundle = NSBundle.mainBundle;
+    _rest = [bundle imageForResource:@"leech-rest"];
+    for (NSString *name in @[@"Latch", @"Stopper", @"Bulb", @"Gauge", @"Classic"]) {
+        NSString *path = [bundle pathForResource:name.lowercaseString ofType:@"png" inDirectory:@"alternates"];
+        NSImage *image = path ? [[NSImage alloc] initWithContentsOfFile:path] : nil;
+        if (!image && ![name isEqualToString:@"Latch"]) continue;
+        NSMenuItem *item = [_menu addItemWithTitle:name action:@selector(choose:) keyEquivalent:@""];
+        item.target = self;
+        item.representedObject = image;
+        NSImage *preview = [image ?: NSApp.applicationIconImage copy];
+        preview.size = NSMakeSize(32, 32);
+        item.image = preview;
+    }
+    return self;
+}
+- (void)choose:(NSMenuItem *)item {
+    [NSUserDefaults.standardUserDefaults setObject:item.title forKey:dockKey];
+    [self apply];
+}
+- (void)apply {
+    NSString *name = [NSUserDefaults.standardUserDefaults stringForKey:dockKey];
+    NSMenuItem *selected = (name ? [_menu itemWithTitle:name] : nil) ?: _menu.itemArray.firstObject;
+    for (NSMenuItem *item in _menu.itemArray)
+        item.state = item == selected ? NSControlStateValueOn : NSControlStateValueOff;
+    // nil restores the bundle icon. Only Latch has a second expression.
+    NSImage *tile = selected.representedObject ?: (_resting ? _rest : nil);
+    NSApp.applicationIconImage = tile;
+    if (_panel) {
+        for (NSButton *button in _picker.arrangedSubviews) {
+            BOOL active = button.tag == [_menu indexOfItem:selected];
+            button.layer.borderWidth = active ? 2 : 0;
+            button.layer.borderColor = NSColor.controlAccentColor.CGColor;
+            button.accessibilitySelected = active;
+        }
+        _caption.stringValue = [@"Dock icon: " stringByAppendingString:selected.title];
+        _preview.image = tile ?: [NSBundle.mainBundle imageForResource:@"mascot"] ?: NSApp.applicationIconImage;
+        _preview.accessibilityLabel = selected.title;
+    }
+}
+
+- (void)pickIcon:(NSButton *)sender {
+    [self choose:[_menu itemAtIndex:sender.tag]];
+}
+
+- (void)openLink:(NSButton *)sender {
+    NSURL *url = sender.tag == 0 ? [NSURL URLWithString:@"https://github.com/mineiro/leech"]
+               : sender.tag == 1 ? [NSURL URLWithString:@"https://github.com/anomalyco/blood"]
+               : [NSBundle.mainBundle URLForResource:@"Licenses" withExtension:nil];
+    if (url) [NSWorkspace.sharedWorkspace openURL:url];
+}
+
+static NSTextField *aboutLabel(NSString *text, CGFloat size, NSFontWeight weight, NSColor *color) {
+    NSTextField *label = [NSTextField labelWithString:text];
+    label.font = [NSFont systemFontOfSize:size weight:weight];
+    label.textColor = color;
+    label.alignment = NSTextAlignmentCenter;
+    return label;
+}
+
+- (NSPanel *)makePanel {
+    NSBundle *bundle = NSBundle.mainBundle;
+    NSString *version = [bundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+    NSString *copyright = [bundle objectForInfoDictionaryKey:@"NSHumanReadableCopyright"];
+    _preview = [NSImageView imageViewWithImage:NSApp.applicationIconImage];
+    _preview.imageScaling = NSImageScaleProportionallyUpOrDown;
+    [_preview.widthAnchor constraintEqualToConstant:128].active = YES;
+    [_preview.heightAnchor constraintEqualToConstant:128].active = YES;
+    NSTextField *title = aboutLabel(@"Leech", 26, NSFontWeightBold, NSColor.labelColor);
+    NSTextField *build = aboutLabel(version ? [@"Version " stringByAppendingString:version] : @"Development build",
+                                    12, NSFontWeightRegular, NSColor.secondaryLabelColor);
+    NSTextField *summary = aboutLabel(@"Finds build folders you can rebuild\nand gives you the space back.",
+                                      14, NSFontWeightRegular, NSColor.labelColor);
+    summary.usesSingleLineMode = NO;
+    summary.maximumNumberOfLines = 2;
+    _caption = aboutLabel(@"Dock icon", 12, NSFontWeightMedium, NSColor.secondaryLabelColor);
+    _picker = [NSStackView stackViewWithViews:@[]];
+    _picker.spacing = 6;
+    _picker.accessibilityLabel = @"Dock icon";
+    for (NSInteger i = 0; i < _menu.numberOfItems; ++i) {
+        NSMenuItem *item = [_menu itemAtIndex:i];
+        NSImage *image = [item.image copy];
+        image.size = NSMakeSize(54, 54);
+        NSButton *button = [NSButton buttonWithImage:image target:self action:@selector(pickIcon:)];
+        button.tag = i;
+        button.bordered = NO;
+        button.toolTip = item.title;
+        button.accessibilityLabel = item.title;
+        button.wantsLayer = YES;
+        button.layer.cornerRadius = 13;
+        [button.widthAnchor constraintEqualToConstant:56].active = YES;
+        [button.heightAnchor constraintEqualToConstant:56].active = YES;
+        [_picker addArrangedSubview:button];
+    }
+    NSStackView *links = [NSStackView stackViewWithViews:@[]];
+    links.spacing = 12;
+    for (NSString *text in @[@"GitHub", @"Built with Blood", @"Licenses"]) {
+        NSButton *link = [NSButton buttonWithTitle:text target:self action:@selector(openLink:)];
+        link.tag = links.arrangedSubviews.count;
+        link.bordered = NO;
+        link.font = [NSFont systemFontOfSize:12];
+        link.contentTintColor = NSColor.linkColor;
+        [links addArrangedSubview:link];
+    }
+    NSTextField *credit = aboutLabel(copyright ?: @"", 11, NSFontWeightRegular, NSColor.secondaryLabelColor);
+    NSStackView *stack = [NSStackView stackViewWithViews:@[_preview, title, build, summary, _caption, _picker, links, credit]];
+    stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+    stack.alignment = NSLayoutAttributeCenterX;
+    stack.spacing = 6;
+    [stack setCustomSpacing:2 afterView:title];
+    [stack setCustomSpacing:14 afterView:build];
+    [stack setCustomSpacing:22 afterView:summary];
+    [stack setCustomSpacing:20 afterView:_picker];
+    stack.edgeInsets = NSEdgeInsetsMake(20, 36, 24, 36);
+    NSSize size = stack.fittingSize;
+    size.width = MAX(size.width, 376);
+    NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, size.width, size.height)
+        styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskFullSizeContentView
+        backing:NSBackingStoreBuffered defer:NO];
+    panel.title = @"About Leech";
+    panel.titleVisibility = NSWindowTitleHidden;
+    panel.titlebarAppearsTransparent = YES;
+    panel.movableByWindowBackground = YES;
+    panel.releasedWhenClosed = NO;
+    panel.contentView = stack;
+    [panel center];
+    return panel;
+}
+
+- (void)showAbout:(id)sender {
+    if (!_panel) {
+        _panel = [self makePanel];
+        [self apply];
+    }
+    [_panel makeKeyAndOrderFront:sender];
+}
+@end
+
+void leech_gui_rest(int32_t resting) {
+    dock.resting = resting != 0;
+    [dock apply];
+}
+
+// Both entry points use the same icon selection and preference.
 void leech_gui_add_about(void) {
     NSMenu *app = NSApp.mainMenu.itemArray.firstObject.submenu;
     if (app == nil || [app indexOfItemWithTitle:@"About Leech"] >= 0) return;
-    NSMenuItem *about = [[NSMenuItem alloc] initWithTitle:@"About Leech" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""];
-    about.target = NSApp;
+    dock = [LeechDock new];
+    NSMenuItem *about = [[NSMenuItem alloc] initWithTitle:@"About Leech" action:@selector(showAbout:) keyEquivalent:@""];
+    about.target = dock;
     [app insertItem:about atIndex:0];
     [app insertItem:[NSMenuItem separatorItem] atIndex:1];
+    NSMenuItem *icons = [app insertItemWithTitle:@"Dock Icon" action:nil keyEquivalent:@"" atIndex:1];
+    icons.submenu = dock.menu;
+    [dock apply];
 }
 
 void leech_gui_open_site(void) {

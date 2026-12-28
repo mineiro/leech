@@ -41,6 +41,7 @@ int32_t leech_gui_reveal(const uint8_t *path, size_t len) { (void)path; (void)le
 int32_t leech_gui_reduce_motion(void) { return 0; }
 // No menu bar: the window draws About Leech itself.
 void leech_gui_add_about(void) {}
+void leech_gui_rest(int32_t resting) { (void)resting; }
 
 // The project's page, through xdg-open, which a shell leaves running on its own: the shell
 // returns at once and is waited for here, so nothing is left to collect, and the picker's

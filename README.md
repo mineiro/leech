@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/icons/linux/leech-mascot-256.png" width="128" height="128" alt="Leech's icon: a pink leech, frowning">
+  <img src="assets/icons/linux/leech-mascot-256.png" width="128" height="128" alt="Latch, a frowning pink leech clipped to a blue folder">
 </p>
 
 <h1 align="center">leech</h1>
@@ -103,6 +103,15 @@ The first time, it asks which folder to clean: it offers the usual places for co
 It's light or dark as the system is, and follows it when it changes: on Linux, as GNOME's colour scheme or `GTK_THEME` says, else dark. `--light`, `--dark` or `LEECH_THEME=light` choose one.
 
 `⌘A` (`Ctrl+A` on Linux) selects everything shown, `⌘⌫` reviews the selection, `⌘R` scans again and `⌘O` picks another folder. About Leech is in the app menu, or behind the ⓘ button on Linux.
+
+### Choose an icon
+
+![Leech icons, left to right: Latch, Stopper, Bulb, Gauge and Classic](docs/icons.png)
+
+Latch is the default. You can switch to Stopper, Bulb, Gauge or Classic, the original mascot.
+
+- **Mac:** Open **Leech → About Leech** and click an icon to preview it in the Dock, or use **Leech → Dock Icon**. Leech remembers your choice across launches. Finder keeps Latch. When a cleanup finishes without skipping any folders, Latch closes its eyes until you dismiss the results.
+- **Linux:** Open **ⓘ → About Leech** and click a launcher icon. Leech saves the choice in your personal `io.github.mineiro.leech.desktop` entry under `$XDG_DATA_HOME/applications` (usually `~/.local/share/applications`). Your desktop may take a moment to refresh.
 
 ## The command
 

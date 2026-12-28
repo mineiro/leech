@@ -1,6 +1,6 @@
 /// About Leech, where there is no menu bar to hold the system's own: the mascot, the version,
 /// what it does, whose it is, and what it's built with. On a Mac the app menu has the
-/// standard About panel instead.
+/// native About panel with the Dock icon picker instead.
 namespace gui
 
 pub fn about(a: App, mut v: ui.View<Msg>) {
@@ -26,6 +26,22 @@ pub fn about(a: App, mut v: ui.View<Msg>) {
             txt(hue, mut v, "name", "Leech", CREAM, 22.0, 2)
             v.spacer("g1", .Fixed(1.0), .Fixed(2.0))
             txt(hue, mut v, "version", "Version ${leech.VERSION}", TEXT2, 12.5, 0)
+            if a.icons.len() > 1 {
+                v.spacer("ig", .Fixed(1.0), .Fixed(10.0))
+                let label = if a.icon_error { "Couldn't save the launcher icon" } else { "Launcher icon: ${icon_names()[a.icon_index]}" }
+                txt(hue, mut v, "label", label, TEXT2, 12.0, 1)
+                v.row("icons", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
+                    for i in 0..a.icons.len() {
+                        if a.icons[i].is_none() { continue }
+                        let tile = v.style(ui.Style { radius: 12.0, pad: ui.Insets.xy(2.0, 2.0), hover_bg: .Some(ink(hue, ACCENT_SOFT)),
+                            border: .Some(ink(hue, ACCENT)), border_w: if a.icon_index == i { 2.0 } else { 0.0 } })
+                        v.col("icon$i", ui.Box { w: .Fixed(50.0), h: .Fixed(50.0), align: .Center, justify: .Center, style: tile }) { mut v =>
+                            v.on_click(Msg.Icon(i))
+                            v.image("i", ui.Size { w: 44.0, h: 44.0 }, a.icons[i])
+                        }
+                    }
+                }
+            }
             v.spacer("g2", .Fixed(1.0), .Fixed(14.0))
             let centred = v.style(ui.Style { color: .Some(ink(hue, CREAM)), font: font(13.0, 0), text_align: .Some(.Center) })
             v.text("what", "Finds the build folders you can rebuild, and gives you the space back.", centred)

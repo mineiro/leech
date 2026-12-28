@@ -11,6 +11,10 @@ mkdir -p "$dir/bin" "$dir/share/leech" "$dir/share/applications" "$dir/share/lic
 (cd app && blood build --release -o "../$dir/bin/leech-app")
 cp -R app/assets/jar app/assets/jar-light "$dir/share/leech/"
 cp assets/icons/linux/leech-mascot-256.png "$dir/share/leech/mascot.png"
+mkdir -p "$dir/share/icons/hicolor/512x512/apps"
+for name in stopper bulb gauge classic; do
+    cp "assets/icons/linux/leech-$name-512.png" "$dir/share/icons/hicolor/512x512/apps/io.github.mineiro.leech-$name.png"
+done
 for n in 16 32 48 64 128 256 512; do
     icon=assets/icons/linux/leech-mascot-$n.png
     [ -f "$icon" ] || continue

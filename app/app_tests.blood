@@ -62,6 +62,7 @@ test "a confirmed selection is deleted folder by folder, leaves the list, and ca
         assert a.deleting && a.done == 1
         delete_some(mut a, mut r, s)
         assert !a.deleting && a.done == 2 && a.res_shown
+        assert resting(a)
         assert a.folders.is_empty()
         // Changed at an unknown time, so both went to the Trash, where they can come back from.
         assert a.res.trashed.len() == 2 && a.res.deleted.is_empty() && a.res.skipped.is_empty()
@@ -69,6 +70,8 @@ test "a confirmed selection is deleted folder by folder, leaves the list, and ca
         put_back(mut a, s, 0)
         assert a.folders.len() == 1 && a.res.trashed.len() == 1
         assert std.sys.Fs.exists(a.folders[0].finding.path)?
+        send(mut a, Msg.ResultClose)
+        assert !resting(a)
     }
 }
 
@@ -88,6 +91,7 @@ test "a folder that changed since the scan is left alone, and stays in the list 
         let r = no_round()
         while a.deleting { delete_some(mut a, mut r, s) }
         assert a.res.skipped.len() == 1 && a.res.why[0] == "it was replaced since the scan"
+        assert !resting(a)
         assert a.folders.len() == 1 && !a.folders[0].latched
         assert std.sys.Fs.exists("/w/app/target")?
     }
@@ -363,6 +367,28 @@ test "the first window offers the usual places for code that exist, at most thre
         // Code and code are one folder on a Mac's disk, so only the first is offered.
         assert got == ["/u/Code", "/u/Projects", "/u/src", "/u"]
         assert starting_places("") == []
+    }
+}
+
+test "launcher icon choices persist and preserve other desktop settings" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("XDG_DATA_HOME", "/data")
+        let dir = launcher_dir()
+        assert dir == "/data/applications"
+        let file = launcher_path(dir)
+        std.sys.Fs.make_dir_all("/share/applications")?
+        let original = "[Desktop Entry]\nIcon=io.github.mineiro.leech\nExec=leech-app %f\n"
+        let installed = launcher_path("/share/applications")
+        std.sys.write_text(installed, original)?
+        for i in [1u64, 2, 3, 4, 0] {
+            assert save_icon(dir, "/share/leech", i)
+            assert std.sys.Fs.read_text(installed)? == original
+            assert (launcher_icon(std.sys.Fs.read_text(file)?) ?? 99) == i
+        }
+        assert std.sys.Fs.read_text(file)? == original
+        std.sys.write_text(file, "[Desktop Entry]\nIcon=custom\n")?
+        assert !save_icon(dir, "/share/leech", 1)
+        assert std.sys.Fs.read_text(file)? == "[Desktop Entry]\nIcon=custom\n"
     }
 }
 
