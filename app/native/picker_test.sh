@@ -13,7 +13,15 @@ cat > "$t/zen/zenity" <<'SH'
 case "$MODE" in
     cancel) exit 1 ;;
     relative) echo "relative/x" ;;
-    slow) sleep 1; printf '%s\n' "$PICK" ;;
+    slow)
+        # Let the loop set the pace. Bound the wait in case begin or poll blocks.
+        tries=0
+        while [ ! -f "$PROGRESS" ]; do
+            [ "$tries" -lt 100 ] || exit 1
+            sleep 0.1
+            tries=$((tries + 1))
+        done
+        printf '%s\n' "$PICK" ;;
     bare) printf '%s' "$PICK" ;;
     *) printf '%s\n' "$PICK" ;;
 esac
@@ -35,7 +43,14 @@ int main(void) {
     struct timespec frame = { 0, 16000000 };
     int frames = 0;
     int64_t n;
-    while ((n = leech_gui_choose_poll(buf, sizeof buf - 1)) == -2) { frames++; nanosleep(&frame, NULL); }
+    while ((n = leech_gui_choose_poll(buf, sizeof buf - 1)) == -2) {
+        frames++;
+        if (frames == 20) {
+            FILE *signal = fopen(getenv("PROGRESS"), "w");
+            if (!signal || fclose(signal)) return 3;
+        }
+        nanosleep(&frame, NULL);
+    }
     if (leech_gui_choose_poll(buf, sizeof buf) != -1) return 2;
     if (n >= 0) buf[n] = 0;
     printf("%d %d %d %s\n", can, began, frames, n >= 0 ? (const char *)buf : "-");
@@ -49,20 +64,20 @@ expect() {
     local name=$1 want=$2
     shift 2
     local got
-    got=$(env "$@" "$t/t")
-    # The frame count varies; only whether there were many matters.
+    got=$(env "$@" PROGRESS="$t/$name" "$t/t")
     read -r can began frames path <<< "$got"
     local seen="$can $began $path"
-    if [ "${want%% *}" = slow ]; then
-        [ "$frames" -ge 20 ] || { echo "FAIL $name: only $frames frames while the picker was up"; failed=1; }
-        want=${want#slow }
+    if [ "$seen" = "$want" ]; then
+        echo "ok   $name"
+    else
+        echo "FAIL $name: got '$seen' after $frames frames, want '$want'"
+        failed=1
     fi
-    if [ "$seen" = "$want" ]; then echo "ok   $name"; else echo "FAIL $name: got '$seen', want '$want'"; failed=1; fi
 }
 odd="$t/My \"odd\" folder"
 p=/usr/bin:/bin
 expect "zenity picks a folder" "1 1 $odd" PATH="$t/zen:$p" PICK="$odd"
-expect "the loop goes on while it's up" "slow 1 1 /tmp" PATH="$t/zen:$p" MODE=slow PICK=/tmp
+expect "the loop goes on while it's up" "1 1 /tmp" PATH="$t/zen:$p" MODE=slow PICK=/tmp
 expect "cancelled" "1 1 -" PATH="$t/zen:$p" MODE=cancel
 expect "a relative path is refused" "1 1 -" PATH="$t/zen:$p" MODE=relative
 expect "an answer without a newline" "1 1 /tmp" PATH="$t/zen:$p" MODE=bare PICK=/tmp
