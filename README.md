@@ -295,7 +295,7 @@ git config core.hooksPath .githooks
 | `scripts/check.sh` | checks, tests and lints the code; runs before each push |
 | `scripts/audit.sh` | looks for secrets and workflow mistakes; runs before each push |
 | `scripts/package.sh` | builds a release archive in `build/`, such as `package.sh macos-arm64` |
-| `scripts/release.sh` | releases a version: `release.sh 0.2.0` |
+| `scripts/release.sh` | releases a version, optionally with a name: `scripts/release.sh 0.2.0 "Meet Latch"` |
 | `scripts/sign.sh` | signs `build/Leech.app` and has Apple notarize it; GitHub runs it |
 | `scripts/try.sh` | tries a signed app the way a new Mac would; GitHub runs it |
 | `scripts/publish.sh` | points the Nix flake, the Homebrew formula and the cask at the new release |
@@ -307,7 +307,9 @@ git config core.hooksPath .githooks
 | `design/social/render.sh` | renders GitHub's social preview |
 | `design/readme/render.sh` | renders the app's pictures above, from a made-up `~/Code` |
 
-To release, run `scripts/release.sh 0.2.0`. It raises the version of the command and the app, checks and builds everything here, and pushes the tag. GitHub then builds the command for each system, and the app for both kinds of Mac and both kinds of Linux machine. A job that runs none of the built code signs the Mac app and has Apple notarize it, and others try it on macOS 15, on Apple silicon and Intel, and on macOS 26. The release is published with attestations, and the script then points Homebrew and Nix at it. If it stops halfway, `scripts/publish.sh` finishes the job. GitHub also checks each push to `main` and each pull request on Linux; the audit runs only on your machine.
+To release from a clean `main`, run `scripts/release.sh 0.2.0`. For a named release, run `scripts/release.sh 0.2.0 "Meet Latch"`. GitHub displays **v0.2.0 — Meet Latch**. The tag stays `v0.2.0` either way.
+
+The script raises the version of the command and the app, checks and builds everything here, and pushes the tag. GitHub then builds the command for each system, and the app for both kinds of Mac and both kinds of Linux machine. A job that runs none of the built code signs the Mac app and has Apple notarize it, and others try it on macOS 15, on Apple silicon and Intel, and on macOS 26. The release is published with attestations, and the script then points Homebrew and Nix at it. If it stops halfway, `scripts/publish.sh` finishes the job. GitHub also checks each push to `main` and each pull request on Linux; the audit runs only on your machine.
 
 ## Contribute
 

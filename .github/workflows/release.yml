@@ -54,9 +54,10 @@ jobs:
           else
             scripts/package.sh "$TARGET"
           fi
-      - name: List the changes
+      - name: Read the release title and list the changes
         if: matrix.target == 'macos'
         run: |
+          git tag --list "$GITHUB_REF_NAME" --format='%(if:equals=tag)%(objecttype)%(then)%(subject)%(end)' > build/title.txt
           last=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || true)
           if [ -n "$last" ]; then
             git log --reverse --invert-grep --grep='^Release ' --grep='^Publish .* to Nix' --format='- %s' "$last..HEAD" > build/notes.md
@@ -70,6 +71,7 @@ jobs:
             build/leech-*.tar.gz
             build/leech-*.tar.gz.sha256
             build/notes.md
+            build/title.txt
           if-no-files-found: error
           retention-days: 1
   linux-app:
@@ -264,5 +266,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \
+          title=$(<title.txt)
+          [[ "$title" == "$GITHUB_REF_NAME — "?* ]] || title=$GITHUB_REF_NAME
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$title" \
             --notes-file notes.md leech-*.tar.gz leech-*.tar.gz.sha256 Leech-*
