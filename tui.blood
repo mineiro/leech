@@ -131,7 +131,7 @@ fn Harvest.none() -> Harvest {
 fn Harvest.busy(h: Harvest) -> bool { h.next < h.queue.len() }
 
 /// Deletes the next folder in `h`, takes it off the list, and says how it is going.
-fn feed_on(mut stage: Stage, mut h: Harvest, places: Places) needs { std.sys.Clock, Disk, Reaper } {
+fn feed_on(mut stage: Stage, mut h: Harvest, places: Places) needs { std.sys.Clock, Disk, Reaper, std.tasks.Tasks } {
     let d = h.queue[h.next].clone()
     h.next += 1
     let o = reap(places, d.f, d.level, h.permanent, h.at)

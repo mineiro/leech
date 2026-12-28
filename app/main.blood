@@ -292,7 +292,7 @@ fn round_of(a: App) -> Round needs { std.sys.Clock } {
 
 /// While deleting, deletes the next folder. The round takes the selection as it is when
 /// deleting begins, and once done shows what came of it.
-fn delete_some(mut a: App, mut r: Round, s: Scanner) needs { std.sys.Clock, leech.Disk, leech.Reaper } {
+fn delete_some(mut a: App, mut r: Round, s: Scanner) needs { std.sys.Clock, leech.Disk, leech.Reaper, std.tasks.Tasks } {
     if !a.deleting { return }
     if !r.live { r = round_of(a) }
     if !delete_one(mut a, mut r, s) {
@@ -302,7 +302,7 @@ fn delete_some(mut a: App, mut r: Round, s: Scanner) needs { std.sys.Clock, leec
 }
 
 /// Deletes the next folder of the round. Returns whether any are left.
-fn delete_one(mut a: App, mut r: Round, s: Scanner) -> bool needs { std.sys.Clock, leech.Disk, leech.Reaper } {
+fn delete_one(mut a: App, mut r: Round, s: Scanner) -> bool needs { std.sys.Clock, leech.Disk, leech.Reaper, std.tasks.Tasks } {
     if r.next >= r.todo.len() { return false }
     let i = r.todo[r.next]
     r.next += 1

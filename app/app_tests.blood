@@ -75,6 +75,31 @@ test "a confirmed selection is deleted folder by folder, leaves the list, and ca
     }
 }
 
+test "a release built into a folder while the window waits is left alone, and the window says so" {
+    provide { std.sys.MemFs, leech.Disk.Live, leech.Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("/w/app/target/release")?
+        std.sys.write_text("/w/app/Cargo.toml", "")?
+        std.sys.write_text("/w/app/target/release/app", "binary")?
+        std.sys.Fs.make_dir_all("/h/.cargo/registry")?
+        let day: i64 = 86400000000000
+        let old = std.sys.FileTime.At { value: std.time.Timestamp { ns: day } }
+        std.sys.Fs.set_times("/w/app/target/release/app", old, old)?
+        let s = scanner_at_w()
+        s.now = 3 * day
+        let a = scanned(mut s)
+        assert a.folders.len() == 1 && a.folders[0].level == leech.Level.Rebuild
+        latch_all(mut a)
+        send(mut a, Msg.Ask)
+        std.sys.write_text("/w/app/target/release/App-2.1.dmg", "installer")?
+        send(mut a, Msg.Confirm)
+        let r = no_round()
+        while a.deleting { delete_some(mut a, mut r, s) }
+        assert a.res.deleted.is_empty() && a.res.skipped.len() == 1
+        assert a.res.why[0] == "it changed since the scan"
+        assert std.sys.Fs.exists("/w/app/target/release/App-2.1.dmg")?
+    }
+}
+
 test "a folder that changed since the scan is left alone, and stays in the list unselected" {
     provide { std.sys.MemFs, leech.Disk.Live, leech.Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
         std.sys.Fs.make_dir_all("/w/app/target")?

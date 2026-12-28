@@ -134,6 +134,49 @@ test "a folder that changed since the scan is left alone" {
     }
 }
 
+test "what came into a folder after the scan is not deleted for good" {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        for app in ["release", "edited", "cloned", "same"] {
+            std.sys.Fs.make_dir_all("/w/$app/target/debug")?
+            std.sys.write_text("/w/$app/Cargo.toml", "")?
+            std.sys.write_text("/w/$app/target/debug/app", "binary")?
+        }
+        std.sys.Fs.make_dir_all("/h/.cargo/registry")?
+        let places = at_w(cargo_home(), Trash { dir: "/h/.Trash", freedesktop: false }, "")
+        let release = found_at(places, "/w/release/target")
+        let edited = found_at(places, "/w/edited/target")
+        let cloned = found_at(places, "/w/cloned/target")
+        let same = found_at(places, "/w/same/target")
+        // An installer, which counts whatever its date is.
+        std.sys.write_text("/w/release/target/debug/App-2.1.dmg", "installer")?
+        let later = std.sys.FileTime.At { value: std.time.Timestamp { ns: 4000000000000000000 } }
+        std.sys.Fs.set_times("/w/edited/target/debug/app", later, later)?
+        std.sys.Fs.make_dir_all("/w/cloned/target/dep/.git")?
+        for f in [release.clone(), edited, cloned] {
+            assert reap(places, f, Level.Rebuild, false, std.sys.Clock.wall()) is Outcome.Skipped("it changed since the scan")
+            assert reap(places, f, Level.Download, true, std.sys.Clock.wall()) is Outcome.Skipped("it changed since the scan")
+            assert std.sys.Fs.exists(f.path)?
+        }
+        assert reap(places, same, Level.Rebuild, false, std.sys.Clock.wall()) is Outcome.Deleted
+        // The Trash keeps what came after the scan, so nothing is lost there.
+        assert reap(places, release, Level.Download, false, std.sys.Clock.wall()) is Outcome.Trashed(_)
+        assert std.sys.Fs.exists("/h/.Trash/release-target/debug/App-2.1.dmg")?
+    }
+}
+
+test "a package cache is deleted even if something was downloaded into it after the scan" {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("/h/.cargo/registry/cache")?
+        std.sys.write_text("/h/.cargo/registry/cache/a.crate", "a")?
+        let places = Places { caches: true, ..at_w(cargo_home(), Trash { dir: "", freedesktop: false }, "") }
+        let f = found_at(places, "/h/.cargo/registry")
+        std.sys.write_text("/h/.cargo/registry/cache/b.crate", "b")?
+        let later = std.sys.FileTime.At { value: std.time.Timestamp { ns: 4000000000000000000 } }
+        std.sys.Fs.set_times("/h/.cargo/registry/cache/b.crate", later, later)?
+        assert reap(places, f, Level.Cache, false, std.sys.Clock.wall()) is Outcome.Deleted
+    }
+}
+
 test "a clone with files newer than its index is left alone" {
     provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
         std.sys.Fs.make_dir_all("/w/pkg/.build/checkouts/dep/.git")?

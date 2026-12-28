@@ -124,6 +124,17 @@ pub fn scan(places: Places) -> Report needs { Disk, std.tasks.Tasks } {
     s.report
 }
 
+/// Measures the folder found as `f` again, or `None` if a scan would now leave it out.
+fn find_again(places: Places, f: Finding) -> Option<Finding> needs { Disk, std.tasks.Tasks } {
+    let s = Scan.new(places)
+    s.todo.clear()
+    s.queue = [Finding { bytes: 0, built: 0, ..f.clone() }]
+    loop {
+        if !step(mut s) { break }
+    }
+    if s.report.found.is_empty() { .None } else { .Some(s.report.found[0].clone()) }
+}
+
 /// Reads a batch of folders, or starts measuring one finding, whose entry goes away again
 /// if it holds a git repo or frees nothing. Returns false once there is nothing left to read.
 pub fn step(mut s: Scan) -> bool needs { Disk, std.tasks.Tasks } {

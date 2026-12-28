@@ -56,9 +56,12 @@ pub enum Outcome {
 /// Deletes the folder found as `f`: to the Trash if `level` sends it there and `permanent`
 /// doesn't ask otherwise, or else for good. Checks the folder again first, and writes the
 /// log before and after. Without the log, nothing is deleted.
-pub fn reap(places: Places, f: Finding, level: Level, permanent: bool, at: std.time.Timestamp) -> Outcome needs { Disk, Reaper, std.sys.Clock } {
+pub fn reap(places: Places, f: Finding, level: Level, permanent: bool, at: std.time.Timestamp) -> Outcome needs { Disk, Reaper, std.sys.Clock, std.tasks.Tasks } {
     if recheck(places, f) is .Some(why) { return Outcome.Skipped(why) }
     let trash = to_trash(level) && !permanent
+    // The Trash would keep what came after the scan, and a package cache only ever holds
+    // downloads.
+    if !trash && level != Level.Cache && has_changed(places, f) { return Outcome.Skipped("it changed since the scan") }
     let how = if trash { "trash" } else { "delete" }
     if !note(places.log, at, how, f, "start") { return Outcome.Skipped("the log could not be written") }
     let outcome = if trash { into_trash(places.trash, f, at) } else { remove_for_good(f) }
@@ -101,6 +104,13 @@ pub fn recheck(places: Places, f: Finding) -> Option<str> needs { Disk } {
     }
     if holds_clones(f.kind) && has_unsaved_clone(path) { return .Some("a repo in it may have changes not committed") }
     .None
+}
+
+/// Whether the folder found as `f` now holds something newer than anything the scan saw in
+/// it, or a release or a git repo the scan didn't. `f` was judged by what it held then.
+fn has_changed(places: Places, f: Finding) -> bool needs { Disk, std.tasks.Tasks } {
+    let .Some(now) = find_again(places, f) else { return true }
+    now.built > f.built || now.risk != f.risk
 }
 
 /// What kind of build folder `path`, in `dir`, is now, by the same rules as the scan.
