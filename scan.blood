@@ -14,6 +14,11 @@ pub struct Finding {
     pub dev: u64 = 0,
     /// Whether files in it are on another disk, mounted somewhere inside.
     pub mixed: bool = false,
+    /// Whether part of it could not be read.
+    pub blind: bool = false,
+    /// A sum over the name, size, date and identity of everything in it, so what came in
+    /// later shows even when it is older than what was there.
+    pub mark: u64 = 0,
 }
 
 pub struct Report {
@@ -47,6 +52,7 @@ pub struct Scan {
     repos: Vec<Repo>,
     guards: Guards,
     synced: Guards,
+    trash: Guards,
 }
 
 /// What the search has left to do, in order from the top of the stack.
@@ -112,6 +118,7 @@ pub fn Scan.new(places: Places) -> Scan needs { Disk } {
         repos: [],
         guards: places.guards.clone(),
         synced,
+        trash: guards_of(if places.trash.dir.is_empty() { [] } else { [places.trash.dir.clone()] }),
     }
 }
 
@@ -128,7 +135,7 @@ pub fn scan(places: Places) -> Report needs { Disk, std.tasks.Tasks } {
 fn find_again(places: Places, f: Finding) -> Option<Finding> needs { Disk, std.tasks.Tasks } {
     let s = Scan.new(places)
     s.todo.clear()
-    s.queue = [Finding { bytes: 0, built: 0, ..f.clone() }]
+    s.queue = [Finding { bytes: 0, built: 0, mark: 0, mixed: false, blind: false, ..f.clone() }]
     loop {
         if !step(mut s) { break }
     }
@@ -213,6 +220,8 @@ fn search_dir(mut s: Scan, dir: str, reading: Reading) needs { Disk } {
     for e in reading.entries {
         if e.kind != std.sys.FileKind.Dir || e.name == ".git" { continue }
         let path = std.path.join(dir, e.name)
+        // What is in the Trash may still be put back.
+        if is_trash(e.name) || is_one_of(s.trash, e.name, path) { continue }
         if s.caches.contains(path) { continue }
         let kind = kind_in(mut s, dir, holder, project.view_of(), reading.entries.view_of(), e.name)
         let .Some(k) = kind else {
@@ -227,6 +236,9 @@ fn search_dir(mut s: Scan, dir: str, reading: Reading) needs { Disk } {
     }
     if !found.is_empty() { s.todo.push(Lead.Found(move found)) }
 }
+
+/// Whether `name` is what the Trash is called, on the startup disk and on others.
+fn is_trash(name: str) -> bool { name == ".Trash" || name == ".Trashes" || name.starts_with(".Trash-") }
 
 /// The folder whose contents `dir` is part of, for kinds found inside another folder.
 fn holder_of(dir: str) -> str {
@@ -264,7 +276,7 @@ fn judge(mut s: Scan, dir: str, path: str, k: Kind) -> Option<Finding> needs { D
         s.report.guarded.push(path.clone())
         return .None
     }
-    if repo_of(mut s.repos, dir) is .Some(i) && may_track(s.repos[i], path) {
+    if is_tracked(mut s.repos, dir, path) {
         s.report.kept.push(path.clone())
         return .None
     }
@@ -296,7 +308,9 @@ fn tag_of(dir: str) -> Option<Kind> needs { Disk } {
 /// Whether the `dist` in `dir` is a build of the project there. Outside a git repo, or in
 /// a vendored package, it may have come that way.
 fn makes_dist(mut s: Scan, dir: str) -> bool needs { Disk } {
-    if "$dir/".contains("/vendor/") || repo_of(mut s.repos, dir).is_none() { return false }
+    if "$dir/".contains("/vendor/") { return false }
+    let real = Disk.resolve(dir) catch { std.sys.IoError { .. } => return false }
+    if repo_of(mut s.repos, real).is_none() { return false }
     let file = std.path.join(dir, "package.json")
     // Not a link, and not so large that reading it would stall the scan.
     let small = try {
@@ -344,18 +358,23 @@ fn measure_batch(mut s: Scan) needs { Disk, std.tasks.Tasks } {
 /// once per scan, so a shared file is charged to whichever folder is walked first.
 /// Overcounts sparse files and APFS clones.
 fn measure_dir(mut s: Scan, dir: str, reading: Reading) {
+    let last = s.report.found.len() - 1
+    // Counted from the folder itself, which is measured again under another name.
+    let place = std.hash.xxh64(dir[s.report.found[last].path.len()..dir.len()], 0)
     if reading.failed {
         s.report.unreadable += 1
+        s.report.found[last].blind = true
         return
     }
-    let last = s.report.found.len() - 1
     for i in 0..reading.entries.len() {
         let kind = reading.entries[i].kind
+        if kind != std.sys.FileKind.File { mark(mut s.report.found[last], place, reading.entries[i].name, 0, 0, 0) }
         if kind == std.sys.FileKind.Dir {
             s.sizing.push(std.path.join(dir, reading.entries[i].name))
         } else if kind == std.sys.FileKind.File {
             let .Some(st) = reading.stats[i] else {
                 s.report.unreadable += 1
+                s.report.found[last].blind = true
                 continue
             }
             if st.dev != s.report.found[last].dev { s.report.found[last].mixed = true }
@@ -364,6 +383,7 @@ fn measure_dir(mut s: Scan, dir: str, reading: Reading) {
             // Finder writes this one when someone only looks.
             if reading.entries[i].name != ".DS_Store" {
                 s.report.found[last].built = std.num.max(s.report.found[last].built, st.modified.ns)
+                mark(mut s.report.found[last], place, reading.entries[i].name, st.len, st.modified.ns, st.inode)
             }
             if st.nlink > 1 && st.file_id().is_some() {
                 if !s.seen.insert("${st.dev}:${st.inode}:${st.inode_hi}") { continue }
@@ -371,6 +391,16 @@ fn measure_dir(mut s: Scan, dir: str, reading: Reading) {
             s.report.found[last].bytes += st.len
         }
     }
+}
+
+/// Adds one thing in `f` to its mark, where `place` stands for the folder it is in. Folders
+/// are read in no particular order, so the order must not matter.
+fn mark(mut f: Finding, place: u64, name: str, size: u64, modified: i64, inode: u64) {
+    let h = std.hash.xxh64(name, place)
+    h = std.hash.xxh64(b"size", h ^ size)
+    h = std.hash.xxh64(b"date", h ^ modified.cast_unsigned())
+    h = std.hash.xxh64(b"file", h ^ inode)
+    f.mark = f.mark.wrapping_add(h)
 }
 
 const DAY_NS: i64 = 86400000000000

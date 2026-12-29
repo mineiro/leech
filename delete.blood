@@ -61,10 +61,10 @@ pub fn reap(places: Places, f: Finding, level: Level, permanent: bool, at: std.t
     let trash = to_trash(level) && !permanent
     // The Trash would keep what came after the scan, and a package cache only ever holds
     // downloads.
-    if !trash && level != Level.Cache && has_changed(places, f) { return Outcome.Skipped("it changed since the scan") }
+    if !trash && level != Level.Cache && why_changed(places, f) is .Some(why) { return Outcome.Skipped(why) }
     let how = if trash { "trash" } else { "delete" }
     if !note(places.log, at, how, f, "start") { return Outcome.Skipped("the log could not be written") }
-    let outcome = if trash { into_trash(places.trash, f, at) } else { remove_for_good(f) }
+    let outcome = if trash { into_trash(places.trash, f, at) } else { remove_for_good(places, f, level) }
     let what = match outcome {
         Outcome.Deleted => "deleted",
         Outcome.Trashed(_) => "trashed",
@@ -99,18 +99,20 @@ pub fn recheck(places: Places, f: Finding) -> Option<str> needs { Disk } {
         kind_now(mut s, dir, path)
     }
     if now != .Some(f.kind) { return .Some("it no longer looks like the same build folder") }
-    if f.kind != Kind.PackageCache && repo_of(mut s.repos, dir) is .Some(i) && may_track(s.repos[i], path) {
+    if f.kind != Kind.PackageCache && is_tracked(mut s.repos, dir, path) {
         return .Some("git may track files in it")
     }
     if holds_clones(f.kind) && has_unsaved_clone(path) { return .Some("a repo in it may have changes not committed") }
     .None
 }
 
-/// Whether the folder found as `f` now holds something newer than anything the scan saw in
-/// it, or a release or a git repo the scan didn't. `f` was judged by what it held then.
-fn has_changed(places: Places, f: Finding) -> bool needs { Disk, std.tasks.Tasks } {
-    let .Some(now) = find_again(places, f) else { return true }
-    now.built > f.built || now.risk != f.risk
+/// Why the folder found as `f` can't be deleted for good by what the scan saw: something in
+/// it came, went or changed since, a disk was mounted in it, or part of it can't be read.
+fn why_changed(places: Places, f: Finding) -> Option<str> needs { Disk, std.tasks.Tasks } {
+    let .Some(now) = find_again(places, f) else { return .Some("it changed since the scan") }
+    if now.blind { return .Some("part of it can't be read") }
+    if now.mark != f.mark || now.built > f.built || now.risk != f.risk || now.mixed { return .Some("it changed since the scan") }
+    .None
 }
 
 /// What kind of build folder `path`, in `dir`, is now, by the same rules as the scan.
@@ -165,17 +167,18 @@ fn has_newer(root: str, than: i64) -> bool needs { Disk } {
     false
 }
 
-/// Moves `f` aside under a hidden name, checks it is still the folder that was checked, and
-/// removes it there, so nothing put in its place meanwhile is what gets removed.
-fn remove_for_good(f: Finding) -> Outcome needs { Disk, Reaper } {
+/// Moves `f` aside under a hidden name, checks there that it is still the folder that was
+/// checked and holds the same, and removes it, so nothing that came meanwhile goes with it.
+fn remove_for_good(places: Places, f: Finding, level: Level) -> Outcome needs { Disk, Reaper, std.tasks.Tasks } {
     let dir = (std.path.parent(f.path) ?? "/").clone()
     let aside = std.path.join(dir, ".${last_part(f.path)}.leech-deleting")
     if Disk.exists(aside) ?? true { return Outcome.Skipped("${printable(aside)} is in the way") }
     let moved = try { Reaper.rename(f.path, aside)?; true } catch { std.sys.IoError { .. } => false }
     if !moved { return Outcome.Skipped("it could not be moved aside to delete") }
-    if !is_same(aside, f) {
-        let _ = try { Reaper.rename(aside, f.path)?; true } catch { std.sys.IoError { .. } => false }
-        return Outcome.Skipped("it changed while being moved")
+    let why: Option<str> = if !is_same(aside, f) { .Some("it changed while being moved") } else if level == Level.Cache { .None } else { why_changed(places, Finding { path: aside.clone(), ..f.clone() }) }
+    if why is .Some(w) {
+        let back = try { Reaper.rename(aside, f.path)?; true } catch { std.sys.IoError { .. } => false }
+        return Outcome.Skipped(if back { w } else { "$w, and it is now in ${printable(aside)}" })
     }
     let gone = try { Reaper.remove_tree(aside)?; true } catch { std.sys.IoError { .. } => false }
     if !gone { return Outcome.Skipped("only part of it was deleted; the rest is in ${printable(aside)}") }

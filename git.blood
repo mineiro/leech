@@ -53,6 +53,22 @@ pub fn repo_of(mut known: Vec<Repo>, dir: str) -> Option<u64> needs { Disk } {
     }
 }
 
+/// Whether git may track files in the folder `path`, which is in `dir`. Looks up from where
+/// `dir` really is, since a path through a link doesn't show the repo around it.
+pub fn is_tracked(mut known: Vec<Repo>, dir: str, path: str) -> bool needs { Disk } {
+    let real = Disk.resolve(dir) catch { std.sys.IoError { .. } => return true }
+    let full = std.path.join(real, last_part(path))
+    // A repo inside another doesn't stop the outer one from tracking files in it.
+    let at = move real
+    loop {
+        let .Some(i) = repo_of(mut known, at) else { return false }
+        if may_track(known[i], full) { return true }
+        let root = known[i].root.clone()
+        if root == "/" || root.is_empty() { return false }
+        at = (std.path.parent(root) ?? "").clone()
+    }
+}
+
 /// Whether deleting the folder `path` could lose a file git tracks. True if unsure.
 pub fn may_track(repo: Repo, path: str) -> bool {
     let .Some(files) = repo.tracked else { return true }
