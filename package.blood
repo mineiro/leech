@@ -1,6 +1,6 @@
 Package {
     name: "leech"
-    version: "0.1.18"
+    version: "0.1.19"
     entry: "leech.main"
     // No `.Process` or `.Net`. `.Fs` is for `Disk.Live`, which only reads. `.Scheduler` is
     // for reading folders and keeping the terminal live while deleting.
