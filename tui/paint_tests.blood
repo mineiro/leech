@@ -112,7 +112,8 @@ test "help and the key bar fit the smallest screen" {
 
 test "the sheet lists each folder where it goes, and the keys say how to answer" {
     let s = staged(pack())
-    feed(mut s.lair, " /safe\n ")
+    feed(mut s.lair, "   /!app-a\n")
+    s.lair.hosts[2].risk = Risk.Safe
     weigh(mut s.lair, pack_found(s.lair).view_of(), LATER)
     animate(mut s, 100, 24, 0.0, true)
     let c = paint(s, 100, 24)
@@ -121,12 +122,13 @@ test "the sheet lists each folder where it goes, and the keys say how to answer"
     assert row_text(c, TOP).contains("delete 2 folders?")
     assert all.contains("deleted for good, rebuilds from this machine")
     assert all.contains("to the Trash, which frees nothing until you empty it")
-    assert all.contains("/w/a  hidden by the filter")
-    assert all.contains("frees    6 B now, 9 B once you empty the Trash")
+    assert !all.contains("/w/a") && all.contains("1 hidden by the filter, left alone")
+    assert all.contains("frees    7 B now, 8 B once you empty the Trash")
     assert all.contains("asks     once")
     assert all.contains("all of them? y deletes.")
     assert row_text(c, 23).contains("y delete  p skip the Trash  esc keep them")
-    feed(mut s.lair, "py")
+    feed(mut s.lair, "p")
+    feed(mut s.lair, "y")
     let counting = paint(s, 100, 24)
     let text = ""
     for y in 0..24u64 { text.push("${row_text(counting, y)}\n") }

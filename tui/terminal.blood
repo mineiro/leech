@@ -1,0 +1,39 @@
+namespace leech
+
+extern service JobControl {
+    fn raise(sig: i32) -> i32 = "raise";
+}
+
+service Screen {
+    fn enter() fails { std.sys.IoError };
+    fn leave();
+    fn stop();
+    fn resumed() -> bool fails { std.sys.IoError };
+}
+
+/// Use the same reversible writes as Blood's terminal host. The runtime restores
+/// the terminal on signals too, and replays the entry bytes on SIGCONT.
+layer Screen.Live: Screen needs { std.os.Libc, JobControl } {
+    fn enter() fails { std.sys.IoError } {
+        let error = std.os.term_exit_enter_raw(0, 1)
+        if error != 0 { fail std.sys.io_of(error, "terminal") }
+        let on = b"\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?2004h"
+        let off = b"\x1b[?2026l\x1b[0m\x1b[?7h\x1b[?25h\x1b[?2004l\x1b[?1049l"
+        error = std.os.term_exit_step_for(1, 1, on, off)
+        if error != 0 {
+            let _ = std.os.term_exit_abort_enter()
+            fail std.sys.io_of(error, "terminal")
+        }
+    }
+
+    fn leave() { let _ = std.os.term_exit_finish_for(1, 1) }
+
+    // SIGTSTP can be ignored in an orphaned process group, e.g. in a pty.
+    fn stop() { let _ = JobControl.raise(std.os.SIGSTOP) }
+
+    fn resumed() -> bool fails { std.sys.IoError } {
+        let error = std.os.term_exit_resume_err()
+        if error != 0 { fail std.sys.io_of(error, "terminal") }
+        std.os.term_exit_take_resumed() != 0
+    }
+}

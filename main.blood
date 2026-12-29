@@ -32,7 +32,7 @@ pub struct Cli {
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, Disk, Reaper, std.sys.Poll, std.sys.Stdio, std.sys.Tty } {
     try {
         let c = read_args(std.os.args())?
-        provide { std.tasks.PoolTasks } { run(c)? }
+        provide { std.tasks.PoolTasks, std.os.Libc, JobControl, Screen.Live } { run(c)? }
     } catch {
         std.sys.IoError { path, kind } => complain("${printable(path)}: $kind"),
         std.Malformed { .. } => complain("the --sim input is not text"),
@@ -59,7 +59,7 @@ pub fn read_args(args: Vec<str>) -> Cli fails { cli.Usage } {
 }
 
 /// Returns the exit code: 1 when `--delete` left something alone.
-fn run(c: Cli) -> u8 needs { std.sys.Clock, std.sys.Env, Disk, Reaper, std.sys.Poll, std.sys.Stdio, std.sys.Tty, std.tasks.Tasks }
+fn run(c: Cli) -> u8 needs { std.sys.Clock, std.sys.Env, Disk, Reaper, Screen, std.sys.Poll, std.sys.Stdio, std.sys.Tty, std.tasks.Tasks }
     fails { cli.Usage, std.sys.IoError, std.Malformed, std.json.Bad } {
     let runtimes = match c.sim {
         .None => "",

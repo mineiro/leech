@@ -131,12 +131,12 @@ leech --delete ~/Code # delete what it finds, after asking
 | `space` | latch or release a folder, then move down |
 | `v` | start a range; move, then `space` latches it. `shift` with an arrow works too |
 | `a` | latch everything shown, or release it |
-| `u` | undo |
+| `u` | undo a selection change or put folders back from the Trash |
 | `/` | filter; `enter` keeps it |
 | `esc` | end the range, then the filter |
 | `s` | sort by size or age |
 | `r` | rescan, after deleting or building |
-| `d` | delete what is latched, after asking |
+| `d` | delete the latched folders the filter shows, after asking |
 | `c` | copy the delete commands |
 | `?` | show the keys |
 | `q` | quit and print the delete commands for what is still latched |
@@ -149,7 +149,7 @@ Folders hidden by the filter stay latched, and the filter line says how many the
 
 ### Delete
 
-`leech --delete`, or `d` in the TUI, shows what it would delete, grouped by where each folder goes, and asks before deleting anything. The TUI shows latched folders the filter hides too, and marks them.
+`leech --delete`, or `d` in the TUI, shows what it would delete, grouped by where each folder goes, and asks before deleting anything. In the TUI, latched folders hidden by the filter stay put.
 
 - Folders that rebuild from what is on your machine, and haven't changed in the last day, are deleted for good.
 - Folders that would need a download to come back, or changed in the last day, go to the Trash. That frees nothing until you empty it.
@@ -293,6 +293,7 @@ git config core.hooksPath .githooks
 | Script | Does |
 |---|---|
 | `scripts/check.sh` | checks, tests and lints the code; runs before each push |
+| `scripts/tty_test.py` | checks that the TUI puts the terminal back after `ctrl+z` or a kill: `tty_test.py ./leech` |
 | `scripts/audit.sh` | looks for secrets and workflow mistakes; runs before each push |
 | `scripts/package.sh` | builds a release archive in `build/`, such as `package.sh macos-arm64` |
 | `scripts/release.sh` | releases a version, optionally with a name: `scripts/release.sh 0.2.0 "Meet Latch"` |

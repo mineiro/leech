@@ -23,9 +23,11 @@ pub struct Host {
 /// The question asked before deleting what is latched, shown in place of the list.
 pub struct Sheet {
     pub open: bool,
+    /// Only a question written to the terminal can be answered.
+    pub drawn: bool = false,
     pub items: Vec<Doomed>,
-    /// The latched folders the filter hides, which the sheet marks so none goes unseen.
-    pub hidden: Vec<str>,
+    /// Latched folders outside the filter stay put.
+    pub hidden: u64 = 0,
     /// Latched simulator runtimes, which are only printed as commands.
     pub runtimes: u64,
     /// Delete for good what would go to the Trash.
@@ -36,7 +38,7 @@ pub struct Sheet {
 }
 
 pub fn Sheet.closed() -> Sheet {
-    Sheet { open: false, items: [], hidden: [], runtimes: 0, permanent: false, counting: false, typed: "" }
+    Sheet { open: false, items: [], runtimes: 0, permanent: false, counting: false, typed: "" }
 }
 
 /// The levels of what the sheet would delete.
@@ -46,9 +48,13 @@ pub fn sheet_levels(sheet: Sheet) -> Vec<Level> {
     levels
 }
 
-/// Opens the sheet for what is latched, from what the scan `found`. A latched package
+/// Opens the sheet for visible latches, from what the scan `found`. A latched package
 /// cache makes what rebuilds from it need a download, which sends that to the Trash.
 pub fn weigh(mut lair: Lair, found: [Finding], now: i64) {
+    if lair.blocked {
+        lair.note = GUARD_ERROR
+        return
+    }
     let view = shown(lair)
     let sheet = Sheet.closed()
     for i in 0..lair.hosts.len() {
@@ -57,18 +63,25 @@ pub fn weigh(mut lair: Lair, found: [Finding], now: i64) {
             sheet.runtimes += 1
             continue
         }
+        if place_in(view, i) == .None {
+            sheet.hidden += 1
+            continue
+        }
         for f in found {
             if f.path != lair.hosts[i].name { continue }
             let g = f.clone()
             g.risk = risk_now(lair, lair.hosts[i])
             let level = level_of(g, now)
             sheet.items.push(Doomed { f: move g, level })
-            if place_in(view, i) == .None { sheet.hidden.push(f.path.clone()) }
             break
         }
     }
     if sheet.items.is_empty() {
-        lair.note = if sheet.runtimes > 0 { "simulator runtimes aren't deleted here. q prints their commands." } else { "nothing latched yet." }
+        lair.note = if sheet.hidden > 0 {
+            "nothing latched in view. esc clears the filter."
+        } else if sheet.runtimes > 0 {
+            "simulator runtimes aren't deleted here. q prints their commands."
+        } else { "nothing latched yet." }
         return
     }
     sheet.open = true
@@ -78,6 +91,12 @@ pub fn weigh(mut lair: Lair, found: [Finding], now: i64) {
 /// Largest first, or longest untouched first.
 @derive(Copy, Eq)
 pub enum Order { Size, Age }
+
+/// An undo must remember where each folder went, even after a rescan.
+pub enum Change {
+    Latches(Vec<str>),
+    Removed { trashed: Vec<(Finding, str)>, deleted: u64 },
+}
 
 pub struct Lair {
     pub hosts: Vec<Host>,
@@ -93,8 +112,9 @@ pub struct Lair {
     /// Between the marks a terminal puts around pasted text, which is never a command.
     pub pasting: bool,
     pub help: bool,
-    /// The names latched before each change, for undo.
-    pub past: Vec<Vec<str>>,
+    pub past: Vec<Change>,
+    /// A failed reload makes the last scan's protections unsafe to use.
+    pub blocked: bool = false,
     /// The first row on screen, and how many fit.
     pub top: u64,
     pub page: u64,
@@ -144,6 +164,7 @@ pub enum Deed {
     Weigh,
     /// The sheet was confirmed: delete what it lists.
     Reap,
+    PutBack,
 }
 
 /// What was pressed. What it means depends on whether the filter is being typed.
@@ -164,6 +185,7 @@ pub enum Key {
     Esc,
     Back,
     Quit,
+    Suspend,
     /// The marks around pasted text, once bracketed paste is on.
     PasteStart,
     PasteEnd,
@@ -173,7 +195,6 @@ pub enum Key {
 pub fn press(mut lair: Lair, key: Key) -> Deed {
     lair.touched = true
     lair.note = ""
-    if key == Key.Quit { return Deed.Leave }
     if key == Key.PasteStart || key == Key.PasteEnd {
         lair.pasting = key == Key.PasteStart
         return Deed.Stay
@@ -184,6 +205,7 @@ pub fn press(mut lair: Lair, key: Key) -> Deed {
         snap(mut lair)
         return Deed.Stay
     }
+    if key == Key.Quit { return Deed.Leave }
     if lair.sheet.open { return sheet_key(mut lair, key) }
     if lair.help {
         lair.help = false
@@ -243,7 +265,7 @@ fn command_key(mut lair: Lair, key: Key) -> Deed {
         toggle(mut lair, all)
         lair.anchor = ""
     } else if c == 'u' {
-        undo(mut lair)
+        return undo(mut lair)
     } else if c == '/' {
         lair.typing = true
         lair.anchor = ""
@@ -265,6 +287,7 @@ fn command_key(mut lair: Lair, key: Key) -> Deed {
 
 /// Keys while the sheet asks. Only `y`, then the count when one is needed, deletes.
 fn sheet_key(mut lair: Lair, key: Key) -> Deed {
+    if !lair.sheet.drawn { return Deed.Stay }
     let n = lair.sheet.items.len()
     let keep = key == Key.Esc || key == Key.Char('n') || key == Key.Char('q')
     if keep {
@@ -287,11 +310,29 @@ fn sheet_key(mut lair: Lair, key: Key) -> Deed {
     }
     if key == Key.Char('p') {
         lair.sheet.permanent = !lair.sheet.permanent
+        lair.sheet.drawn = false
     } else if key == Key.Char('y') {
         if !needs_second(sheet_levels(lair.sheet).view_of(), lair.sheet.permanent) { return Deed.Reap }
         lair.sheet.counting = true
+        lair.sheet.drawn = false
     }
     Deed.Stay
+}
+
+/// Keep browsing while a delete is in flight, without changing the selection
+/// under it. Returns true to stop after this folder.
+fn during_delete(mut lair: Lair, key: Key) -> bool {
+    if key == Key.PasteStart || key == Key.PasteEnd { lair.pasting = key == Key.PasteStart }
+    if lair.pasting { return false }
+    match key {
+        Key.Quit | Key.Char('q') => return true,
+        Key.Char('j') | Key.Char('k') | Key.Char('g') | Key.Char('G')
+        | Key.Up | Key.Down | Key.HalfUp | Key.HalfDown | Key.PageUp | Key.PageDown | Key.Home | Key.End => {
+            let _ = command_key(mut lair, key)
+        },
+        _ => {},
+    }
+    false
 }
 
 /// Moves the cursor over the shown hosts, if `key` is one that moves.
@@ -340,7 +381,7 @@ fn latch_here(mut lair: Lair) {
 /// Latches all of `picked`, or releases them if they all are already.
 fn toggle(mut lair: Lair, picked: Vec<u64>) {
     if picked.is_empty() { return }
-    lair.past.push(latched_names(lair))
+    lair.past.push(Change.Latches(latched_names(lair)))
     let on = false
     for i in picked {
         if !lair.hosts[i].latched { on = true }
@@ -371,20 +412,24 @@ fn latched_names(lair: Lair) -> Vec<str> {
     names
 }
 
-fn undo(mut lair: Lair) {
-    let names = lair.past.pop() catch {
-        NotFound => {
-            lair.note = "nothing to undo."
-            return
+fn undo(mut lair: Lair) -> Deed {
+    while !lair.past.is_empty() {
+        if lair.past[lair.past.len() - 1] is .Removed { .. } { return Deed.PutBack }
+        let .Latches(names) = lair.past.pop() catch { NotFound => break } else { break }
+        let changed = false
+        for h in mut lair.hosts {
+            let on = names.contains(h.name)
+            if h.latched != on { changed = true }
+            h.latched = on
+        }
+        // A delete or rescan may have removed every host this change touched.
+        if changed {
+            lair.note = "undone."
+            return Deed.Stay
         }
     }
-    for h in mut lair.hosts {
-        h.latched = false
-        for name in names {
-            if h.name == name { h.latched = true }
-        }
-    }
-    lair.note = "undone."
+    lair.note = "nothing to undo."
+    Deed.Stay
 }
 
 fn but_last(s: str) -> str {
@@ -482,36 +527,73 @@ pub fn dependents(lair: Lair, cache: Host) -> u64 {
     n
 }
 
-/// Splits one terminal read into keys.
-pub fn keys(input: [u8]) -> Vec<Key> {
+/// A read can end anywhere in an arrow, paste mark or UTF-8 character. Only
+/// a lone ESC has a meaning of its own, and only after a short wait.
+struct Keyboard {
+    pending: Vec<u8> = [],
+    due: Option<u64> = .None,
+}
+
+const ESC_NS: u64 = 100000000
+
+fn Keyboard.wait(k: Keyboard, now: u64, frame: Option<u64>) -> Option<u64> {
+    let .Some(due) = k.due else { return frame }
+    .Some(std.num.min(frame ?? ESC_NS, due - std.num.min(due, now)))
+}
+
+fn Keyboard.read(mut k: Keyboard, bytes: [u8], now: u64) -> Vec<Key> {
+    if bytes.is_empty() {
+        if k.due is .Some(due) && now >= due {
+            // Still recognise a paste mark if its tail is very late.
+            k.due = .None
+            return [Key.Esc]
+        }
+        return []
+    }
+    let expired = k.pending.len() == 1 && k.pending[0] == 27 && k.due.is_none()
+    k.due = .None
+    let input = std.mem.take(mut k.pending)
+    input.push_bytes(bytes)
     let out: Vec<Key> = []
     let i: u64 = 0
     loop {
         if i >= input.len() { break }
         let b = input[i]
-        if b == 27 && i + 1 < input.len() && (input[i + 1] == '[' || input[i + 1] == 'O') {
+        if b == 27 && i + 1 == input.len() {
+            k.due = .Some(now + ESC_NS)
+            break
+        }
+        if b == 27 && (input[i + 1] == '[' || input[i + 1] == 'O') {
             // `ESC [`, numbers, then a letter or `~`.
             let end = i + 2
             loop {
-                if end >= input.len() || input[end] >= 64 { break }
+                if end >= input.len() || input[end] < 32 || input[end] >= 64 { break }
                 end += 1
             }
-            out.push(if end < input.len() { escape_key(input[i + 2..end], input[end]) } else { Key.Other })
-            i = end + 1
+            if end == input.len() && end - i < 32 { break }
+            if end == input.len() || input[end] < 32 {
+                i = end
+            } else {
+                out.push(escape_key(input[i + 2..end], input[end]))
+                i = end + 1
+            }
             continue
         }
         if b >= 128 {
             let size: u64 = if b >= 240 { 4 } else if b >= 224 { 3 } else { 2 }
-            let end = std.num.min(i + size, input.len())
+            let end = i + 1
+            while end < i + size && end < input.len() && (input[end] & 192) == 128 { end += 1 }
+            if end < i + size && end == input.len() { break }
             for c in std.text.from_utf8_lossy(input[i..end]).chars() {
                 out.push(Key.Char(c))
             }
             i = end
             continue
         }
-        out.push(plain_key(b))
+        if i != 0 || !expired { out.push(plain_key(b)) }
         i += 1
     }
+    if i < input.len() { k.pending = input.slice(i, input.len()) }
     out
 }
 
@@ -524,6 +606,7 @@ fn plain_key(b: u8) -> Key {
         8 | 127 => Key.Back,
         10 | 13 => Key.Enter,
         21 => Key.HalfUp,
+        26 => Key.Suspend,
         27 => Key.Esc,
         _ => if b >= 32 { Key.Char(b.to_u32()) } else { Key.Other },
     }

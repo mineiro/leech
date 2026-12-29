@@ -25,6 +25,13 @@ test "rites quote hostile paths and refuse control characters" {
     assert rite("rm -rf --", "/a\nrm -rf ~") == ""
 }
 
+test "q leaves the commands for the folders still latched" {
+    let lair = specimen(Risk.Review)
+    feed(mut lair, " ")
+    assert press(mut lair, Key.Char('q')) is Deed.Leave
+    assert rites(lair.hosts.view_of()) == "rm -rf -- '/w/x'\n"
+}
+
 test "rites refuse invisible characters but keep combining accents" {
     assert rite("rm -rf --", "/client-w\u{200b}ork") == ""
     assert rite("rm -rf --", "/a\u{feff}b") == ""
@@ -156,12 +163,12 @@ test "terraform folders show their project, not terragrunt's hashes" {
     assert folder_host(f, "/w/infra/dev", "/h").label == "."
 }
 
-/// Types `text` as the terminal would send it, in one read.
+/// Types `text` in one read after a frame, then waits out a lone Esc.
 fn feed(mut lair: Lair, text: str) {
-    let bytes = std.bytes.of_str(text)
-    for key in keys(bytes.view_of()) {
-        let _ = press(mut lair, key)
-    }
+    let k = Keyboard {}
+    lair.sheet.drawn = lair.sheet.open
+    for key in k.read(text, 0) { let _ = press(mut lair, key) }
+    for key in k.read([], ESC_NS) { let _ = press(mut lair, key) }
 }
 
 /// Six hosts, `a` the largest. `d` and `f` are safe.
@@ -195,6 +202,33 @@ test "pasted text presses no keys, even split across reads" {
     // Keys work again after the paste.
     feed(mut lair, " ")
     assert taken(lair) == "a"
+}
+
+test "a cut anywhere in either paste mark neither presses keys nor swallows the next key" {
+    let bytes = std.bytes.of_str("\u{1b}[200~ dy\u{1a}\u{3}\u{1b}[201~j")
+    for cut in 1..bytes.len() {
+        let lair = pack()
+        let k = Keyboard {}
+        for key in k.read(bytes[0..cut], 0) { assert press(mut lair, key) is Deed.Stay }
+        for key in k.read([], ESC_NS) { assert press(mut lair, key) is Deed.Stay }
+        for key in k.read(bytes[cut..bytes.len()], ESC_NS + 1) { assert press(mut lair, key) is Deed.Stay }
+        assert !lair.pasting && taken(lair) == "" && lair.cursor == 1
+    }
+}
+
+test "a split arrow moves within the filter and a lone Esc clears it even when still" {
+    let lair = pack()
+    feed(mut lair, "/safe\n")
+    let k = Keyboard {}
+    assert k.read(b"\x1b", 0).is_empty()
+    assert k.wait(30000000, .None) == .Some(ESC_NS - 30000000)
+    assert k.read([], 30000000).is_empty()
+    assert k.read(b"[", 30000000).is_empty()
+    for key in k.read(b"B", ESC_NS) { let _ = press(mut lair, key) }
+    assert lair.cursor == 5 && lair.filter == "safe"
+    assert k.read(b"\x1b", ESC_NS).is_empty()
+    for key in k.read([], ESC_NS * 2) { let _ = press(mut lair, key) }
+    assert lair.filter.is_empty() && k.wait(ESC_NS * 2, .None).is_none()
 }
 
 test "a paste goes into the filter while it is being typed" {
@@ -317,10 +351,11 @@ test "a page moves by what fits and stops at the ends" {
 
 test "escape sequences parse, and unknown ones are not typed as letters" {
     let bytes = std.bytes.of_str("\u{1b}[B\u{1b}[3~\u{1b}[1;5Aj\u{1b}")
-    let parsed = keys(bytes.view_of())
-    assert parsed.len() == 5
+    let k = Keyboard {}
+    let parsed = k.read(bytes.view_of(), 0)
+    assert parsed.len() == 4
     assert parsed[0] == Key.Down && parsed[1] == Key.Other
-    assert parsed[3] == Key.Char(106) && parsed[4] == Key.Esc
+    assert parsed[3] == Key.Char(106) && k.read([], ESC_NS)[0] == Key.Esc
 }
 
 /// What the scan found behind `pack()`: a safe Cargo `target` for each host, old enough.
@@ -334,7 +369,7 @@ fn pack_found(lair: Lair) -> Vec<Finding> {
 
 const LATER: i64 = 1000000000000000
 
-test "d opens a sheet with everything latched, marking what the filter hides" {
+test "d leaves hidden folders latched and out of the deletion queue" {
     let lair = pack()
     weigh(mut lair, pack_found(lair).view_of(), LATER)
     assert lair.note == "nothing latched yet." && !lair.sheet.open
@@ -343,10 +378,30 @@ test "d opens a sheet with everything latched, marking what the filter hides" {
     assert taken(lair) == "ad"
     assert press(mut lair, Key.Char('d')) is Deed.Weigh
     weigh(mut lair, pack_found(lair).view_of(), LATER)
-    assert lair.sheet.open && lair.sheet.items.len() == 2
-    assert lair.sheet.hidden.len() == 1 && lair.sheet.hidden[0] == "/w/a"
-    // `a` is review, so it goes to the Trash; `d` is safe and old, so it goes for good.
-    assert lair.sheet.items[0].level == Level.Download && lair.sheet.items[1].level == Level.Rebuild
+    assert lair.sheet.open && lair.sheet.items.len() == 1
+    assert lair.sheet.hidden == 1 && lair.sheet.items[0].f.path == "/w/d"
+    feed(mut lair, "ng ")
+    weigh(mut lair, pack_found(lair).view_of(), LATER)
+    assert taken(lair) == "a" && !lair.sheet.open && lair.note.contains("nothing latched in view")
+}
+
+test "typeahead cannot answer an unseen question, a changed destination or the count" {
+    let lair = pack()
+    let k = Keyboard {}
+    for key in k.read(b" dy", 0) {
+        let deed = press(mut lair, key)
+        assert !(deed is Deed.Reap)
+        if deed is Deed.Weigh { weigh(mut lair, pack_found(lair).view_of(), LATER) }
+    }
+    assert lair.sheet.open && !lair.sheet.drawn
+    feed(mut lair, "py")
+    assert lair.sheet.permanent && !lair.sheet.counting
+    feed(mut lair, "y1\n")
+    assert lair.sheet.counting && lair.sheet.typed.is_empty()
+    feed(mut lair, "\u{1b}[200~1\n\u{1b}[201~")
+    assert lair.sheet.typed.is_empty()
+    feed(mut lair, "1")
+    assert press(mut lair, Key.Enter) is Deed.Reap
 }
 
 test "y deletes when once is enough, and other keys don't" {
@@ -354,6 +409,7 @@ test "y deletes when once is enough, and other keys don't" {
     feed(mut lair, "   ")
     weigh(mut lair, pack_found(lair).view_of(), LATER)
     // Keys that mean something in the list do nothing here.
+    lair.sheet.drawn = true
     let others: Vec<u32> = ['j', ' ', 'a', 'r', 'c', 'u', '/', '3']
     for c in others {
         assert press(mut lair, Key.Char(c)) is Deed.Stay
@@ -367,6 +423,7 @@ test "esc, n or q keeps everything" {
         let lair = pack()
         feed(mut lair, " ")
         weigh(mut lair, pack_found(lair).view_of(), LATER)
+        lair.sheet.drawn = true
         assert press(mut lair, key) is Deed.Stay
         assert !lair.sheet.open && lair.note == "nothing deleted." && taken(lair) == "a"
     }
@@ -376,7 +433,8 @@ test "deleting for good what would go to the Trash asks for the count" {
     let lair = pack()
     feed(mut lair, "  ")
     weigh(mut lair, pack_found(lair).view_of(), LATER)
-    feed(mut lair, "py")
+    feed(mut lair, "p")
+    feed(mut lair, "y")
     assert lair.sheet.counting
     // A paste can't type the count.
     feed(mut lair, "\u{1b}[200~2\n\u{1b}[201~")
@@ -385,7 +443,9 @@ test "deleting for good what would go to the Trash asks for the count" {
     let wrong = press(mut lair, Key.Enter)
     assert wrong is Deed.Stay && !lair.sheet.open && lair.note == "that isn't 2. nothing deleted."
     weigh(mut lair, pack_found(lair).view_of(), LATER)
-    feed(mut lair, "py2")
+    feed(mut lair, "p")
+    feed(mut lair, "y")
+    feed(mut lair, "2")
     assert press(mut lair, Key.Enter) is Deed.Reap
 }
 
@@ -402,10 +462,102 @@ test "a latched package cache sends what rebuilds from it to the Trash" {
 test "the note after deleting says what went where" {
     let h = Harvest.none()
     h.freed = 2000000000
-    h.trashed = 1
+    h.trashed.push((pack_found(pack())[0].clone(), "/h/.Trash/a"))
     assert harvest_note(h) == "freed 2.0 GB. 1 folder, 0 B, in the Trash until you empty it."
-    h.trashed = 0
+    h.trashed.clear()
     h.skipped = 2
     h.why = "it is protected"
     assert harvest_note(h) == "freed 2.0 GB. 2 left alone, the first because it is protected."
+}
+
+test "u puts back the Trash moves, reports permanent deletes and retries conflicts" {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        let places = at_w(cargo_home(), Trash { dir: "/h/.Trash", freedesktop: false }, "/h/log")
+        std.sys.Fs.make_dir_all("/h/.cargo/registry")?
+        std.sys.Fs.make_dir_all("/w/a/target")?
+        std.sys.write_text("/w/a/Cargo.toml", "")?
+        std.sys.Fs.make_dir_all("/w/b/node_modules/x")?
+        std.sys.write_text("/w/b/package.json", "")?
+        let s = staged(Lair.new())
+        let h = Harvest.none()
+        for (path, level) in [("/w/a/target", Level.Rebuild), ("/w/b/node_modules", Level.Download)] {
+            let f = found_at(places, path)
+            place(mut s.lair, folder_host(f, "/w", "/h"))
+            h.queue.push(Doomed { f, level })
+        }
+        feed(mut s.lair, "a")
+        for d in h.queue.clone() {
+            finish_folder(mut s, mut h, reap(places, d.f, d.level, false, h.at))
+        }
+        assert s.lair.hosts.is_empty()
+        assert std.sys.Fs.exists("/h/.Trash/b-node_modules/x")?
+        std.sys.Fs.make_dir_all("/w/b/node_modules")?
+        assert press(mut s.lair, Key.Char('u')) is Deed.PutBack
+        assert !undo_delete(mut s.lair, places)
+        assert s.lair.note.contains("can't undo: 1 deleted for good.") && s.lair.note.contains("something else")
+        assert !std.sys.Fs.exists("/w/a/target")? && std.sys.Fs.exists("/h/.Trash/b-node_modules/x")?
+        std.sys.Fs.remove("/w/b/node_modules")?
+        assert press(mut s.lair, Key.Char('u')) is Deed.PutBack
+        assert undo_delete(mut s.lair, places) && s.lair.note == "put back 1 folder."
+        assert std.sys.Fs.exists("/w/b/node_modules/x")?
+        assert std.sys.Fs.read_text("/h/log")?.contains("\tput back\tput back\t")
+        feed(mut s.lair, "u")
+        assert s.lair.note == "nothing to undo."
+    }
+}
+
+test "a failed rescan blocks d until the protected list can be read again" {
+    provide { std.sys.MemFs, Disk.Live } {
+        let places = at_w(cargo_home(), Trash { dir: "", freedesktop: false }, "")
+        std.sys.Fs.make_dir_all("/h")?
+        places.guards = read_guards("/h/list", "/h")?
+        let lair = pack()
+        feed(mut lair, " ")
+        std.sys.write_text("/h/list", "bad path")?
+        assert !reload_guards(mut lair, mut places)
+        weigh(mut lair, pack_found(lair).view_of(), LATER)
+        assert !lair.sheet.open && lair.note == GUARD_ERROR
+        std.sys.write_text("/h/list", "/w/a")?
+        assert reload_guards(mut lair, mut places)
+        assert !lair.blocked && is_guarded(places.guards, "/w/a")
+    }
+}
+
+test "while deleting the cursor moves, the selection stays put and q stops the queue" {
+    let lair = pack()
+    feed(mut lair, " ")
+    let k = Keyboard {}
+    for key in k.read(b"j ad\x1b[200~qj", 0) { assert !during_delete(mut lair, key) }
+    assert lair.cursor == 2 && lair.pasting && taken(lair) == "a"
+    for key in k.read(b"\x1b[201~\x1b[B", 1) { assert !during_delete(mut lair, key) }
+    assert lair.cursor == 3 && !lair.pasting
+    assert during_delete(mut lair, Key.Char('q'))
+}
+
+test "the deletion worker rechecks each folder and wakes a still screen" {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, std.sys.Poll.Test } {
+        let places = at_w(cargo_home(), Trash { dir: "", freedesktop: false }, "")
+        std.sys.Fs.make_dir_all("/w/a/target")?
+        std.sys.write_text("/w/a/Cargo.toml", "")?
+        let f = found_at(places, "/w/a/target")
+        std.sys.Fs.remove("/w/a/Cargo.toml")?
+        let jobs = std.sync.Channel.new<DeleteJob>(1)
+        defer std.sync.Channel.release(move jobs)
+        let done = std.sync.Channel.new<Outcome>(1)
+        defer std.sync.Channel.release(move done)
+        let poll = std.sys.Poll.open()?
+        defer { let _ = try std.sys.Poll.close(mut poll) }
+        let wake = poll.waker(std.sys.Token { raw: 1 })?
+        defer std.sys.Waker.release(move wake)
+        let item = Doomed { f, level: Level.Rebuild }
+        assert jobs.send(DeleteJob { places, item, permanent: false, at: std.sys.Clock.wall() }).is_ok()
+        jobs.close()
+        scope {
+            let worker = fork { delete_folders(jobs, done, wake) }
+            std.tasks.Task.join_ok(move worker)
+        }
+        assert std.sys.test_poll_wake_signals(poll) == 1
+        assert done.try_recv() is .Ok(.Skipped("it no longer looks like the same build folder"))
+        assert std.sys.Fs.exists("/w/a/target")?
+    }
 }

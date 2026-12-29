@@ -6,7 +6,7 @@ const SCAN_NS: u64 = 24000000
 
 /// Scans `places` while showing them, along with `extra`, then browses until `q`.
 pub fn haunt(places: Places, extra: Vec<Host>, still: bool)
-    needs { std.sys.Clock, std.sys.Env, Disk, Reaper, std.sys.Poll, std.sys.Stdio, std.sys.Tty, std.tasks.Tasks }
+    needs { std.sys.Clock, std.sys.Env, Disk, Reaper, Screen, std.sys.Poll, std.sys.Stdio, std.sys.Tty, std.tasks.Tasks }
     fails { cli.Usage, std.sys.IoError } {
     let lair = Lair.new()
     for h in extra {
@@ -86,6 +86,21 @@ fn forget_deleted(mut lair: Lair) -> u64 needs { Disk } {
     before - sensed(lair)
 }
 
+const GUARD_ERROR: str = "can't read your protected list. fix it and press r."
+
+/// A bad edit must not leave deletion enabled with yesterday's list.
+fn reload_guards(mut lair: Lair, mut places: Places) -> bool needs { Disk } {
+    places.guards = read_guards(places.guards.file, places.stores.home) catch {
+        cli.Usage { .. } => {
+            lair.blocked = true
+            lair.note = GUARD_ERROR
+            return false
+        }
+    }
+    lair.blocked = false
+    true
+}
+
 /// Repeats the scan behind the current list, which changes only once it is complete.
 /// Returns false when done.
 fn sniff_again(mut stage: Stage, mut s: Scan) -> bool needs { std.sys.Clock, Disk, std.tasks.Tasks } {
@@ -110,7 +125,8 @@ fn sniff_again(mut stage: Stage, mut s: Scan) -> bool needs { std.sys.Clock, Dis
     false
 }
 
-/// Folders being deleted after the sheet was confirmed, one each frame, and the tally.
+/// The confirmed queue and tally. At most one folder is ever with the worker,
+/// so quitting still stops after the folder in hand.
 struct Harvest {
     queue: Vec<Doomed>,
     next: u64,
@@ -118,31 +134,51 @@ struct Harvest {
     at: std.time.Timestamp,
     freed: u64,
     held: u64,
-    trashed: u64,
+    trashed: Vec<(Finding, str)>,
     skipped: u64,
     /// Why the first folder left alone was.
     why: str,
+    pending: bool = false,
 }
 
 fn Harvest.none() -> Harvest {
-    Harvest { queue: [], next: 0, permanent: false, at: std.time.Timestamp { ns: 0 }, freed: 0, held: 0, trashed: 0, skipped: 0, why: "" }
+    Harvest { queue: [], next: 0, permanent: false, at: std.time.Timestamp { ns: 0 }, freed: 0, held: 0, trashed: [], skipped: 0, why: "" }
 }
 
 fn Harvest.busy(h: Harvest) -> bool { h.next < h.queue.len() }
 
-/// Deletes the next folder in `h`, takes it off the list, and says how it is going.
-fn feed_on(mut stage: Stage, mut h: Harvest, places: Places) needs { std.sys.Clock, Disk, Reaper, std.tasks.Tasks } {
+/// The checks and the deletion stay together, even when a single folder takes
+/// many frames. Wake the terminal when done, including under `--still`.
+struct DeleteJob {
+    places: Places,
+    item: Doomed,
+    permanent: bool,
+    at: std.time.Timestamp,
+}
+
+fn delete_folders(jobs: std.sync.Channel<DeleteJob>, done: std.sync.Channel<Outcome>, wake: std.sys.Waker)
+    needs { std.sys.Clock, Disk, Reaper, std.tasks.Tasks } {
+    loop {
+        let job = jobs.recv() catch { std.sync.ChannelClosed => return }
+        let outcome = reap(job.places, job.item.f, job.item.level, job.permanent, job.at)
+        if done.send(move outcome).is_err() { return }
+        wake.wake()
+    }
+}
+
+/// Takes a finished folder off the list and says how it went.
+fn finish_folder(mut stage: Stage, mut h: Harvest, o: Outcome) {
     let d = h.queue[h.next].clone()
     h.next += 1
-    let o = reap(places, d.f, d.level, h.permanent, h.at)
+    h.pending = false
     let gone = match o {
         Outcome.Deleted => {
             h.freed += d.f.bytes
             true
         },
-        Outcome.Trashed(_) => {
+        Outcome.Trashed(dest) => {
             h.held += d.f.bytes
-            h.trashed += 1
+            h.trashed.push((d.f.clone(), dest.clone()))
             true
         },
         Outcome.Skipped(why) => {
@@ -161,14 +197,43 @@ fn feed_on(mut stage: Stage, mut h: Harvest, places: Places) needs { std.sys.Clo
         stage.beast.gulps.push(Gulp { age: 0.0, out: false })
     }
     stage.lair.note = if h.busy() { "deleting ${h.next + 1} of ${h.queue.len()}..." } else { harvest_note(h) }
+    if !h.busy() && h.next > h.skipped {
+        let deleted = h.next - h.skipped - h.trashed.len()
+        stage.lair.past.push(Change.Removed { trashed: std.mem.take(mut h.trashed), deleted })
+    }
 }
 
 fn harvest_note(h: Harvest) -> str {
     let out = "freed ${measure(h.freed)}."
-    if h.trashed > 0 { out.push(" ${folders(h.trashed)}, ${measure(h.held)}, in the Trash until you empty it.") }
+    if !h.trashed.is_empty() { out.push(" ${folders(h.trashed.len())}, ${measure(h.held)}, in the Trash until you empty it.") }
     if h.skipped == 1 { out.push(" 1 left alone: ${h.why}.") }
     if h.skipped > 1 { out.push(" ${h.skipped} left alone, the first because ${h.why}.") }
     out
+}
+
+/// Keep failed moves for another try. A successful move needs a fresh scan:
+/// the folder may have changed in the Trash, or a rescan may have lost its row.
+fn undo_delete(mut lair: Lair, places: Places) -> bool needs { std.sys.Clock, Disk, Reaper } {
+    let .Removed { trashed, deleted } = lair.past.pop() catch { NotFound => return false } else { return false }
+    let at = std.sys.Clock.wall()
+    let left: Vec<(Finding, str)> = []
+    let why = ""
+    for (f, dest) in trashed {
+        if put_back(places, f, dest, at) is .Some(reason) {
+            if left.is_empty() { why = reason.clone() }
+            left.push((f.clone(), dest.clone()))
+        }
+    }
+    let back = trashed.len() - left.len()
+    let notes: Vec<str> = []
+    if deleted > 0 { notes.push("can't undo: $deleted deleted for good.") }
+    if back > 0 { notes.push("put back ${folders(back)}.") }
+    if !left.is_empty() {
+        notes.push("couldn't put back ${left.len()}: $why.")
+        lair.past.push(Change.Removed { trashed: move left, deleted: 0 })
+    }
+    lair.note = std.text.join(notes, " ")
+    back > 0
 }
 
 /// How to draw: `still` settles every motion at once.
@@ -177,7 +242,7 @@ pub struct Look { pub still: bool, pub truecolor: bool }
 
 /// The interactive loop. The terminal is restored on every way out.
 fn dwell(mut stage: Stage, mut places: Places, look: Look)
-    needs { std.sys.Clock, Disk, Reaper, std.sys.Poll, std.sys.Stdio, std.sys.Tty, std.tasks.Tasks }
+    needs { std.sys.Clock, Disk, Reaper, Screen, std.sys.Poll, std.sys.Stdio, std.sys.Tty, std.tasks.Tasks }
     fails { cli.Usage, std.sys.IoError } {
     let stdin: std.os.Fd = std.os.from_raw(0i32)
     defer { let _ = std.os.into_raw(move stdin) }
@@ -191,31 +256,56 @@ fn dwell(mut stage: Stage, mut places: Places, look: Look)
     let poll = std.sys.Poll.open()?
     defer { let _ = try std.sys.Poll.close(mut poll) }
     std.sys.Poll.register_fd(mut poll, stdin.borrow(), std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))?
-    let cooked = std.sys.Tty.raw_mode(stdin)?
-    defer {
-        // Reset colours, show the cursor, restore wrapping, stop marking pastes, leave the
-        // alternate screen.
-        let _ = try std.sys.Stdio.write_out("\u{1b}[0m\u{1b}[?7h\u{1b}[?25h\u{1b}[?2004l\u{1b}[?1049l")
-        let _ = try std.sys.Tty.restore(stdin, cooked)
-    }
-    // Bracketed paste marks pasted text, so it can't press keys.
-    std.sys.Stdio.write_out("\u{1b}[?1049h\u{1b}[?25l\u{1b}[?7l\u{1b}[?2004h")?
+    Screen.enter()?
+    defer Screen.leave()
 
+    let jobs = std.sync.Channel.new<DeleteJob>(1)
+    defer std.sync.Channel.release(move jobs)
+    let done = std.sync.Channel.new<Outcome>(1)
+    defer std.sync.Channel.release(move done)
+    let wake = poll.waker(std.sys.Token { raw: 1 })?
+    defer std.sys.Waker.release(move wake)
+    scope {
+        let worker = fork { delete_folders(jobs, done, wake) }
+        let result = try browse(mut stage, mut places, look, stdout, mut poll, jobs, done)
+        jobs.close()
+        std.tasks.Task.join_ok(move worker)
+        result?
+    }
+}
+
+fn browse(mut stage: Stage, mut places: Places, look: Look, stdout: std.os.Fd, mut poll: std.sys.Poller,
+          jobs: std.sync.Channel<DeleteJob>, done: std.sync.Channel<Outcome>)
+    needs { std.sys.Clock, Disk, Reaper, Screen, std.sys.Poll, std.sys.Stdio, std.sys.Tty, std.tasks.Tasks }
+    fails { std.sys.IoError } {
     let search = Scan.new(places)
     let searching = true
     let again = false
-    // What the last rescan found deleted, such as "946 MB gone. ", or empty.
-    let gone = ""
+    let after_scan = ""
     let shown = Canvas.new(0, 0)
     let events: Vec<std.sys.PollEvent> = []
     let input = std.bytes.Bytes.new()
+    let keyboard = Keyboard {}
     let last = std.sys.Clock.now()
     let harvest = Harvest.none()
+    let leaving = false
     loop {
-        if harvest.busy() { feed_on(mut stage, mut harvest, places) }
+        if harvest.pending {
+            if done.try_recv() is .Ok(outcome) {
+                finish_folder(mut stage, mut harvest, outcome)
+                if leaving { return }
+            }
+        } else if harvest.busy() {
+            let job = DeleteJob {
+                places: places.clone(), item: harvest.queue[harvest.next].clone(),
+                permanent: harvest.permanent, at: harvest.at,
+            }
+            if jobs.send(move job).is_err() { return }
+            harvest.pending = true
+        }
         if searching {
             searching = if again { sniff_again(mut stage, mut search) } else { sniff(mut stage, mut search) }
-            if again && !searching { stage.lair.note = "${gone}up to date." }
+            if again && !searching { stage.lair.note = after_scan.clone() }
         }
 
         // The scan may have added or dropped the host under the cursor.
@@ -230,45 +320,76 @@ fn dwell(mut stage: Stage, mut places: Places, look: Look)
         stage.now = std.sys.Clock.wall().ns
         animate(mut stage, cols, rows, dt, look.still)
         let next = paint(stage, cols, rows)
+        if Screen.resumed()? {
+            shown = Canvas.new(0, 0)
+            stage.lair.sheet.drawn = false
+        }
         std.sys.Stdio.write_out(encode(shown, next, look.truecolor))?
         shown = move next
+        // A read may have left more typeahead in the terminal. Keep decoding it
+        // for paste marks, but arm the question only once the queue is empty.
+        let room = fits(cols, rows)
+        if !room { stage.lair.sheet.drawn = false }
+        let asking = room && stage.lair.sheet.open && !stage.lair.sheet.drawn
 
         let spent = std.sys.Clock.now() - now
-        let wait: Option<u64> = if searching || harvest.busy() {
+        let wait: Option<u64> = if asking || searching || (harvest.busy() && !harvest.pending) {
             .Some(0)
         } else if look.still {
             .None
         } else {
             .Some(FRAME_NS - std.num.min(spent, FRAME_NS))
         }
-        if std.sys.Poll.wait(mut poll, mut events, wait)? == 0 { continue }
+        let delay = keyboard.wait(std.sys.Clock.now(), wait)
         input.clear()
-        if std.sys.Stdio.read_in(mut input)? == 0 { return }
-        for key in keys(input.view_of()) {
+        let _ = std.sys.Poll.wait(mut poll, mut events, delay)?
+        if asking && events.is_empty() && !poll.was_interrupted() { stage.lair.sheet.drawn = true }
+        for event in events {
+            if event.token.raw == 0 && std.sys.Stdio.read_in(mut input)? == 0 { return }
+        }
+        for key in keyboard.read(input.view_of(), std.sys.Clock.now()) {
+            if key == Key.Suspend && !stage.lair.pasting {
+                Screen.leave()
+                Screen.stop()
+                Screen.enter()?
+                shown = Canvas.new(0, 0)
+                stage.lair.sheet.drawn = false
+                continue
+            }
             // Too small to see what is being latched: only leaving works.
-            let leaves = key == Key.Quit || (key == Key.Char(113) && !stage.lair.pasting)
+            let leaves = !stage.lair.pasting && (key == Key.Quit || key == Key.Char('q'))
             let marks = key == Key.PasteStart || key == Key.PasteEnd
-            if !fits(cols, rows) && !leaves && !marks { continue }
-            // While deleting, only leaving works, which stops after the folder in hand.
-            if harvest.busy() && !leaves { continue }
+            if !room && !marks {
+                if !leaves { continue }
+                if !harvest.busy() { return }
+            }
+            if harvest.busy() {
+                if during_delete(mut stage.lair, key) {
+                    if !harvest.pending { return }
+                    leaving = true
+                    stage.lair.note = "finishing this folder, then leaving."
+                }
+                continue
+            }
             let before = swallowed(stage.lair)
             let risked = risky(stage.lair)
-            match press(mut stage.lair, key) {
+            let deed = press(mut stage.lair, key)
+            match deed {
                 Deed.Leave => return,
                 Deed.Copy => copy_rites(mut stage.lair)?,
-                Deed.Rescan => if searching {
+                Deed.Rescan | Deed.PutBack => if searching {
                     stage.lair.note = "still sniffing."
                 } else {
-                    // The list may have been edited since.
-                    places.guards = read_guards(places.guards.file, places.stores.home) catch {
-                        cli.Usage { .. } => {
-                            stage.lair.note = "can't read your protected list. fix it and press r."
-                            continue
-                        }
+                    if !reload_guards(mut stage.lair, mut places) { continue }
+                    if deed is Deed.PutBack {
+                        if !undo_delete(mut stage.lair, places) { continue }
+                        after_scan = stage.lair.note.clone()
+                    } else {
+                        let bytes = forget_deleted(mut stage.lair)
+                        let gone = if bytes > 0 { "${measure(bytes)} gone. " } else { "" }
+                        stage.lair.note = "${gone}sniffing again..."
+                        after_scan = "${gone}up to date."
                     }
-                    let bytes = forget_deleted(mut stage.lair)
-                    gone = if bytes > 0 { "${measure(bytes)} gone. " } else { "" }
-                    stage.lair.note = "${gone}sniffing again..."
                     search = Scan.new(places)
                     searching = true
                     again = true

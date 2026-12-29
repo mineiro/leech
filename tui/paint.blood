@@ -252,7 +252,7 @@ const HELP: [(str, str); 14] = [
     ("s", "sort by size or age"),
     ("r", "rescan"),
     ("c", "copy the commands"),
-    ("d", "delete what is latched. asks first"),
+    ("d", "delete shown latches. asks first"),
     ("q", "leave, printing the commands"),
 ]
 
@@ -295,10 +295,7 @@ fn put_sheet(mut c: Canvas, x: u64, right: u64, height: u64, sheet: Sheet) {
             }
             let size = measure(d.f.bytes)
             let _ = put(mut c, x + 10 - size.len(), y, right, size, MUTE)
-            let hidden = sheet.hidden.contains(d.f.path)
-            let tag = if hidden { "  hidden by the filter" } else { "" }
-            let end = put(mut c, x + 12, y, right, keep_end(printable(d.f.path), right - x - 12 - tag.len()), CREAM)
-            let _ = put(mut c, end, y, right, tag, BLOOD)
+            let _ = put(mut c, x + 12, y, right, keep_end(printable(d.f.path), right - x - 12), CREAM)
             y += 1
         }
         y += 1
@@ -316,7 +313,7 @@ fn put_sheet_details(mut c: Canvas, x: u64, y: u64, wide: u64, sheet: Sheet) {
     let asks = if why.is_empty() { "once" } else { "twice, for ${std.text.join(why, " and ")}" }
     put_detail(mut c, x, y + 1, "asks", keep_start(asks, wide))
     let notes: Vec<str> = []
-    if !sheet.hidden.is_empty() { notes.push("${sheet.hidden.len()} hidden by the filter, included") }
+    if sheet.hidden > 0 { notes.push("${sheet.hidden} hidden by the filter, left alone") }
     if sheet.runtimes > 0 { notes.push("${sheet.runtimes} simulator runtimes stay, q prints them") }
     if notes.is_empty() { notes.push("checked again just before each one goes") }
     put_detail(mut c, x, y + 2, "note", keep_start(std.text.join(notes, ". "), wide))

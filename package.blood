@@ -3,7 +3,9 @@ Package {
     version: "0.1.18"
     entry: "leech.main"
     // No `.Process` or `.Net`. `.Fs` is for `Disk.Live`, which only reads. `.Scheduler` is
-    // for reading folders on several threads.
+    // for reading folders and keeping the terminal live while deleting.
     caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio, .Tty]
+    // Blood's terminal cleanup, and Ctrl+Z to suspend this process.
+    ffi: Ffi { symbols: ["raise"] }
     deps: [Dep { name: "motion", source: .Blood }]
 }
