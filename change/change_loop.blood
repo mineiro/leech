@@ -1,0 +1,301 @@
+namespace leech
+
+/// Where the folder chosen last time is kept: the app's own folder in Application Support on
+/// a Mac, or the XDG config folder elsewhere.
+pub fn choice_file() -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    if !home.starts_with("/") { return "" }
+    if std.os.macos() { return "$home/Library/Application Support/Leech/folder" }
+    "${xdg_dir("XDG_CONFIG_HOME", home, ".config")}/leech/folder"
+}
+
+/// The folder chosen last time, if it's still there.
+pub fn remembered() -> str needs { std.sys.Env, std.sys.Fs } {
+    let file = choice_file()
+    if file.is_empty() { return "" }
+    let text = std.sys.Fs.read_text(file) catch {
+        std.sys.IoError { .. } => return "",
+        std.Malformed { .. } => return "",
+    }
+    // Only the last newline is ours. A space or newline can end a folder name.
+    let path = if text.ends_with("\n") { text[0..text.len() - 1].clone() } else { text.clone() }
+    if path.starts_with("/") && (std.sys.Fs.exists(path) ?? false) { path } else { "" }
+}
+
+/// Keeps `path` as the folder to open next time. A folder that can't be kept is only
+/// forgotten: the scan goes on.
+pub fn remember(path: str) needs { std.sys.Env, std.sys.Fs } {
+    let file = choice_file()
+    if file.is_empty() { return }
+    let dir = "${file[0..file.len() - "/folder".len()]}"
+    std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => return }
+    std.sys.write_text(file, "$path\n") catch { std.sys.IoError { .. } => return }
+}
+
+/// The usual places for code that exist, at most three, and then the home folder: what the
+/// first window offers to scan.
+pub fn starting_places(home: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    if !home.starts_with("/") { return out }
+    let seen: Vec<str> = []
+    for name in ["Code", "code", "Developer", "Projects", "projects", "src", "dev", "git", "repos", "Repos", "work"] {
+        if out.len() >= 3 { break }
+        // A Mac's disk ignores case, so Code and code are one folder.
+        let key = name.lower()
+        if seen.contains(key) { continue }
+        if std.sys.Fs.exists("$home/$name") ?? false {
+            seen.push(key)
+            out.push("$home/$name")
+        }
+    }
+    out.push(home.clone())
+    out
+}
+
+/// `~/x` as the home folder's `x`, as a shell would read it.
+pub fn expand(path: str, home: str) -> str {
+    if path == "~" { return home.clone() }
+    if path.starts_with("~/") { return "$home${path[1..path.len()]}" }
+    path.clone()
+}
+
+/// A scan in progress, or the last one, and where its folders came from.
+pub struct Scanner {
+    scan: Option<Scan>
+    places: Places
+    home: str
+    reach: Reach = Reach {},
+    slice_ns: u64 = 12000000,
+    /// When the scan started, in Unix nanoseconds, which ages are counted from.
+    now: i64
+}
+
+pub fn Scanner.new(home: str, reach: Reach) -> Scanner needs { Disk } {
+    let places = Places { root: "", derived: "", xcode: false, stores: Stores { home: "", cargo: "", gradle: "" }, caches: false, guards: guards_of([]) }
+    Scanner { scan: .None, places, home: home.clone(), reach, now: 0 }
+}
+
+pub fn open_change(mut c: ChangeState, mut s: Scanner, root: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, Disk } {
+    if s.home.starts_with("/") {
+        c.home = s.home.clone()
+        c.log = log_of(s.home)
+        c.guard_file = protected_file(s.home)
+        let text: Option<str> = try std.sys.Fs.read_text(c.log)
+        if text is .Some(log) { c.old = earlier(log, s.home) }
+        else { c.log_error = std.sys.Fs.exists(c.log) ?? true }
+    }
+    if !root.is_empty() { change_scan(mut c, mut s, root) } else { c.a.welcome = true; c.a.starts = starting_places(s.home) }
+}
+
+pub fn change_scan(mut c: ChangeState, mut s: Scanner, root: str) needs { std.sys.Clock, std.sys.Env, std.sys.Stdio, Disk } {
+    if c.a.scanning || root.is_empty() { return }
+    let .Ok(p) = try find_places(root, s.reach) else {
+        c.retry = root.clone()
+        let file = c.guard_file.clone()
+        c.a.note = if (try read_guards(file, s.home)).is_err() { "Can’t read the protected list" } else { "Can’t read ${tilde(root, s.home)}" }
+        if !s.places.root.is_empty() { notify(mut c, "${c.a.note}. Keeping the last scan.") }
+        return
+    }
+    begin_change(mut c, mut s, move p, std.sys.Clock.wall().ns)
+}
+
+pub fn begin_change(mut c: ChangeState, mut s: Scanner, move p: Places, now: i64) needs { Disk } {
+    c.same_root = p.root == s.places.root
+    if !c.same_root { c.a.search = ""; c.a.filter = 0 }
+    c.previous = if c.same_root { std.mem.take(mut c.a.folders) } else { [] }
+    c.returned.clear()
+    c.remnants.clear()
+    s.places = move p
+    c.guard_file = s.places.guards.file.clone()
+    s.now = now
+    // Exclude waiting folders in the scanner itself, including their aliases.
+    // The deleter keeps its own places, without these temporary protections.
+    let scope = s.places.clone()
+    protect_trash(mut scope)
+    if working(c) {
+        let paths: Vec<str> = []
+        for b in c.history {
+            for x in b.items {
+                if x.fate == .Waiting || x.fate == .Moving || x.fate == .Putting { paths.push(x.folder.finding.path.clone()) }
+            }
+        }
+        for guard in guards_of(paths).paths { scope.guards.paths.push(guard.clone()) }
+    }
+    s.scan = .Some(Scan.new(scope))
+    c.a.root_shown = tilde(s.places.root, s.home)
+    c.a.scanning = true
+    c.a.welcome = false
+    c.a.scan_at = c.a.root_shown.clone()
+    c.scan_label_at = 0
+    c.a.note = ""
+    c.a.check_disk = true
+    c.a.folders = []
+    c.receipt = .None
+    c.peek = false
+    c.retry = ""
+    c.pane = 0
+    c.past.clear()
+    c.future.clear()
+    reset_rows(mut c)
+}
+
+/// Only completed findings are usable. The scan can still discard its last
+/// finding (for example after discovering a nested git repository).
+pub fn scan_change_some(mut c: ChangeState, mut s: Scanner, stop: bool) needs { std.sys.Clock, Disk, std.tasks.Tasks } {
+    let .Some(scan) = std.mem.take(mut s.scan) else { return }
+    let start = std.sys.Clock.now()
+    let more = true
+    if !stop {
+        let found = std.sync.Channel.new<str>(0)
+        defer std.sync.Channel.release(move found)
+        provide { WatchRemainders(found) } {
+            loop {
+                more = step(mut scan)
+                if !more || std.sys.Clock.now() - start >= s.slice_ns { break }
+            }
+        }
+        loop {
+            let .Ok(path) = found.try_recv() else { break }
+            record_remainder(mut c, path)
+        }
+    }
+    let n = scan.report.found.len()
+    let before = c.a.folders.len()
+    let complete = if more && n > 0 { n - 1 } else { n }
+    for i in c.a.folders.len()..complete { c.a.folders.push(folder_of(scan.report.found[i], s.places.root, s.home, s.now)) }
+    scan_label(mut c, tilde(scan.at, s.home))
+    if more && !stop {
+        s.scan = .Some(move scan)
+        if before != complete { branches(mut c) }
+        return
+    }
+    c.a.scanning = false
+    if c.same_root && (stop || (n == 0 && scan.report.unreadable > 0)) {
+        c.a.folders = std.mem.take(mut c.previous)
+        if !stop { notify(mut c, "Couldn’t finish reading ${place_name(c.a)}. Keeping the last scan.") }
+    } else {
+        let selected: Map<str, u64> = Map.new()
+        for i in 0..c.previous.len() {
+            if c.previous[i].latched { selected.insert(c.previous[i].finding.path.clone(), i) }
+        }
+        for f in mut c.a.folders {
+            if selected.lookup(f.finding.path) is .Some(i) {
+                let old = c.previous[i]
+                f.latched = same_finding(old, f)
+            }
+        }
+        c.kept = move scan.report.kept
+        c.synced = move scan.report.synced
+        c.guarded = []
+        for path in scan.report.guarded {
+            if is_guarded(s.places.guards, path) { c.guarded.push(path.clone()) }
+        }
+        c.unreadable = scan.report.unreadable
+        c.a.left_out = c.kept.len() + c.synced.len() + c.guarded.len() + c.unreadable
+    }
+    c.previous.clear()
+    for f in std.mem.take(mut c.returned) { return_folder(mut c, f, f.latched) }
+    if !c.remnants.is_empty() {
+        // If the remainder sits inside a build, spare that entire build.
+        let guards = guards_of(c.remnants)
+        c.a.folders.retain { f => !is_guarded(guards, f.finding.path) }
+    }
+    if stop && !c.same_root { notify(mut c, "Scan stopped. Only completed folders are shown.") }
+    let pending: u64 = 0
+    for b in c.history {
+        for x in b.items {
+            if x.fate == .Waiting && x.root == c.a.root_shown { pending += x.folder.finding.bytes }
+        }
+    }
+    c.scanned_bytes = std.num.max(measured(c.a) + pending, 1)
+    changed_list(mut c)
+}
+
+/// Keep a tick only when the identity, measured contents and decision agree.
+pub fn same_finding(old: Folder, f: Folder) -> bool {
+    let a = old.finding
+    let b = f.finding
+    !a.blind && !b.blind && a.id.is_some() && a.id == b.id && a.mark == b.mark && a.built == b.built && a.bytes == b.bytes &&
+        a.mixed == b.mixed && a.kind == b.kind && a.risk == b.risk && old.level == f.level
+}
+
+pub fn removal_commands(c: ChangeState, include_trash: bool) -> Vec<str> {
+    let lines: Vec<str> = []
+    for f in c.a.folders {
+        if f.latched && (include_trash || !to_trash(f.level)) { lines.push(rite("rm -rf --", f.finding.path)) }
+    }
+    lines
+}
+
+pub enum HostEffect { Choose, Reveal(str), Copy(str, str), Extra(u64) }
+
+pub fn scan_chosen(mut c: ChangeState, mut s: Scanner, path: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, Disk } {
+    if c.a.scanning { return }
+    let root = expand(path, s.home)
+    change_scan(mut c, mut s, root)
+    if c.a.scanning { remember(root) }
+}
+
+pub fn change_effects(mut c: ChangeState, mut s: Scanner, mut held: Option<std.sys.Fs.Lock>) -> Vec<HostEffect> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, Disk, Reaper, std.tasks.Tasks } {
+    let out: Vec<HostEffect> = []
+    for e in std.mem.take(mut c.effects) {
+        match e {
+            .Again => change_scan(mut c, mut s, if s.places.root.is_empty() { c.retry.clone() } else { s.places.root.clone() }),
+            .Choose => if !c.a.scanning { out.push(.Choose) },
+            .Extra(id) => out.push(.Extra(id)),
+            .Scan(path) => scan_chosen(mut c, mut s, path),
+            .Reveal(path) => out.push(.Reveal(path.clone())),
+            .Protect(path) => if folder_index(c, path) is .Some(i) {
+                notify(mut c, "Couldn’t add this folder. Check the protected list.")
+                if edit_guard(mut c, s.home, path, true) {
+                    notify(mut c, "${c.a.folders[i].path} is on your protected list")
+                    // Stopping the rescan must not restore a protected tick.
+                    c.a.folders.retain { f => f.finding.path != path }
+                    c.guarded.push(path.clone())
+                    c.a.left_out += 1
+                    changed_list(mut c)
+                    change_scan(mut c, mut s, s.places.root.clone())
+                }
+            },
+            .Unprotect(path) => if edit_guard(mut c, s.home, path, false) {
+                change_scan(mut c, mut s, s.places.root.clone())
+            } else { notify(mut c, if std.os.macos() { "The protected list changed. Edit it in Finder." } else { "The protected list changed. Edit the file directly." }) },
+            .Release(rev) => if c.revision == rev { start_release(mut c, s, mut held) },
+            .Undo | .Put(_, _) => {
+                if !reserve(mut held, s.home) { notify(mut c, "Another copy may be working. Couldn’t take the clean-up lock."); continue }
+                if e is .Put(j, which) { request_restore(mut c, j, which) } else { request_undo(mut c) }
+            },
+            .Stop => if c.a.scanning { scan_change_some(mut c, mut s, true) },
+            .StopDeleting => stop_all(mut c),
+            .Copy(_) | .CopyAll => {
+                let text = if e is .Copy(word) { word.clone() } else { "" }
+                let lines: Vec<str> = if text.is_empty() { removal_commands(c, e is .CopyAll) } else { [text.clone()] }
+                if lines.contains("") { notify(mut c, "Can’t copy commands for a path with hidden characters.") }
+                else if lines.is_empty() { notify(mut c, "Nothing copied. Permanent delete commands skip folders bound for the Trash.") }
+                else {
+                    out.push(.Copy(std.text.join(lines, "\n"), if text.is_empty() { "Copied ${plural(lines.len(), "permanent delete command", "permanent delete commands")}." } else { "Copied $text" }))
+                }
+            },
+            _ => {},
+        }
+    }
+    out
+}
+
+/// Close cancels untouched moves. An explicit terminal quit can finish a
+/// countdown first. Drain any restore requested while a move was in flight.
+pub fn finish_window(mut c: ChangeState, explicit: bool, jobs: std.sync.Sink<ChangeJob>, done: std.sync.Channel<Reply>) -> u8 {
+    if explicit { leave_terminal(mut c, true) } else { leave_window(mut c, false) }
+    while working(c) {
+        if next_job(mut c) is .Some(job) && jobs.send(move job).is_err() { return 2 }
+        let reply = done.recv() catch { std.sync.ChannelClosed => return 2 }
+        receive_change(mut c, move reply)
+    }
+    0
+}
+
+/// The terminal runs its remaining clock before calling this. Losing the
+/// last read or leaving before expiry must never authorise a deletion.
+pub fn leave_terminal(mut c: ChangeState, explicit: bool) {
+    if !explicit || c.remaining > 0 { stop_all(mut c) }
+}

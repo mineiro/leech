@@ -41,7 +41,7 @@ fn save_icon(dir: str, installed: str, i: u64) -> bool needs { std.sys.Fs } {
     true
 }
 
-fn load_icons(mut a: App, mut sh: ui.Window, dir: str) needs { std.sys.Env, std.sys.Fs, ui.WindowHost } {
+fn load_icons(mut a: Window, mut sh: ui.Window, dir: str) needs { std.sys.Env, std.sys.Fs, ui.WindowHost } {
     let names = icon_names()
     let share = std.path.parent(dir) ?? ""
     if share.is_empty() { return }

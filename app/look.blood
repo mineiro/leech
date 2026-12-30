@@ -1,4 +1,4 @@
-/// Colours, text, and the hold-to-confirm button.
+/// Colours and text.
 namespace gui
 
 // The palette, as a Mac app's tokens (after Bruco's warm Ember theme, with the dark
@@ -8,41 +8,18 @@ namespace gui
 /// The window: title bar, sidebar, and sheets.
 pub const PAPER: u32 = 0x272220
 pub const CHROME: u32 = 0x272220
-/// The inset content panel, and the lists in a sheet.
+/// The inset content panel.
 pub const PANEL: u32 = 0x1a1715
-pub const CARD: u32 = 0x1a1715
-/// Row hover, quiet fills, and the size bars' track.
-pub const LINE: u32 = 0x25201d
-/// Borders and rules, and the stronger ones round sheets and toasts.
-pub const HAIRLINE: u32 = 0x352e2a
 pub const HAIRLINE_STRONG: u32 = 0x463c36
 /// Text: primary, secondary, and captions.
 pub const CREAM: u32 = 0xefe8e4
 pub const TEXT2: u32 = 0xbdb2a9
 pub const MUTE: u32 = 0xa09389
-pub const DIM: u32 = 0x4b4743
-/// Buttons and the search field, and their hover.
-pub const CONTROL: u32 = 0x37302c
-pub const CONTROL_HI: u32 = 0x413935
-pub const FIELD: u32 = 0x1e1a18
-/// The Mac's accent: checkboxes, the keyboard's focus, links, and the primary button.
+/// The link and launcher icon choice in About.
 pub const ACCENT: u32 = 0x0a84ff
-/// The accent blended into the panel, for the picked row and tinted fills.
 pub const ACCENT_SOFT: u32 = 0x153656
-/// A quiet control that's on: a segment, a sidebar item.
-pub const QUIET_ON: u32 = 0x3b3330
-/// The panel blended with the warning amber, behind a banner that warns.
-pub const WARN_SOFT: u32 = 0x2b2216
-/// An unticked checkbox's edge.
-pub const BOX_EDGE: u32 = 0x6b6058
-/// The primary button: ink, cream in the dark; its hover; and the words on it.
-pub const INK_BUTTON: u32 = 0xe9e2dc
-pub const INK_BUTTON_HI: u32 = 0xf5f0eb
-pub const INK_ON: u32 = 0x1d1815
 pub const BLOOD: u32 = 0xdc1f3a
-/// The confirm button when everything goes to the Trash: active, but not blood.
-pub const ASH_BUTTON: u32 = 0x7f6f67
-pub const GLASS: u32 = 0x3a3434
+pub const AMBER: u32 = 0xd9a441
 
 /// The light or dark look. Colours are written as they are in the dark, and `of` gives their
 /// light counterpart.
@@ -57,42 +34,20 @@ pub struct Tone {
 pub fn Tone.of(k: Tone, rgb: u32) -> u32 {
     if !k.light { return rgb }
     match rgb {
-        // Blood stays blood; its lighter and darker shades move toward it.
-        0xdc1f3a | 0xd9233e | 0xc81d38 => rgb,
-        0xf02a46 => 0xc8102e,
-        0xffb0bb => 0xd94a5e,
+        // Blood stays blood.
+        0xdc1f3a => rgb,
         // Amber, as a warning, deepens to stay legible.
         0xd9a441 => 0xa86a05,
-        0x5c4a24 => 0xe9d3a3,
-        0x1a1408 => 0xfff6e3,
-        0x3a2a22 => 0xf3e3da,
-        // Done.
-        0x5f9e6e => 0x2f8046,
-        // The Trash's ash, and the ash button.
-        0x6b5d57 => 0x9c8d86,
-        0x7f6f67 => 0x6f5f57,
-        0x92817a => 0x7d6c65,
         // The tokens, as Bruco's Ember theme has them in the light.
         0x272220 => 0xf3efec,
         0x1a1715 => 0xffffff,
-        0x25201d => 0xf1ece8,
-        0x352e2a => 0xe7e1dc,
         0x463c36 => 0xd2c9c2,
         0xefe8e4 => 0x1f1a17,
         0xbdb2a9 => 0x62574f,
         0xa09389 => 0x6f6359,
-        0x37302c => 0xebe5e0,
-        0x413935 => 0xe0d9d3,
-        0x1e1a18 => 0xffffff,
         0x0a84ff => 0x007aff,
         0x153656 => 0xd9ebff,
-        0x6b6058 => 0xb8afa8,
-        0xe9e2dc => 0x231e1b,
-        0xf5f0eb => 0x3a3330,
-        0x1d1815 => 0xfaf8f6,
-        0x3b3330 => 0xe6e0db,
-        0x2b2216 => 0xfbf1e0,
-        // Text that sits on blood or ash stays white.
+        // Text on blood stays white.
         0xffffff => 0xffffff,
         _ => flip_lightness(rgb),
     }
@@ -122,83 +77,19 @@ pub fn ink(hue: Tone, rgb: u32) -> ui.Color { ui.Color.from_rgb(hue.of(rgb), 1.0
 
 pub fn font(size: f32, face: u8) -> ui.Font { ui.Font.sized(size, face) }
 
-pub fn txt(hue: Tone, mut v: ui.View<Msg>, key: str, s: str, color: u32, size: f32, face: u8) {
+pub fn txt(hue: Tone, mut v: ui.View<leech.Act>, key: str, s: str, color: u32, size: f32, face: u8) {
     v.text(key, s, v.style(ui.Style { color: .Some(ink(hue, color)), font: font(size, face) }))
 }
 
-/// Whether deleting the selection asks twice, by the same rule as the command.
-pub fn asks_twice(a: App) -> bool {
-    let levels: Vec<leech.Level> = []
-    for f in a.folders { if f.latched { levels.push(f.level) } }
-    leech.needs_second(levels.view_of(), false)
+pub fn at(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x, y) }
+
+pub fn stroke(c: ui.Color, w: f32) -> ui.canvas.StrokeStyle { ui.canvas.StrokeStyle { ink: c, width: w } }
+
+pub fn block(mut c: ui.canvas.Ctx, x: f32, y: f32, w: f32, h: f32, col: ui.Color) {
+    if w <= 0.0 || h <= 0.0 { return }
+    c.line(at(x, y + h / 2.0), at(x + w, y + h / 2.0), stroke(col, h))
 }
 
-/// Linux without a security key: press and hold until the bar fills.
-fn hold_button(a: App, mut v: ui.View<Msg>) {
-    let hue = a.tone
-    // Full strength, in the color of what it does: blood when anything is deleted for good,
-    // ash when everything goes to the Trash. Holding sweeps a lighter fill across.
-    let (dn, _, _, _) = split(a)
-    let base = if dn > 0 { BLOOD } else { ASH_BUTTON }
-    let frame = v.style(ui.Style { radius: 15.0, bg: .Some(ink(hue, base)), border: .Some(ink(hue, if a.on_go { ACCENT } else { base })), border_w: 2.0, clip_children: true })
-    v.stack("hold", ui.Box { w: .Fixed(250.0), h: .Fixed(30.0), style: frame }) { mut v =>
-        v.on_input { move e => match e.kind {
-            ui.InputKind.Down { .. } => ui.Reply.Send(Msg.HoldStart),
-            ui.InputKind.Up { .. } | ui.InputKind.Cancel | ui.InputKind.Leave => ui.Reply.Send(Msg.HoldEnd),
-            _ => ui.Reply.Pass,
-        } }
-        let fill = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xffffff, 0.28)) })
-        v.rect("fill", ui.Box { w: .Fixed(250.0 * a.held), h: .Fill, style: fill })
-        v.col("label", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            txt(hue, mut v, "t", if a.holding { "Keep holding…" } else { hold_label(a) }, 0xffffff, 12.5, 2)
-        }
-    }
-}
-
-/// `s` cut to `n` characters, with an ellipsis.
-pub fn clip(s: str, n: u64) -> str {
-    let out = ""
-    let k: u64 = 0
-    for c in s.chars() {
-        if k + 1 >= n && chars_len(s) > n {
-            out.push("…")
-            return out
-        }
-        std.text.push_scalar(mut out, c)
-        k += 1
-    }
-    out
-}
-
-fn chars_len(s: str) -> u64 {
-    let k: u64 = 0
-    for _ in s.chars() { k += 1 }
-    k
-}
-
-/// A legend key: solid for what frees now, hatched ash for what goes to the Trash, an
-/// outline for what stays.
-pub fn swatch(hue: Tone, mut v: ui.View<Msg>, key: str, color: u32) {
-    v.canvas(key, ui.Size { w: 10.0, h: 10.0 }) { mut c, _ =>
-        if color == LINE {
-            block(mut c, 0.0, 0.0, 10.0, 10.0, ink(hue, GLASS))
-            block(mut c, 1.0, 1.0, 8.0, 8.0, ink(hue, LINE))
-        } else {
-            block(mut c, 0.0, 0.0, 10.0, 10.0, ink(hue, color))
-            if color == TRASHED {
-                for k in 0..4u64 {
-                    let x = k.to_f32() * 4.0 - 2.0
-                    c.line(at(std.f32.max(x, 0.0), 10.0 - std.f32.max(0.0, -x)), at(std.f32.min(x + 10.0, 10.0), std.f32.max(0.0, x)), stroke(ui.Color.from_rgb(0x000000, 0.35), 1.2))
-                }
-            }
-        }
-    }
-}
-
-/// What holding confirms, short enough for the button.
-pub fn hold_label(a: App) -> str {
-    let (dn, _, tn, _) = split(a)
-    if dn == 0 { return "Hold to move ${tn} to the Trash" }
-    if tn == 0 { return "Hold to delete ${dn}" }
-    "Hold to delete ${dn}, move ${tn}"
+pub fn disc(mut c: ui.canvas.Ctx, cx: f32, cy: f32, r: f32, col: ui.Color, _n: u64) {
+    c.arc(at(cx, cy), r / 2.0, 0.0, 2.0 * std.f32.PI, stroke(col, r))
 }

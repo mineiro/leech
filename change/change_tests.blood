@@ -1,0 +1,356 @@
+namespace leech
+
+/// MemFs has no native directory descriptors. Keep its simulated rename
+/// behind the same identity checks and protected-list lock as production.
+layer MemoryMove: FolderMove needs { Reaper, Disk } {
+    fn rename(from: str, to: str, _src: std.sys.FileId, _dst: std.sys.FileId, _item: std.sys.FileId) fails { std.sys.IoError } {
+        if Disk.exists(to)? { fail std.sys.io(.Exists, to) }
+        Reaper.rename(from, to)?
+    }
+    fn remove(path: str, parent: std.sys.FileId, item: std.sys.FileId) -> Removal {
+        if parent_id(path) != .Some(parent) || directory_id(path) != .Some(item) { return .Refused }
+        Reaper.remove_tree(path) catch { std.sys.IoError { .. } => return .Partial }
+        .Done
+    }
+}
+
+pub fn perform(move job: ChangeJob) -> Reply needs { std.sys.Clock, std.sys.Fs, Disk, Reaper, std.tasks.Tasks } {
+    provide { MemoryMove } { perform_move(move job) }
+}
+
+/// Deterministic event-loop turns for MemFs tests. Use the real worker
+/// operations, with each completion delivered at an explicit boundary.
+pub fn finish_one(mut c: ChangeState, stop: bool) needs { std.sys.Clock, std.sys.Fs, Disk, Reaper, std.tasks.Tasks } {
+    if stop { stop_all(mut c); return }
+    if next_job(mut c) is .Some(job) { receive_change(mut c, perform(move job)) }
+}
+
+pub fn release(mut c: ChangeState, s: Scanner) needs { std.sys.Clock, std.sys.Fs, Disk, Reaper, std.tasks.Tasks } {
+    queue_release(mut c, s)
+    while !c.immediate.is_empty() { finish_one(mut c, false) }
+}
+
+pub fn undo_batch(mut c: ChangeState) needs { std.sys.Clock, std.sys.Fs, Disk, Reaper, std.tasks.Tasks } {
+    request_undo(mut c)
+    while !c.immediate.is_empty() { finish_one(mut c, false) }
+}
+
+pub fn finish_quit(mut c: ChangeState) needs { std.sys.Clock, std.sys.Fs, Disk, Reaper, std.tasks.Tasks } {
+    leave_window(mut c, true)
+    // Simulate the submitted Undo frame and a full grace interval.
+    if c.remaining > 0 {
+        if c.last_frame == 0 { advance_clock(mut c, 1) }
+        advance_clock(mut c, c.last_frame + GRACE)
+    }
+    while working(c) { finish_one(mut c, false) }
+}
+
+/// An old local build and a download, on the same in-memory disk as the Trash.
+pub fn trial_change() -> (ChangeState, Scanner) needs { std.sys.Clock, std.sys.Fs, Disk, std.tasks.Tasks } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/h/.cargo/registry")?
+    std.sys.Fs.make_dir_all("/w/tool/target")?
+    std.sys.write_text("/w/tool/Cargo.toml", "")?
+    std.sys.write_text("/w/tool/target/app", "binary")?
+    std.sys.Fs.make_dir_all("/w/web/node_modules")?
+    std.sys.write_text("/w/web/package.json", "{}")?
+    std.sys.write_text("/w/web/node_modules/pkg", "package")?
+    let day: i64 = 86400000000000
+    let old = std.sys.FileTime.At { value: std.time.Timestamp { ns: day } }
+    std.sys.Fs.set_times("/w/tool/target/app", old, old)?
+    let s = scanner_at_w()
+    s.now = 3 * day
+    s.places.guards.file = "/h/.config/leech/protected"
+    let c = ChangeState { a: scanned(mut s) }
+    reset_rows(mut c)
+    (c, s)
+}
+
+fn act(mut c: ChangeState, move m: Act) { let _ = change_on(mut c, move m, false) }
+
+/// The default in-memory scan has no age or dependency history. Give
+/// this project four eligible builds before varying individual risks.
+pub fn old_builds() -> App needs { std.sys.Clock, std.sys.Fs, Disk, std.tasks.Tasks } fails { std.sys.IoError } {
+    let a = four_folders()?
+    for f in mut a.folders { f.days = 4; f.finding.risk = .Safe; f.level = .Rebuild }
+    a
+}
+
+test "a project or offscreen preview needs a deliberate change even after a long pause" {
+    provide { std.sys.MemFs, Disk.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        for project in [true, false] {
+            let c = ChangeState { a: old_builds()?, now: 10 }
+            reset_rows(mut c)
+            act(mut c, .Navigate(if project { 1 } else { 2 }))
+            c.visible = project
+            act(mut c, .Direct)
+            assert c.a.latched() == (if project { 4 } else { 1 })
+            for _ in 0..6 {
+                c.now += 450000000
+                act(mut c, .Direct)
+                assert c.effects.is_empty()
+            }
+            c.now += 9000000000
+            act(mut c, .Direct)
+            assert c.effects.is_empty()
+            act(mut c, .Navigate(1))
+            act(mut c, .Direct)
+            assert c.effects.len() == 1 && c.effects[0] is .Release(_)
+        }
+    }
+}
+
+test "a direct release follows the next folder even when its project drops below another" {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        let (c, s) = trial_change()?
+        let build = c.a.folders[0].clone()
+        c.a.folders = []
+        for (project, name, mb) in [("first", "big", 100u64), ("second", "medium", 60), ("third", "other", 40), ("first", "small", 12)] {
+            let finding = Finding { path: "/w/$project/$name", bytes: mb * 1000000, ..build.finding.clone() }
+            c.a.folders.push(Folder { head: "/w/$project", project: project.clone(), name: name.clone(), mb, finding, level: Level.Rebuild, days: 10, ..build.clone() })
+        }
+        reset_rows(mut c)
+        act(mut c, .Navigate(2))
+        c.visible = true
+        act(mut c, .Direct)
+        assert c.direct && c.effects.len() == 1
+        release(mut c, s)
+        assert c.cursor == 3 && !c.armed && c.reveal_row
+        assert c.a.folders[c.rows[c.cursor - 1].i].name == "small"
+        assert c.history[0].items[0].folder.name == "big"
+    }
+}
+
+test "a changed risk stays out of Select All, and Needs a look shows it without promising a rebuild" {
+    provide { std.sys.MemFs, Disk.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        let (c, _) = trial_change()?
+        for f in mut c.a.folders {
+            if f.name == "target" { f.finding.risk = Risk.Review; f.level = Level.Download }
+            else { f.days = 3 }
+        }
+        reset_rows(mut c)
+        act(mut c, .All)
+        assert c.a.latched() == 1 && c.counts[3] == 1
+        act(mut c, .Undo)
+        act(mut c, .Offer(3))
+        assert c.rows.len() == 1 && c.a.latched() == 0
+        act(mut c, .Navigate(1))
+        c.visible = true
+        act(mut c, .Direct)
+        assert c.a.latched() == 1 && c.effects.is_empty() && c.preview_only
+        let lines = patch_lines(c)
+        assert lines.len() == 4 && lines[2] is .Warn(_)
+        act(mut c, .LeaveRisky)
+        assert c.a.latched() == 0
+        act(mut c, .Undo)
+        assert c.a.latched() == 1
+        act(mut c, .Redo)
+        assert c.a.latched() == 0
+    }
+}
+
+test "Stop keeps the untouched tail while a later Trash press is still reversible" {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        let (c, s) = trial_change()?
+        act(mut c, .Offer(1))
+        release(mut c, s)
+        advance_clock(mut c, 1)
+        advance_clock(mut c, GRACE + 1)
+        assert c.deleting.len() == 1 && c.remaining == 0
+        take_ticks(mut c, [0], true)
+        release(mut c, s)
+        assert c.history.len() == 2 && showing(c) == .Some(0)
+        finish_one(mut c, true)
+        assert !working(c) && c.history[0].items[0].fate == .Kept
+        assert std.sys.Fs.exists("/w/tool/target/app")?
+        assert !std.sys.Fs.exists("/w/web/node_modules")?
+        undo_batch(mut c)
+        assert std.sys.Fs.exists("/w/web/node_modules/pkg")?
+        assert c.a.folders.len() == 2
+    }
+}
+
+test "a blocked Put back cannot prevent Undo from cancelling an earlier permanent removal" {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        let (c, s) = trial_change()?
+        act(mut c, .Offer(1))
+        release(mut c, s)
+        take_ticks(mut c, [0], true)
+        release(mut c, s)
+        std.sys.Fs.make_dir_all("/w/web/node_modules")?
+        undo_batch(mut c)
+        assert c.remaining == GRACE && !c.notice.is_empty()
+        undo_batch(mut c)
+        assert !working(c)
+        finish_quit(mut c)
+        assert std.sys.Fs.exists("/w/tool/target/app")?
+    }
+}
+
+test "a fresh protection takes priority over Undo, and a changed size clears a tick on rescan" {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        let (c, s) = trial_change()?
+        act(mut c, .Offer(1))
+        release(mut c, s)
+        take_ticks(mut c, [0], true)
+        std.sys.write_text("/w/web/node_modules/pkg", "new package contents")?
+        let places = s.places.clone()
+        places.guards = guards_of(["/w/tool/target"])
+        let now = s.now
+        begin_change(mut c, mut s, move places, now)
+        undo_batch(mut c)
+        while c.a.scanning { scan_change_some(mut c, mut s, false) }
+        assert c.guarded == ["/w/tool/target"]
+        assert c.a.folders.len() == 1 && c.a.latched() == 0 && !working(c)
+        assert std.sys.Fs.exists("/w/tool/target/app")?
+    }
+}
+
+test "a rescan hides waiting folders, keeps ticks on unchanged findings, and handles Undo during the scan" {
+    for during in [true, false] {
+        provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+            let (c, s) = trial_change()?
+            act(mut c, .Offer(1))
+            release(mut c, s)
+            take_ticks(mut c, [0], true)
+            let places = s.places.clone()
+            let now = s.now
+            begin_change(mut c, mut s, move places, now)
+            if during { undo_batch(mut c) }
+            while c.a.scanning { scan_change_some(mut c, mut s, false) }
+            assert c.guarded.is_empty()
+            if !during {
+                assert c.a.folders.len() == 1 && c.a.latched() == 1 && c.remaining == GRACE
+                undo_batch(mut c)
+            }
+            assert c.a.folders.len() == 2 && c.a.latched() == 2
+        }
+    }
+}
+
+test "the protected list preserves comments and refuses changed files and unrepresentable names" {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        let (c, s) = trial_change()?
+        c.guard_file = s.places.guards.file.clone()
+        let file = c.guard_file.clone()
+        std.sys.Fs.make_dir_all("/h/.config/leech")?
+        std.sys.write_text(file, "# mine\n~/projects")?
+        assert !edit_guard(mut c, "/h", "/w/tool\n/w/web", true)
+        assert !edit_guard(mut c, "/h", "/w/tool*", true)
+        assert edit_guard(mut c, "/h", "/w/tool/target", true)
+        assert std.sys.Fs.read_text(file)? == "# mine\n~/projects\n/w/tool/target\n"
+        assert is_guarded(read_guards(file, "/h")?, "/w/tool")
+        assert edit_guard(mut c, "/h", "/w/tool/target", false)
+        assert std.sys.Fs.read_text(file)? == "# mine\n~/projects\n"
+        assert edit_guard(mut c, "/h", "/w/tool/target", true)
+        std.sys.write_text(file, "# edited\n/w/tool/target\n")?
+        assert !edit_guard(mut c, "/h", "/w/tool/target", false)
+        assert std.sys.Fs.read_text(file)? == "# edited\n/w/tool/target\n"
+    }
+}
+
+test "past receipts group log outcomes, ignoring starts and broken records without scheduling work" {
+    let at = "2026-01-02T03:04:05Z"
+    let log = "$at\ttrash\tstart\t2000000\t/h/a\n$at\ttrash\ttrashed\t2000000\t/h/a\nbad\n$at\tdelete\tdeleted\t43000000\t/h/b\n$at\ttrash\ttrashed\t-2\t/h/c\n"
+    let old = earlier(log, "/h")
+    assert old.len() == 1 && old[0].rows.len() == 2
+    assert old[0].sums.trash_bytes == 2000000 && old[0].sums.freed == 43000000 && old[0].rows[0].path == "~/a"
+}
+
+test "Trash moves now, a kill leaves no permanent job, and Undo puts the mixed batch back ticked" {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        let (c, s) = trial_change()?
+        assert c.a.latched() == 0
+        let key = row_key(c, 0)
+        act(mut c, .Inspect(move key))
+        assert c.a.latched() == 0
+        take_ticks(mut c, [0, 1], true)
+        release(mut c, s)
+        assert c.remaining == GRACE && c.a.folders.is_empty()
+        assert std.sys.Fs.exists("/w/tool/target/app")?
+        assert !std.sys.Fs.exists("/w/web/node_modules")?
+        assert !std.sys.Fs.read_text(s.places.log)?.contains("target")
+        advance_clock(mut c, 1)
+        advance_clock(mut c, GRACE)
+        finish_one(mut c, false)
+        assert c.remaining == 1 && std.sys.Fs.exists("/w/tool/target/app")?
+        undo_batch(mut c)
+        assert c.remaining == 0 && c.history.len() == 1 && c.a.latched() == 2
+        let live = totals(c.history[0])
+        assert live.back == 1 && summary_line(live) == "1 put back"
+        let log = earlier(std.sys.Fs.read_text(s.places.log)?, s.home)
+        assert log.len() == 2 && log[0].sums.trash == 1 && log[1].sums.back == live.back
+        assert result_words(live).0 == past_title(log[1].sums)
+        let lines = receipt_lines(c.history[0], 0, false)
+        assert lines.len() == 3 && lines[0] is .Heading("Back where they were", _, 1, _)
+        assert lines[1] is .Receipt(0, 0)
+        assert std.sys.Fs.exists("/w/web/node_modules/pkg")?
+        finish_quit(mut c)
+        assert std.sys.Fs.exists("/w/tool/target/app")?
+    }
+}
+
+test "one clock, newest first, paused by Commands, and deliberate quit finishes the remaining press" {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        let (c, s) = trial_change()?
+        act(mut c, .Offer(1))
+        release(mut c, s)
+        advance_clock(mut c, 1)
+        advance_clock(mut c, 2000000001)
+        assert c.remaining == 6000000000
+        c.sheet = 1
+        advance_clock(mut c, 12000000000)
+        assert c.remaining == 6000000000
+        c.sheet = 0
+        take_ticks(mut c, [0], true)
+        release(mut c, s)
+        assert c.remaining == GRACE && c.history.len() == 1
+        undo_batch(mut c)
+        assert c.remaining == GRACE && c.a.latched() == 1 && c.a.folders.len() == 1
+        finish_quit(mut c)
+        assert !std.sys.Fs.exists("/w/tool/target")?
+        assert std.sys.Fs.exists("/w/web/node_modules/pkg")?
+        assert std.sys.Fs.read_text(s.places.log)?.contains("\tdelete\tdeleted\t")
+    }
+}
+
+test "the last check catches a release, replacement, protection, unreadable list or missing log during the wait" {
+    for fault in 0..5u64 {
+        provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+            let (c, s) = trial_change()?
+            act(mut c, .Offer(1))
+            release(mut c, s)
+            std.sys.Fs.make_dir_all("/h/.config/leech")?
+            match fault {
+                0 => std.sys.write_text("/w/tool/target/new.dmg", "release")?,
+                1 => { std.sys.Fs.remove_tree("/w/tool/target")?; std.sys.Fs.make_dir_all("/w/tool/target")? },
+                2 => std.sys.write_text(s.places.guards.file, "/w/tool\n")?,
+                3 => std.sys.write_text(s.places.guards.file, "bad\n")?,
+                _ => std.sys.Fs.make_dir_all(s.places.log)?,
+            }
+            advance_clock(mut c, 1)
+            advance_clock(mut c, GRACE + 1)
+            finish_one(mut c, false)
+            assert c.history[0].items[0].fate == .Failed
+            assert std.sys.Fs.exists("/w/tool/target")?
+            assert c.a.latched() == 0 && c.a.folders.len() == 2
+        }
+    }
+}
+
+test "Undo never overwrites a replacement and Put back can be retried" {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        let (c, s) = trial_change()?
+        take_ticks(mut c, [0, 1], true)
+        release(mut c, s)
+        std.sys.Fs.make_dir_all("/w/web/node_modules")?
+        std.sys.write_text("/w/web/node_modules/new", "mine")?
+        undo_batch(mut c)
+        assert totals(c.history[0]).trash == 1 && !c.notice.is_empty()
+        assert std.sys.Fs.read_text("/w/web/node_modules/new")? == "mine"
+        std.sys.Fs.remove_tree("/w/web/node_modules")?
+        request_restore(mut c, 0, .None)
+        finish_one(mut c, false)
+        assert totals(c.history[0]).trash == 0
+        assert std.sys.Fs.exists("/w/web/node_modules/pkg")?
+    }
+}

@@ -9,7 +9,7 @@ dir=build/leech-app-linux-$arch
 rm -rf "$dir" "$dir.tar.gz"
 mkdir -p "$dir/bin" "$dir/share/leech" "$dir/share/applications" "$dir/share/licenses/leech"
 (cd app && blood build --release -o "../$dir/bin/leech-app")
-cp -R app/assets/jar app/assets/jar-light "$dir/share/leech/"
+cp assets/icons/leech-rest.png "$dir/share/leech/"
 cp assets/icons/linux/leech-mascot-256.png "$dir/share/leech/mascot.png"
 mkdir -p "$dir/share/icons/hicolor/512x512/apps"
 for name in stopper bulb gauge classic; do

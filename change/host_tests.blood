@@ -1,0 +1,135 @@
+namespace leech
+
+test "a recovery path always advances by a whole character, even on a narrow line" {
+    let path = "/é/東京/🦀"
+    for cap in [0u64, 1, 2, 3, 4, 36, std.u64.MAX] {
+        let parts = wrapped_path(path, cap)
+        assert std.text.join(parts, "") == path
+        for part in parts { assert !part.is_empty() }
+        if cap == 1 { assert parts == ["/", "é", "/", "東", "京", "/", "🦀"] }
+    }
+}
+
+test "search reads filter words only when requested" {
+    provide { std.sys.MemFs, Disk.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        let (c, _) = trial_change()?
+        let query = "safe !dist >30d <1gb"
+        c.a.folders[1].days = 31
+        act(mut c, .Search(query.clone()))
+        assert c.rows.is_empty()
+        c.filter_words = true
+        act(mut c, .Search(query.clone()))
+        assert c.rows.len() == 1 && c.a.folders[c.rows[0].i].project == "tool"
+        for q in ["safe !tool", "safe >31d", "safe <0mb", "safe >99999999999999999999999gb"] {
+            act(mut c, .Search(q.clone()))
+            assert c.rows.is_empty()
+        }
+        assert c.a.latched() == 0 && c.effects.is_empty()
+    }
+}
+
+priv fn host_key(action: Act) -> str {
+    match action { .Release(_) => "D", .Add(1) => "1", .Extra(7) => "?", _ => "" }
+}
+
+priv fn host_commands(scanning: bool, _working: bool) -> Vec<Choice> {
+    if scanning { return [] }
+    [Choice { title: "All keys", hint: "", action: .Extra(7) }]
+}
+
+test "the host adds keys and actions without bypassing command selection" {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.sys.Env.Test, std.sys.Stdio.Null, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        let (c, s) = trial_change()?
+        c.command_key = .Some(host_key)
+        c.extra_commands = .Some(host_commands)
+        let start = commands(c)
+        assert start[0].action is .Add(1) && start[0].hint.ends_with("  1")
+        act(mut c, .Offer(1))
+        let menu = change_on(mut c, .Commands, false)
+        assert menu.focus is .Commands
+        act(mut c, .Query("de"))
+        assert !(c.choices[0].action is .Release(_))
+        act(mut c, .Query("delete"))
+        assert c.choices[0].action is .Release(_) && c.choices[0].hint == "D"
+        let unseen = change_on(mut c, .Run(0), false)
+        assert unseen.send.is_none() && c.effects.is_empty()
+        act(mut c, .Commands)
+        act(mut c, .Query("All keys"))
+        assert c.choices.len() == 1 && c.choices[0].hint == "?"
+        let picked = change_on(mut c, .Run(0), false)
+        assert picked.focus is .Clear
+        let .Some(command) = picked.send else { assert false; return }
+        act(mut c, command.clone())
+        let held: Option<std.sys.Fs.Lock> = .None
+        defer unlock(move held)
+        let effects = change_effects(mut c, mut s, mut held)
+        assert effects.len() == 1 && effects[0] is .Extra(7)
+        assert c.effects.is_empty() && !working(c) && held.is_none()
+    }
+}
+
+test "the scanner takes the caller's reach and uses the engine's log and protected list" {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.sys.Env.Test, std.sys.Stdio.Null, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        std.sys.Env.Test.set("HOME", "/u")
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", "/prefs")
+        std.sys.Env.Test.set("XDG_STATE_HOME", "/state")
+        let log = if std.os.macos() { "/u/Library/Logs/leech/deletions.log" } else { "/state/leech/deletions.log" }
+        std.sys.Fs.make_dir_all(std.path.parent(log) ?? "/")?
+        std.sys.write_text(log, "2026-01-01T00:00:00Z\tdelete\tdeleted\t23\t/u/old/target\n")?
+        std.sys.Fs.make_dir_all("/u/Code/p/target")?
+        std.sys.write_text("/u/Code/p/Cargo.toml", "")?
+        let c = ChangeState {}
+        let s = Scanner.new("/u", Reach { xcode: true, caches: true })
+        assert s.slice_ns == 12000000
+        s.slice_ns = 0
+        open_change(mut c, mut s, "")
+        assert c.a.welcome && !working(c) && c.old.len() == 1
+        assert c.log == log && c.guard_file == "/prefs/leech/protected"
+        let held: Option<std.sys.Fs.Lock> = .None
+        defer unlock(move held)
+        act(mut c, .Scan("~/Code"))
+        assert change_effects(mut c, mut s, mut held).is_empty()
+        assert c.a.scanning && s.places.xcode && s.places.caches && remembered() == "/u/Code"
+        assert s.places.log == c.log && s.places.guards.file == c.guard_file
+        scan_change_some(mut c, mut s, false)
+        assert c.a.scanning
+        while c.a.scanning { scan_change_some(mut c, mut s, false) }
+        assert c.a.folders.len() == 1 && c.a.latched() == 0 && !working(c)
+        scan_chosen(mut c, mut s, "/u/missing")
+        assert !c.a.scanning && remembered() == "/u/Code"
+        std.sys.Fs.make_dir_all("/u/missing")?
+        act(mut c, .Again)
+        let _ = change_effects(mut c, mut s, mut held)
+        assert c.a.scanning && s.places.root == "/u/Code"
+    }
+}
+
+test "only an explicit terminal exit after all eight seconds can drain a deletion" {
+    for explicit in [false, true] {
+        for elapsed in [GRACE - 1, GRACE] {
+            provide { std.sys.MemFs, Disk.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+                let (c, s) = trial_change()?
+                act(mut c, .Offer(1))
+                queue_release(mut c, s)
+                advance_clock(mut c, 1)
+                c.holding_stop = true
+                advance_clock(mut c, GRACE + 1)
+                assert c.remaining == GRACE && c.last_frame == 0
+                c.holding_stop = false
+                advance_clock(mut c, GRACE + 2)
+                advance_clock(mut c, GRACE + 2 + elapsed)
+                let jobs = std.sync.Channel.new<ChangeJob>(1)
+                defer std.sync.Channel.release(move jobs)
+                let sink = jobs.sink()
+                defer std.sync.Sink.release(move sink)
+                let done = std.sync.Channel.new<Reply>(1)
+                defer std.sync.Channel.release(move done)
+                assert done.send(Reply { result: .Reaped(.Deleted, .None) }).is_ok()
+                assert finish_window(mut c, explicit, sink, done) == 0
+                assert jobs.try_recv().is_ok() == (explicit && elapsed == GRACE)
+                assert jobs.try_recv().is_err() && !working(c)
+                assert std.sys.Fs.exists("/w/tool/target/app")? && !std.sys.Fs.exists(s.places.log)?
+            }
+        }
+    }
+}

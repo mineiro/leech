@@ -1,0 +1,117 @@
+/// Lines of the diff and the receipt use the same grid. What may hold work
+/// gets a warning in place of a promise to restore it.
+namespace leech
+
+pub enum Line {
+    Heading(str, u64, u64, u64),
+    Remove(u64),
+    Receipt(u64, u64),
+    Warn(str),
+    Location(str),
+    Add(str, bool),
+    Rule,
+}
+
+pub struct Hunk { warning: str, restore: str, ids: Vec<u64> }
+
+/// A partial removal can leave a hidden folder. Show the full location
+/// across fixed-height lines so that even a deep path is recoverable.
+pub fn wrapped_path(path: str, cap: u64) -> Vec<str> {
+    let parts: Vec<str> = []
+    let start = 0u64
+    while start < path.len() {
+        let end = path.floor_char_boundary(start + std.num.min(cap, path.len() - start))
+        // Even the narrowest line must take one whole character.
+        if end == start {
+            end += 1
+            while !path.is_char_boundary(end) { end += 1 }
+        }
+        if end < path.len() {
+            let cut = end
+            while cut > start && path.byte(cut - 1) != '/' { cut -= 1 }
+            if cut > start + 1 { end = cut }
+        }
+        parts.push(path[start..end].clone())
+        start = end
+    }
+    parts
+}
+
+pub fn receipt_lines(b: Batch, j: u64, waiting: bool) -> Vec<Line> {
+    let out: Vec<Line> = []
+    let s = totals(b)
+    if b.unsaved { out.push(.Warn("This clean-up won’t appear correctly in History.")) }
+    for (fate, title, mark) in [(Fate.Aside, "Moved aside", 0u64), (Fate.Unknown, "Location unknown", 0),
+        (Fate.Partial, "Partly deleted", 0), (Fate.Failed, "Left alone", 0),
+        (Fate.Gone, if waiting { "Waiting to delete for good" } else if s.wait > 0 { "Being deleted for good" } else { "Deleted for good" }, 1),
+        (Fate.Moving, "Moving to the Trash", 2), (Fate.Trash, "In the Trash", 2), (Fate.Missing, "No longer in the Trash", 0),
+        (Fate.Putting, "Putting back", 2), (Fate.Back, "Back where they were", 2), (Fate.Kept, "Not deleted", 0)] {
+        let hunks: Vec<Hunk> = []
+        let n: u64 = 0
+        let bytes: u64 = 0
+        for i in 0..b.items.len() {
+            let x = b.items[i]
+            if x.fate != fate && !(fate == .Gone && x.fate == .Waiting) { continue }
+            n += 1
+            bytes += x.folder.finding.bytes
+            let restore = if fate == .Gone { restore_cmd(x.folder) } else { "" }
+            let why = if fate == .Failed { x.detail.clone() } else { x.issue.clone() }
+            if restore.is_empty() { hunks.push(Hunk { restore, warning: why, ids: [i] }); continue }
+            for h in mut hunks {
+                if h.restore == restore { h.ids.push(i); break }
+            } else { hunks.push(Hunk { restore, warning: why, ids: [i] }) }
+        }
+        if n == 0 { continue }
+        out.push(.Heading(title.clone(), mark, n, bytes))
+        for h in hunks {
+            for i in h.ids { out.push(.Receipt(j, i)) }
+            if fate == .Aside || fate == .Unknown {
+                let original = b.items[h.ids[0]].folder.finding.path
+                out.push(.Warn(if fate == .Aside { "Couldn’t put it back. Find it here:" } else { "Last known original location:" }))
+                let path = if fate == .Aside { aside_name(original) } else { original.clone() }
+                for part in wrapped_path(escaped(path), 36) { out.push(.Location(part.clone())) }
+            } else if fate == .Partial {
+                let detail = b.items[h.ids[0]].detail
+                let rest = tilde(detail[PARTIAL.len()..detail.len()].clone(), b.places.stores.home)
+                out.push(.Warn("Remaining files:"))
+                for part in wrapped_path(rest, 36) { out.push(.Location(part.clone())) }
+            }
+            if !h.warning.is_empty() { out.push(.Warn(h.warning.clone())) }
+            if !h.restore.is_empty() { out.push(.Add(h.restore.clone(), h.ids.len() > 1)) }
+            out.push(.Rule)
+        }
+    }
+    out
+}
+
+pub fn patch_lines(c: ChangeState) -> Vec<Line> {
+    let out: Vec<Line> = []
+    for (g, title) in [(3u64, "Needs a look"), (1u64, "Deleted for good"), (2u64, "Moved to the Trash")] {
+        let n: u64 = 0
+        let bytes: u64 = 0
+        let hunks: Vec<Hunk> = []
+        for i in 0..c.a.folders.len() {
+            let f = c.a.folders[i]
+            if !f.latched || category(f) != g { continue }
+            let warning = caution(f)
+            let restore = if uncertain(f) { "" } else { restore_cmd(f) }
+            for h in mut hunks {
+                if h.warning == warning && h.restore == restore {
+                    h.ids.push(i)
+                    break
+                }
+            } else { hunks.push(Hunk { warning, restore, ids: [i] }) }
+            n += 1
+            bytes += f.finding.bytes
+        }
+        if n == 0 { continue }
+        out.push(.Heading(title.clone(), g, n, bytes))
+        for h in hunks {
+            for i in h.ids { out.push(.Remove(i)) }
+            if !h.warning.is_empty() { out.push(.Warn(h.warning.clone())) }
+            if !h.restore.is_empty() { out.push(.Add(h.restore.clone(), h.ids.len() > 1)) }
+            out.push(.Rule)
+        }
+    }
+    out
+}

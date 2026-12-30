@@ -1,210 +1,57 @@
 namespace gui
 
-/// Log paths are escaped text. They can describe a past action but can
-/// never be turned into a finding, a restore destination or a new job.
-struct LogRow { path: str, mb: u64, action: str, how: str, remainder: str = "", fate: Fate = .Failed }
-struct LogEntry { at: str, rows: Vec<LogRow> = [], sums: Totals = Totals {} }
-
-fn earlier(text: str, home: str) -> Vec<LogEntry> {
-    let entries: Vec<LogEntry> = []
-    let times: Map<str, u64> = Map.new()
-    // Many folders can share one timestamp. Match each end to its own
-    // start, preserving starts that never got an answer.
-    let pending: Map<str, u64> = Map.new()
-    for line in text.lines() {
-        let parts = line.split("\t")
-        if parts.len() != 5 || !parts[4].starts_with("/") { continue }
-        let .Ok(time) = try std.time.parse_rfc3339(parts[0]) else { continue }
-        let at = std.time.format_rfc3339(time)
-        let action = leech.printable(parts[2])
-        let how = parts[1].clone()
-        if how != "delete" && how != "trash" && how != "put back" { continue }
-        if !(action == "start" || (action == "deleted" && how == "delete") || (action == "trashed" && how == "trash") ||
-            ((action == "put back" || action == "failed") && how == "put back") || action.starts_with("skipped: ")) { continue }
-        let bytes = std.num.parse_u64(parts[3]) ?? std.u64.MAX
-        // Avoid adding unbounded or malformed sizes from an edited log.
-        if bytes > 1000000000000000000 { continue }
-        let mb = (bytes + 500000) / 1000000
-        // Each put_back gets its own timestamp. Present restores in the same
-        // second together, without inferring which past move they reversed.
-        let stamp = if how == "put back" { "back:${at[0..19]}" } else { at.clone() }
-        let key = "$at\t$how\t$bytes\t${parts[4]}"
-        let j = times.get(stamp) ?? entries.len()
-        if j == entries.len() {
-            times.insert(move stamp, j)
-            entries.push(LogEntry { at })
-        }
-        let fate: Fate = match action {
-            "deleted" => Fate.Gone, "trashed" => .Trash, "put back" => .Back,
-            _ => if action.starts_with("skipped: ") { skip_fate(action[9..action.len()]) } else { .Failed },
-        }
-        if action == "start" {
-            pending.insert(key.clone(), entries[j].rows.len())
-            entries[j].sums.interrupted += 1
-        } else if action == "deleted" {
-            if entries[j].sums.freed > std.u64.MAX - bytes { continue }
-            entries[j].sums.gone += 1
-            entries[j].sums.freed += bytes
-        } else if action == "trashed" {
-            if entries[j].sums.trash_bytes > std.u64.MAX - bytes { continue }
-            entries[j].sums.trash += 1
-            entries[j].sums.trash_bytes += bytes
-        }
-        else if action == "put back" { entries[j].sums.back += 1 }
-        else if fate == .Partial { entries[j].sums.partial += 1 }
-        else if fate == .Aside { entries[j].sums.aside += 1 }
-        else if fate == .Unknown { entries[j].sums.unknown += 1 }
-        else { entries[j].sums.left += 1 }
-        let matched: Option<u64> = if action == "start" { .None } else { pending.remove(key) }
-        let prefix = "skipped: $PARTIAL"
-        let remainder = if fate == .Aside { aside_name(leech.printable(parts[4])) }
-            else if fate == .Partial { tilde(action[prefix.len()..action.len()].clone(), home) } else { "" }
-        let row = LogRow { path: tilde(leech.printable(parts[4]), home), mb, action, how, remainder, fate }
-        if matched is .Some(i) {
-            entries[j].rows[i] = move row
-            entries[j].sums.interrupted -= 1
-        } else { entries[j].rows.push(move row) }
-    }
-    entries
-}
-
-/// The file has one literal path per line. Reject names the reader could
-/// split, trim, or interpret differently. Only undo additions from this
-/// session, and only while the file still matches what we wrote.
-fn edit_guard(mut c: Change, home: str, path: str, add: bool) -> bool needs { std.sys.Fs, leech.Disk, leech.Reaper } {
-    let file = c.guard_file.clone()
-    if !file.starts_with("/") || !path.starts_with("/") || path.contains("*") || path.trim() != path || leech.printable(path) != path { return false }
-    let dir = std.path.parent(file) ?? ""
-    if dir.is_empty() || (try leech.Reaper.make_dir_all(dir)).is_err() { return false }
-    // The sentinel survives write_atomic replacing the protected file.
-    // Read, compare, write and verify under the same exclusive lock.
-    let lock = std.sys.Fs.try_lock_path(file) catch { std.sys.IoError { .. } => return false }
-    let .Some(guard) = move lock else {
-        if add { notify(mut c, "A move or edit is already in progress. Protection wasn’t added.") }
-        return false
-    }
-    defer std.sys.Fs.Lock.release(move guard)
-    if add {
-        let .Some(i) = folder_index(c, path) else { return false }
-        let original = c.a.folders[i].finding.id
-        let current = directory_id(path)
-        if original.is_none() || current != original {
-            if !(leech.Disk.exists(path) ?? true) {
-                notify(mut c, "Too late to protect this folder. It was already moved or deleted.")
-            } else if current.is_some() && original.is_some() {
-                notify(mut c, "The folder was replaced. Protection wasn’t added.")
-            } else { notify(mut c, "Can’t check this folder. Protection wasn’t added.") }
-            return false
-        }
-    }
-    let .Ok(guards) = try leech.read_guards(file, home) else { return false }
-    let text = ""
-    if (try std.sys.Fs.lstat(file)) is .Ok(st) {
-        if st.kind != std.sys.FileKind.File { return false }
-        let raw_text: Option<str> = try std.sys.Fs.read_text(file)
-        let .Some(raw) = raw_text else { return false }
-        text = move raw
-    } else if !add || (std.sys.Fs.exists(file) ?? true) { return false }
-    if add {
-        if leech.is_guarded(guards, path) { return false }
-        let prefix = if text.is_empty() || text.ends_with("\n") { "" } else { "\n" }
-        let line = "$prefix$path\n"
-        if (try leech.Reaper.append(file, line)).is_err() { return false }
-        if text != c.guard_text { c.added.clear() }
-        text.push(line)
-        c.added.push(path.clone())
-    } else {
-        if !c.added.contains(path) || c.guard_text != text { return false }
-        let lines = text.split("\n")
-        lines.retain { line => line != path }
-        text = std.text.join(lines, "\n")
-        if (try std.sys.Fs.write_atomic(file, std.bytes.of_str(text).view_of())).is_err() { return false }
-        c.added.retain { name => name != path }
-    }
-    c.guard_text = move text
-    let .Ok(check) = try leech.read_guards(file, home) else { return false }
-    leech.is_guarded(check, path) == add
-}
-
-fn summary_line(s: Totals) -> str {
-    let labels: Vec<str> = []
-    if s.interrupted > 0 { labels.push("${s.interrupted} interrupted") }
-    if s.aside > 0 { labels.push("${s.aside} moved aside") }
-    if s.unknown > 0 { labels.push("${s.unknown} location unknown") }
-    if s.gone + s.wait > 0 { labels.push("${s.gone + s.wait} for good") }
-    if s.trash > 0 { labels.push("${s.trash} in the Trash") }
-    if s.back > 0 { labels.push("${s.back} put back") }
-    if s.left > 0 { labels.push("${s.left} left alone") }
-    if s.partial > 0 { labels.push("${s.partial} partly deleted") }
-    if s.missing > 0 { labels.push("${s.missing} no longer in Trash") }
-    if s.moving > 0 { labels.push("${s.moving} moving to Trash") }
-    if s.putting > 0 { labels.push("${s.putting} returning") }
-    std.text.join(labels, ", ")
-}
-
-fn past_title(s: Totals) -> str {
-    if s.interrupted > 0 { return "Interrupted clean-up" }
-    if s.aside > 0 { return "Moved aside" }
-    if s.unknown > 0 { return "Location unknown" }
-    if s.partial > 0 { return "Partly deleted" }
-    if s.gone > 0 { return "${amount(s.freed)} deleted" }
-    if s.trash > 0 { return "${amount(s.trash_bytes)} moved to Trash" }
-    if s.back > 0 { return "Put back ${plural(s.back, "folder", "folders")}" }
-    "Nothing was deleted"
-}
-
-fn history_entry(c: Change, mut v: ui.View<Act>, at: str, j: u64, old: bool, s: Totals) {
+fn history_entry(c: Window, mut v: ui.View<leech.Act>, at: str, j: u64, old: bool, s: leech.Totals) {
     let p = paint(c)
-    let active = if old { c.older == .Some(j) } else { c.older.is_none() && c.selected == j }
-    let title = if old { past_title(s) } else if s.wait > 0 { "Deleting ${amount(s.waiting_bytes)}" } else { result_words(s).0 }
+    let active = if old { c.change.older == .Some(j) } else { c.change.older.is_none() && c.change.selected == j }
+    let title = if old { leech.past_title(s) } else if s.wait > 0 { "Deleting ${leech.amount(s.waiting_bytes)}" } else { leech.result_words(s).0 }
     let style = v.style(ui.Style { radius: 7.0, bg: .Some(rgb(if active { p.row } else { p.paper })), hover_bg: .Some(rgb(p.hover)) })
     v.col("entry$old-$j", ui.Box { h: .Fixed(52.0), pad: ui.Insets.all(10.0), gap: 2.0, style }) { mut v =>
-        v.on_click(if old { Act.Older(j) } else { Act.Receipt(j) })
+        v.on_click(if old { leech.Act.Older(j) } else { leech.Act.Receipt(j) })
         v.row("title", ui.Box { align: .Center }) { mut v =>
             label(mut v, "n", title, p.text, 13.0, 1)
             v.spacer("g", .Fill, .Fixed(1.0))
             label(mut v, "when", if at.is_empty() { "Scan" } else if old && single_pane(c) { at[5..10].clone() } else if old { at[0..10].clone() } else { at[11..19].clone() }, p.mute, 12.0, 0)
         }
-        let sub = if old { summary_line(s).replace("in the Trash", "moved to Trash") } else { summary_line(s) }
-        label(mut v, "sub", clip(sub, if single_pane(c) { 26 } else if c.width < 1000.0 { 37 } else { 48 }), p.sub, 12.0, 0)
+        let sub = if old { leech.summary_line(s).replace("in the Trash", "moved to Trash") } else { leech.summary_line(s) }
+        label(mut v, "sub", leech.clip(sub, if single_pane(c) { 26 } else if c.width < 1000.0 { 37 } else { 48 }), p.sub, 12.0, 0)
     }
 }
 
-fn history_page(c: Change, mut v: ui.View<Act>) {
-    if c.old.is_empty() && c.history.is_empty() { message_page(c, mut v); return }
+fn history_page(c: Window, mut v: ui.View<leech.Act>) {
+    if c.change.old.is_empty() && c.change.history.is_empty() { message_page(c, mut v); return }
     let p = paint(c)
     let w = if single_pane(c) { 218.0 } else { list_width(c) - 1.0 }
     v.scroll("records", ui.Box { w: .Fixed(w), h: .Fill, pad: ui.Insets.all(8.0) }) { mut v =>
-        if !c.history.is_empty() {
+        if !c.change.history.is_empty() {
             v.col("now", ui.Box { pad: ui.Insets.all(10.0) }) { mut v => label(mut v, "n", "Since Leech opened", p.mute, 12.0, 1) }
-            for i in 0..c.history.len() {
-                let j = c.history.len() - 1 - i
-                history_entry(c, mut v, std.time.format_rfc3339(c.history[j].at), j, false, totals(c.history[j]))
+            for i in 0..c.change.history.len() {
+                let j = c.change.history.len() - 1 - i
+                history_entry(c, mut v, std.time.format_rfc3339(c.change.history[j].at), j, false, leech.totals(c.change.history[j]))
             }
         }
-        if !c.old.is_empty() {
+        if !c.change.old.is_empty() {
             v.col("then", ui.Box { pad: ui.Insets.all(10.0) }) { mut v => label(mut v, "n", "Earlier clean-ups", p.mute, 12.0, 1) }
-            for i in 0..c.old.len() {
-                let j = c.old.len() - 1 - i
-                history_entry(c, mut v, c.old[j].at, j, true, c.old[j].sums)
+            for i in 0..c.change.old.len() {
+                let j = c.change.old.len() - 1 - i
+                history_entry(c, mut v, c.change.old[j].at, j, true, c.change.old[j].sums)
             }
         }
         dock_tail(c, mut v)
     }
     v.rect("sep", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(p.hair)) }) })
-    if c.older is .Some(j) { old_receipt(c, mut v, c.old[j]) }
-    else if !c.history.is_empty() { diff_view(c, mut v) }
+    if c.change.older is .Some(j) { old_receipt(c, mut v, c.change.old[j]) }
+    else if !c.change.history.is_empty() { diff_view(c, mut v) }
 }
 
-fn old_receipt(c: Change, mut v: ui.View<Act>, e: LogEntry) {
+fn old_receipt(c: Window, mut v: ui.View<leech.Act>, e: leech.LogEntry) {
     let p = paint(c)
     v.col("earlier", ui.Box { h: .Fill }) { mut v =>
         v.row("head", ui.Box { h: .Fixed(50.0), pad: ui.Insets.xy(16.0, 0.0), align: .Center }) { mut v =>
             v.col("info", ui.Box { gap: 2.0 }) { mut v =>
-                label(mut v, "title", past_title(e.sums), p.text, 14.0, 2)
+                label(mut v, "title", leech.past_title(e.sums), p.text, 14.0, 2)
                 label(mut v, "subtitle", if e.at.is_empty() { "Found during a scan" } else { "${e.at[0..10]} · ${e.at[11..19]} UTC" }, p.sub, 12.0, 0)
             }
-            if !e.at.is_empty() { small(mut v, p, "log", "Show the log", .Reveal(c.log.clone())) }
+            if !e.at.is_empty() { small(mut v, p, "log", "Show the log", .Reveal(c.change.log.clone())) }
         }
         v.scroll("entry${e.at}", ui.Box { h: .Fill }) { mut v =>
             for i in 0..e.rows.len() {
@@ -217,9 +64,9 @@ fn old_receipt(c: Change, mut v: ui.View<Act>, e: LogEntry) {
                 }
             }
             let s = e.sums
-            for (fate, name, count) in [(Fate.Aside, "Moved aside", s.aside), (Fate.Unknown, "Location unknown", s.unknown),
-                (Fate.Partial, "Partly deleted", s.partial), (Fate.Gone, "Deleted for good", s.gone),
-                (Fate.Trash, "Moved to the Trash", s.trash), (Fate.Back, "Put back", s.back), (Fate.Failed, "Left alone", s.left)] {
+            for (fate, name, count) in [(leech.Fate.Aside, "Moved aside", s.aside), (leech.Fate.Unknown, "Location unknown", s.unknown),
+                (leech.Fate.Partial, "Partly deleted", s.partial), (leech.Fate.Gone, "Deleted for good", s.gone),
+                (leech.Fate.Trash, "Moved to the Trash", s.trash), (leech.Fate.Back, "Put back", s.back), (leech.Fate.Failed, "Left alone", s.left)] {
                 if count == 0 { continue }
                 v.col(name, ui.Box {}) { mut v =>
                     v.row("title", ui.Box { h: .Fixed(38.0), gap: 8.0, pad: ui.Insets.xy(16.0, 0.0), align: .Center }) { mut v =>
@@ -234,15 +81,15 @@ fn old_receipt(c: Change, mut v: ui.View<Act>, e: LogEntry) {
                         v.row_ix(i, ui.Box { h: .Fixed(26.0), gap: 10.0, align: .Center, pad: ui.Insets { right: 16.0 } }) { mut v =>
                             v.rect("bar", ui.Box { w: .Fixed(3.0), h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(color)) }) })
                             label(mut v, "sign", sign, color, 12.0, 4)
-                            label(mut v, "path", clip_left(r.path, if c.width <= 1000.0 { 32 } else { 50 }), p.sub, 12.0, 4)
+                            label(mut v, "path", leech.clip_left(r.path, if c.width <= 1000.0 { 32 } else { 50 }), p.sub, 12.0, 4)
                             v.spacer("g", .Fill, .Fixed(1.0))
-                            if fate != .Partial && fate != .Aside && fate != .Unknown { label(mut v, "size", size_text(r.mb), p.text, 12.0, 4) }
+                            if fate != .Partial && fate != .Aside && fate != .Unknown { label(mut v, "size", leech.size_text(r.mb), p.text, 12.0, 4) }
                         }
                         if sign == "!" {
                             v.col("detail$i", ui.Box { gap: 4.0, pad: ui.Insets { left: 30.0, top: 4.0, bottom: 14.0 } }) { mut v =>
                                 if fate == .Failed {
-                                    let why = if r.action.starts_with("skipped: ") { skip_words(r.action[9..r.action.len()].clone()) } else { r.action.clone() }
-                                    label(mut v, "why", clip(why, 55), p.amber, 12.0, 0)
+                                    let why = if r.action.starts_with("skipped: ") { leech.skip_words(r.action[9..r.action.len()].clone()) } else { r.action.clone() }
+                                    label(mut v, "why", leech.clip(why, 55), p.amber, 12.0, 0)
                                 } else if fate == .Unknown {
                                     label(mut v, "lost", "Leech couldn’t verify the folder’s location.", p.amber, 12.0, 0)
                                 } else {

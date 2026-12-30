@@ -1,0 +1,71 @@
+namespace leech
+
+pub struct Choice { title: str, hint: str, action: Act }
+
+/// Folder results always open the inspector, even when invoked with Return.
+pub fn commands(c: ChangeState) -> Vec<Choice> {
+    let out: Vec<Choice> = []
+    let q = c.command_query.trim().lower()
+    let later: Option<Choice> = .None
+    if !c.a.scanning {
+        let (d, _, t, _) = selection(c.a)
+        if c.pane == 0 && d + t != 0 {
+            let action = Choice { title: change_verb(d, t), hint: "", action: .Release(c.revision) }
+            if q == "delete" || q.starts_with("delete ") || q == "trash" || q.starts_with("trash ") {
+                out.push(move action)
+            } else if action.title.lower().contains(q) { later = .Some(move action) }
+        }
+        for (g, title) in [(1u64, if std.os.macos() { "Add everything this Mac rebuilds" } else { "Add everything this computer rebuilds" }), (2u64, "Add everything that downloads again")] {
+            let n = 0u64
+            let bytes = 0u64
+            for f in c.a.folders {
+                if f.refusal.is_empty() && !f.latched && category(f) == g { n += 1; bytes += f.finding.bytes }
+            }
+            if n > 0 { out.push(Choice { title: title.clone(), hint: "$n · ${amount(bytes)}", action: .Add(g) }) }
+        }
+        // Keep Return safe even when all the offers have been taken.
+        for i in 0..3u64 { out.push(Choice { title: pane_name(i), hint: "", action: .Tab(i) }) }
+        if q.is_empty() && std.mem.take(mut later) is .Some(action) { out.push(move action) }
+        if !c.a.root_shown.is_empty() { out.push(Choice { title: "Rescan ${place_name(c.a)}", hint: "", action: .Again }) }
+        out.push(Choice { title: "Choose another folder…", hint: "", action: .Choose })
+        if d > 0 { out.push(Choice { title: "Copy permanent delete commands · skip Trash", hint: "", action: .Copy("") }) }
+        if t > 0 { out.push(Choice { title: "Copy permanent delete commands INCLUDING Trash", hint: "", action: .CopyAll }) }
+    } else { out.push(Choice { title: "Stop scanning", hint: "", action: .Stop }) }
+    out.push(Choice { title: "Shortcuts", hint: "", action: .Help })
+    if c.extra_commands is .Some(extra) {
+        for choice in extra(c.a.scanning, working(c)) { out.push(choice.clone()) }
+    }
+    for choice in mut out { bind_key(mut choice, c) }
+    if q.is_empty() { return out }
+    out.retain { x => x.title.lower().contains(q) }
+    // A fragment can match only the release count. Always give Return
+    // a safe first line, and keep the action above the folder results.
+    if move later is .Some(action) {
+        if out.is_empty() {
+            let back = Choice { title: "Back to Clean up", hint: "", action: .Ignore }
+            bind_key(mut back, c)
+            out.push(move back)
+        }
+        bind_key(mut action, c)
+        out.push(move action)
+    }
+    if !c.a.scanning {
+        for i in 0..c.a.folders.len() {
+            let f = c.a.folders[i]
+            if f.path.lower().contains(q) {
+                out.push(Choice { title: escaped(f.path), hint: size_text(f.mb), action: .Jump(f.finding.path.clone()) })
+                if out.len() >= 60 { break }
+            }
+        }
+    }
+    out
+}
+
+pub fn pane_name(k: u64) -> str { match k { 0 => "Clean up", 1 => "History", 2 => "Left alone", _ => "Commands" } }
+
+priv fn bind_key(mut choice: Choice, c: ChangeState) {
+    let .Some(shortcut) = c.command_key else { return }
+    let key = shortcut(choice.action).clone()
+    if key.is_empty() { return }
+    choice.hint = if choice.hint.is_empty() { key } else { "${choice.hint}  $key" }
+}

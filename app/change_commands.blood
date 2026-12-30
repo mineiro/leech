@@ -1,83 +1,31 @@
 namespace gui
 
-struct Choice { title: str, hint: str, action: Act }
-
-/// Folder results always open the inspector, even when invoked with Return.
-fn commands(c: Change) -> Vec<Choice> {
-    let out: Vec<Choice> = []
-    let q = c.command_query.trim().lower()
-    let later: Option<Choice> = .None
-    if !c.a.scanning {
-        let (d, _, t, _) = selection(c.a)
-        if c.pane == 0 && d + t != 0 {
-            let action = Choice { title: change_verb(d, t), hint: "⌘⌫", action: .Release(c.revision) }
-            if q == "delete" || q.starts_with("delete ") || q == "trash" || q.starts_with("trash ") {
-                out.push(move action)
-            } else if action.title.lower().contains(q) { later = .Some(move action) }
-        }
-        for (g, title) in [(1u64, "Add everything this Mac rebuilds"), (2u64, "Add everything that downloads again")] {
-            let n = 0u64
-            let bytes = 0u64
-            for f in c.a.folders {
-                if f.refusal.is_empty() && !f.latched && category(f) == g { n += 1; bytes += f.finding.bytes }
-            }
-            if n > 0 { out.push(Choice { title: title.clone(), hint: "$n · ${amount(bytes)}", action: .Add(g) }) }
-        }
-        // Keep Return safe even when all the offers have been taken.
-        for i in 0..3u64 { out.push(Choice { title: pane_name(i), hint: "⌘${i + 1}", action: .Tab(i) }) }
-        if q.is_empty() && std.mem.take(mut later) is .Some(action) { out.push(move action) }
-        if !c.a.root_shown.is_empty() { out.push(Choice { title: "Rescan ${place(c.a)}", hint: "⌘R", action: .Again }) }
-        out.push(Choice { title: "Choose another folder…", hint: "⌘O", action: .Choose })
-        if d > 0 { out.push(Choice { title: "Copy permanent delete commands · skip Trash", hint: "C", action: .Copy("") }) }
-        if t > 0 { out.push(Choice { title: "Copy permanent delete commands INCLUDING Trash", hint: "", action: .CopyAll }) }
-    } else { out.push(Choice { title: "Stop scanning", hint: "", action: .Stop }) }
-    out.push(Choice { title: "Shortcuts", hint: "⌘/", action: .Help })
-    if q.is_empty() { return out }
-    out.retain { x => x.title.lower().contains(q) }
-    // A fragment can match only the release count. Always give Return
-    // a safe first line, and keep the action above the folder results.
-    if move later is .Some(action) {
-        if out.is_empty() { out.push(Choice { title: "Back to Clean up", hint: "esc", action: .Ignore }) }
-        out.push(move action)
-    }
-    if !c.a.scanning {
-        for i in 0..c.a.folders.len() {
-            let f = c.a.folders[i]
-            if f.path.lower().contains(q) {
-                out.push(Choice { title: leech.escaped(f.path), hint: size_text(f.mb), action: .Jump(f.finding.path.clone()) })
-                if out.len() >= 60 { break }
-            }
-        }
-    }
-    out
-}
-
-fn palette(c: Change, mut v: ui.View<Act>) {
+fn palette(c: Window, mut v: ui.View<leech.Act>) {
     let p = paint(c)
-    let items = c.choices
+    let items = c.change.choices
     v.row("top", ui.Box { h: .Fixed(44.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
         icon(mut v, "symbol", "magnifyingglass", 14.0, p.mute)
         let field = v.style(ui.Style { font: font(14.0, 0), color: .Some(rgb(p.text)), bg: .Some(ui.Color.clear()) })
-        v.field("q", "Search folders and actions", c.command_query, ui.FieldSpec { style: field, h: .Fixed(30.0) }, { move s => Act.Query(s) })
+        v.field("q", "Search folders and actions", c.change.command_query, ui.FieldSpec { style: field, h: .Fixed(30.0) }, { move s => leech.Act.Query(s) })
         tool(mut v, p, "close", "xmark", "Close", .Escape)
     }
     edge(mut v, "line", p.hair)
-    if items.is_empty() { label(mut v, "none", "Nothing matches “${clip(c.command_query, 40)}”", p.sub, 13.0, 0) }
-    let start = if c.command_row >= 10 { c.command_row - 9 } else { 0 }
+    if items.is_empty() { label(mut v, "none", "Nothing matches “${leech.clip(c.change.command_query, 40)}”", p.sub, 13.0, 0) }
+    let start = if c.change.command_row >= 10 { c.change.command_row - 9 } else { 0 }
     for i in start..std.num.min(items.len(), start + 10) {
-        let active = c.command_row == i
+        let active = c.change.command_row == i
         let s = v.style(ui.Style { radius: 6.0, bg: .Some(rgb(if active { p.row } else { p.paper })), hover_bg: .Some(rgb(p.hover)) })
         v.row("choice:$i:${items[i].title}", ui.Box { h: .Fixed(33.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), gap: 8.0, style: s }) { mut v =>
             v.on_click(.Run(i))
             icon(mut v, "i", if items[i].action is .Jump(_) { "folder" } else { "chevron.right" }, 11.0, if active { p.link } else { p.mute })
-            label(mut v, "n", clip_left(items[i].title, 49), p.text, 13.0, 1)
+            label(mut v, "n", leech.clip_left(items[i].title, 49), p.text, 13.0, 1)
             v.spacer("g", .Fill, .Fixed(1.0))
             label(mut v, "k", items[i].hint, p.mute, 12.0, 0)
         }
     }
 }
 
-fn shortcuts(mut v: ui.View<Act>, p: Paint) {
+fn shortcuts(mut v: ui.View<leech.Act>, p: Paint) {
     v.row("top", ui.Box { h: .Fixed(42.0), align: .Center }) { mut v =>
         label(mut v, "title", "Shortcuts", p.text, 16.0, 2)
         v.spacer("g", .Fill, .Fixed(1.0))
@@ -88,14 +36,14 @@ fn shortcuts(mut v: ui.View<Act>, p: Paint) {
         v.row("row$title", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
             label(mut v, "n", title, p.text, 13.0, 0)
             v.spacer("g", .Fill, .Fixed(1.0))
-            v.col("mac", ui.Box { w: .Fixed(72.0) }) { mut v => label(mut v, "k", key, p.sub, 13.0, 1) }
+            v.col("mac", ui.Box { w: .Fixed(72.0) }) { mut v => label(mut v, "k", keys(key), p.sub, 13.0, 1) }
             v.col("alt", ui.Box { w: .Fixed(54.0) }) { mut v => label(mut v, "k", letter, p.sub, 12.0, 4) }
         }
         edge(mut v, "rule$title", p.hair)
     }
 }
 
-fn cover(c: Change, mut v: ui.View<Act>) {
+fn cover(c: Window, mut v: ui.View<leech.Act>) {
     let p = paint(c)
     let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x050403, 0.48)), overlay: true, blocks_input: true })
     v.col("cover", ui.Box { h: .Fill, align: .Center, justify: .Center, style: shade }) { mut v =>
@@ -103,14 +51,42 @@ fn cover(c: Change, mut v: ui.View<Act>) {
         v.col("sheet", ui.Box { w: .Fixed(488.0), pad: ui.Insets.all(12.0), gap: 2.0, style: framed(mut v, p.paper, p.edge, 12.0) }) { mut v =>
             v.on_click(.Ignore)
             v.describe_dialog()
-            if c.sheet == 1 { palette(c, mut v) } else { shortcuts(mut v, p) }
-            if c.remaining > 0 {
+            if c.change.sheet == 1 { palette(c, mut v) } else { shortcuts(mut v, p) }
+            if c.change.remaining > 0 {
                 v.row("pause", ui.Box { h: .Fixed(28.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
                     v.on_click(.Undo)
-                    label(mut v, "word", "Paused  ·  ⌘Z  ${undo_words(c)}", p.link, 12.0, 1)
+                    label(mut v, "word", "Paused  ·  ${keys("⌘Z")}  ${leech.undo_words(c.change)}", p.link, 12.0, 1)
                 }
             }
-            if can_stop(c) { small(mut v, p, "stop", "Stop clean-up", .StopDeleting) }
+            if leech.can_stop(c.change) { small(mut v, p, "stop", "Stop clean-up", .StopDeleting) }
         }
     }
+}
+
+fn keys(mac: str) -> str {
+    if std.os.macos() { return mac.clone() }
+    if mac == "Mac" { return "Ctrl" }
+    mac.replace("⌘", "Ctrl+")
+}
+
+fn window_key(action: leech.Act) -> str {
+    match action {
+        .Release(_) => keys("⌘⌫"),
+        .Tab(i) => keys("⌘${i + 1}"),
+        .Again => keys("⌘R"),
+        .Choose => keys("⌘O"),
+        .Copy(_) => "C",
+        .Help => keys("⌘/"),
+        .Ignore => "esc",
+        _ => "",
+    }
+}
+
+const ABOUT: u64 = 0
+const SITE: u64 = 1
+const ICON: u64 = 2
+
+priv fn window_commands(_scanning: bool, _working: bool) -> Vec<leech.Choice> {
+    if std.os.macos() { return [] }
+    [leech.Choice { title: "About Leech", hint: "", action: .Extra(ABOUT) }]
 }

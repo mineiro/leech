@@ -1,9 +1,8 @@
-/// A separate loop keeps the experiment out of the review and Touch ID path.
 namespace gui
 
 fn scene_size(o: Options) -> ui.Size needs { std.sys.Env } {
     if !o.shot.is_empty() {
-        match std.sys.Env.var("LEECH_CHANGE_SIZE") ?? "" {
+        match std.sys.Env.var("LEECH_SIZE") ?? "" {
             "minimum" => return ui.Size { w: 600.0, h: 540.0 },
             "narrow" => return ui.Size { w: 600.0, h: 640.0 },
             "small" => return ui.Size { w: 880.0, h: 620.0 },
@@ -15,204 +14,41 @@ fn scene_size(o: Options) -> ui.Size needs { std.sys.Env } {
     ui.Size { w: 1120.0, h: 740.0 }
 }
 
-fn change_scan(mut c: Change, mut s: Scanner, root: str) needs { std.sys.Clock, std.sys.Env, std.sys.Stdio, leech.Disk } {
-    if c.a.scanning || root.is_empty() { return }
-    let .Ok(p) = try leech.find_places(root, leech.Reach { xcode: true }) else {
-        c.retry = root.clone()
-        let file = c.guard_file.clone()
-        c.a.note = if (try leech.read_guards(file, s.home)).is_err() { "Can’t read the protected list" } else { "Can’t read ${tilde(root, s.home)}" }
-        if !s.places.root.is_empty() { notify(mut c, "${c.a.note}. Keeping the last scan.") }
-        return
-    }
-    begin_change(mut c, mut s, move p, std.sys.Clock.wall().ns)
-}
-
-fn begin_change(mut c: Change, mut s: Scanner, move p: leech.Places, now: i64) needs { leech.Disk } {
-    c.same_root = p.root == s.places.root
-    if !c.same_root { c.a.search = ""; c.a.filter = 0 }
-    c.previous = if c.same_root { std.mem.take(mut c.a.folders) } else { [] }
-    c.returned.clear()
-    c.remnants.clear()
-    s.places = move p
-    c.guard_file = s.places.guards.file.clone()
-    s.now = now
-    // Exclude waiting folders in the scanner itself, including their aliases.
-    // The deleter keeps its own places, without these temporary protections.
-    let scope = s.places.clone()
-    protect_trash(mut scope)
-    if working(c) {
-        let paths: Vec<str> = []
-        for b in c.history {
-            for x in b.items {
-                if x.fate == .Waiting || x.fate == .Moving || x.fate == .Putting { paths.push(x.folder.finding.path.clone()) }
-            }
-        }
-        for guard in leech.guards_of(paths).paths { scope.guards.paths.push(guard.clone()) }
-    }
-    s.scan = .Some(leech.Scan.new(scope))
-    c.a.root_shown = tilde(s.places.root, s.home)
-    c.a.scanning = true
-    c.a.welcome = false
-    c.a.scan_at = c.a.root_shown.clone()
-    c.scan_label_at = 0
-    c.a.note = ""
-    c.a.disk_at = -10.0
-    c.a.folders = []
-    c.receipt = .None
-    c.peek = false
-    c.retry = ""
-    c.pane = 0
-    c.past.clear()
-    c.future.clear()
-    reset_rows(mut c)
-}
-
-/// Only completed findings are usable. The scan can still discard its last
-/// finding (for example after discovering a nested git repository).
-fn scan_change_some(mut c: Change, mut s: Scanner, stop: bool) needs { std.sys.Clock, leech.Disk, std.tasks.Tasks } {
-    let .Some(scan) = std.mem.take(mut s.scan) else { return }
-    let start = std.sys.Clock.now()
-    let more = true
-    if !stop {
-        let found = std.sync.Channel.new<str>(0)
-        defer std.sync.Channel.release(move found)
-        provide { WatchRemainders(found) } {
-            loop {
-                more = leech.step(mut scan)
-                if !more || std.sys.Clock.now() - start >= 12000000 { break }
-            }
-        }
-        loop {
-            let .Ok(path) = found.try_recv() else { break }
-            record_remainder(mut c, path)
-        }
-    }
-    let n = scan.report.found.len()
-    let before = c.a.folders.len()
-    let complete = if more && n > 0 { n - 1 } else { n }
-    for i in c.a.folders.len()..complete { c.a.folders.push(folder_of(scan.report.found[i], s.places.root, s.home, s.now)) }
-    scan_label(mut c, tilde(scan.at, s.home))
-    if more && !stop {
-        s.scan = .Some(move scan)
-        if before != complete { branches(mut c) }
-        return
-    }
-    c.a.scanning = false
-    if c.same_root && (stop || (n == 0 && scan.report.unreadable > 0)) {
-        c.a.folders = std.mem.take(mut c.previous)
-        if !stop { notify(mut c, "Couldn’t finish reading ${place(c.a)}. Keeping the last scan.") }
-    } else {
-        let selected: Map<str, u64> = Map.new()
-        for i in 0..c.previous.len() {
-            if c.previous[i].latched { selected.insert(c.previous[i].finding.path.clone(), i) }
-        }
-        for f in mut c.a.folders {
-            if selected.lookup(f.finding.path) is .Some(i) {
-                let old = c.previous[i]
-                f.latched = same_finding(old, f)
-            }
-        }
-        c.kept = move scan.report.kept
-        c.synced = move scan.report.synced
-        c.guarded = []
-        for path in scan.report.guarded {
-            if leech.is_guarded(s.places.guards, path) { c.guarded.push(path.clone()) }
-        }
-        c.unreadable = scan.report.unreadable
-        c.a.left_out = c.kept.len() + c.synced.len() + c.guarded.len() + c.unreadable
-    }
-    c.previous.clear()
-    for f in std.mem.take(mut c.returned) { return_folder(mut c, f, f.latched) }
-    if !c.remnants.is_empty() {
-        // If the remainder sits inside a build, spare that entire build.
-        let guards = leech.guards_of(c.remnants)
-        c.a.folders.retain { f => !leech.is_guarded(guards, f.finding.path) }
-    }
-    if stop && !c.same_root { notify(mut c, "Scan stopped. Only completed folders are shown.") }
-    let pending: u64 = 0
-    for b in c.history {
-        for x in b.items {
-            if x.fate == .Waiting && x.root == c.a.root_shown { pending += x.folder.finding.bytes }
-        }
-    }
-    c.scanned_bytes = std.num.max(measured(c.a) + pending, 1)
-    changed_list(mut c)
-}
-
-/// Keep a tick only when the identity, measured contents and decision agree.
-fn same_finding(old: Folder, f: Folder) -> bool {
-    let a = old.finding
-    let b = f.finding
-    !a.blind && !b.blind && a.id.is_some() && a.id == b.id && a.mark == b.mark && a.built == b.built && a.bytes == b.bytes &&
-        a.mixed == b.mixed && a.kind == b.kind && a.risk == b.risk && old.level == f.level
-}
-
-fn removal_commands(c: Change, include_trash: bool) -> Vec<str> {
-    let lines: Vec<str> = []
-    for f in c.a.folders {
-        if f.latched && (include_trash || !leech.to_trash(f.level)) { lines.push(leech.rite("rm -rf --", f.finding.path)) }
-    }
-    lines
-}
-
-fn change_effects(mut c: Change, mut s: Scanner, sh: ui.Window, mut held: Option<std.sys.Fs.Lock>) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui.WindowHost, Native, leech.Disk, leech.Reaper, std.tasks.Tasks } {
-    for e in std.mem.take(mut c.effects) {
-        match e {
-            .Again => change_scan(mut c, mut s, if s.places.root.is_empty() { c.retry.clone() } else { s.places.root.clone() }),
-            .Choose => if !c.a.scanning && choose_begin() {
-                c.last_frame = 0
-                c.a.choosing = true
-            },
-            .Scan(path) => {
-                change_scan(mut c, mut s, path)
-                if c.a.scanning { remember(path) }
-            },
+fn window_effects(mut c: Window, mut s: leech.Scanner, sh: ui.Window, mut held: Option<std.sys.Fs.Lock>)
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui.WindowHost, Native, leech.Disk, leech.Reaper, std.tasks.Tasks } {
+    for effect in leech.change_effects(mut c.change, mut s, mut held) {
+        match effect {
+            .Choose => if choose_begin() {
+                c.change.last_frame = 0
+                c.change.a.choosing = true
+            } else if !std.os.macos() { leech.notify(mut c.change, "Install zenity or kdialog to choose a folder.") },
             .Reveal(path) => { let _ = reveal(path) },
-            .Protect(path) => if folder_index(c, path) is .Some(i) {
-                notify(mut c, "Couldn’t add this folder. Check the protected list.")
-                if edit_guard(mut c, s.home, path, true) {
-                    notify(mut c, "${c.a.folders[i].path} is on your protected list")
-                    // Stopping the rescan must not restore a protected tick.
-                    c.a.folders.retain { f => f.finding.path != path }
-                    c.guarded.push(path.clone())
-                    c.a.left_out += 1
-                    changed_list(mut c)
-                    change_scan(mut c, mut s, s.places.root.clone())
+            .Copy(text, message) => if sh.clipboard_write(text) { leech.notify(mut c.change, message) },
+            .Extra(id) => if !std.os.macos() && c.change.sheet == 3 {
+                if id == SITE { open_site() }
+                else if id >= ICON && id - ICON < c.icons.len() {
+                    let i = id - ICON
+                    c.icon_error = !save_icon(launcher_dir(), resources(), i)
+                    if !c.icon_error { c.icon_index = i; c.mascot = c.icons[i] }
                 }
             },
-            .Unprotect(path) => if edit_guard(mut c, s.home, path, false) {
-                change_scan(mut c, mut s, s.places.root.clone())
-            } else { notify(mut c, "The protected list changed. Edit it in Finder.") },
-            .Release(rev) => if c.revision == rev { start_release(mut c, s, mut held) },
-            .Undo | .Put(_, _) => {
-                if !reserve(mut held, s.home) { notify(mut c, "Another copy may be working. Couldn’t take the clean-up lock."); continue }
-                if e is .Put(j, which) { request_restore(mut c, j, which) } else { request_undo(mut c) }
-            },
-            .Stop => if c.a.scanning { scan_change_some(mut c, mut s, true) },
-            .StopDeleting => stop_all(mut c),
-            .Copy(_) | .CopyAll => {
-                let text = if e is .Copy(word) { word.clone() } else { "" }
-                let lines: Vec<str> = if text.is_empty() { removal_commands(c, e is .CopyAll) } else { [text.clone()] }
-                if lines.contains("") { notify(mut c, "Can’t copy commands for a path with hidden characters.") }
-                else if lines.is_empty() { notify(mut c, "Nothing copied. Permanent delete commands skip folders bound for the Trash.") }
-                else if sh.clipboard_write(std.text.join(lines, "\n")) {
-                    notify(mut c, if text.is_empty() { "Copied ${plural(lines.len(), "permanent delete command", "permanent delete commands")}." } else { "Copied $text" })
-                }
-            },
-            _ => {},
         }
     }
 }
 
-fn run_change(o: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui.WindowHost, Native, ChangeWake, leech.FolderMove, leech.Disk, leech.Reaper, std.tasks.Tasks } {
-    let jobs = std.sync.Channel.new<ChangeJob>(1)
-    defer std.sync.Channel.release(move jobs)
-    let done = std.sync.Channel.new<Reply>(1)
+fn run_change(o: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui.WindowHost, Native, leech.ChangeWake, leech.FolderMove, leech.Disk, leech.Reaper, std.tasks.Tasks } {
+    let inbox = std.sync.Channel.new<leech.ChangeJob>(1)
+    defer std.sync.Channel.release(move inbox)
+    let jobs = inbox.sink()
+    defer std.sync.Sink.release(move jobs)
+    let done = std.sync.Channel.new<leech.Reply>(1)
     defer std.sync.Channel.release(move done)
     let held: Option<std.sys.Fs.Lock> = .None
-    defer unlock(move held)
+    defer leech.unlock(move held)
     scope {
-        let worker = fork { change_worker(jobs, done) }
+        let replies = done.sink()
+        defer std.sync.Sink.release(move replies)
+        let worker = fork { leech.change_worker(inbox, replies) }
         let result = change_window(o, jobs, done, mut held)
         jobs.close()
         std.tasks.Task.join_ok(move worker)
@@ -220,12 +56,12 @@ fn run_change(o: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, 
     }
 }
 
-fn note_press(mut c: Change, w: ui.Scene<Act>, e: ui.engine.HostEvent) {
-    if e.kind == ui.engine.EV_FOCUS { c.check_trash_at = 0 }
+fn note_press(mut c: Window, w: ui.Scene<leech.Act>, e: ui.engine.HostEvent) {
+    if e.kind == ui.engine.EV_FOCUS { c.change.check_trash_at = 0 }
     c.pointer = e.kind == ui.engine.EV_UP || e.kind == ui.engine.EV_DOWN
     if e.kind == ui.engine.EV_BLUR {
         c.dock_pointer = DockPointer {}
-        c.holding_stop = false
+        c.change.holding_stop = false
     }
     if !c.pointer && e.kind != ui.engine.EV_MOVE { return }
     let moved = !c.dock_pointer.known || c.pointer_x != e.a || c.pointer_y != e.b
@@ -234,60 +70,49 @@ fn note_press(mut c: Change, w: ui.Scene<Act>, e: ui.engine.HostEvent) {
     c.pointer_y = e.b
     if moved { track_dock(mut c, w, true) }
     if !c.pointer { return }
-    c.holding_stop = false
+    c.change.holding_stop = false
     if e.kind != ui.engine.EV_DOWN { return }
-    c.dock_pointer.blocked = c.now < c.dock_pointer.guard_until
-    if c.sheet != 0 { return }
+    c.dock_pointer.blocked = c.change.now < c.dock_pointer.guard_until
+    if c.change.sheet != 0 { return }
     let cap = capsule_id()
     let stop = policy_id(c).child("round").child("stop")
     for id in [cap.child("undo"), cap.child("stop"), stop] {
         let .Some(r) = w.rect_of(id) else { continue }
         if r.contains(e.a.to_f32() / 16.0, e.b.to_f32() / 16.0) {
-            c.holding_stop = true
-            c.last_frame = 0
+            c.change.holding_stop = true
+            c.change.last_frame = 0
         }
     }
 }
 
 /// Only the submitted frame can vouch for what a shortcut would release.
-fn presented_change(mut c: Change, w: ui.Scene<Act>) {
+fn presented_change(mut c: Window, w: ui.Scene<leech.Act>) {
     commit_dock(mut c, w)
     if c.dock_pointer.known { track_dock(mut c, w, false) }
     let cap = capsule_id()
     c.focus_pending = false
-    c.visible = !c.reveal_row && !c.reset_scroll && row_visible(c, w)
+    c.change.visible = !c.change.reveal_row && !c.change.reset_scroll && row_visible(c, w)
     // A palette can only use the selection shown before it opened.
-    if c.sheet == 1 { c.shown_menu = c.menu_version; return }
-    let go = cap.child("go${c.revision}")
-    c.shown_selection = if c.sheet == 0 && w.rect_of(go).is_some() { .Some(c.revision) } else { .None }
+    if c.change.sheet == 1 { c.change.shown_menu = c.change.menu_version; return }
+    let go = cap.child("go${c.change.revision}")
+    c.change.shown_selection = if c.change.sheet == 0 && w.rect_of(go).is_some() { .Some(c.change.revision) } else { .None }
 }
 
 const POLL_SIZE: u64 = 16
 
 /// AppKit can invoke the menu while earlier events still fill the host queue.
-fn quitting(c: Change, open: bool, count: u64) -> bool {
-    !open || (c.quitting && !working(c) && count < POLL_SIZE)
-}
-
-/// Close cancels every untouched move. A move already in flight may itself
-/// yield a restore when its answer arrives, so drain through that answer too.
-fn finish_window(mut c: Change, jobs: std.sync.Channel<ChangeJob>, done: std.sync.Channel<Reply>) -> u8 {
-    leave_window(mut c, false)
-    while working(c) {
-        if next_job(mut c) is .Some(job) && jobs.send(move job).is_err() { return 2 }
-        let reply = done.recv() catch { std.sync.ChannelClosed => return 2 }
-        receive_change(mut c, move reply)
-    }
-    0
+fn quitting(c: Window, open: bool, count: u64) -> bool {
+    !open || (c.change.quitting && !leech.working(c.change) && count < POLL_SIZE)
 }
 
 /// Resolve Latch directly in the bundle or source tree.
-fn portraits(mut c: Change, mut sh: ui.Window) needs { std.sys.Env, std.sys.Fs, Native, ui.WindowHost } {
+fn portraits(mut c: Window, mut sh: ui.Window) needs { std.sys.Env, std.sys.Fs, Native, ui.WindowHost } {
     for dir in [std.sys.Env.var("LEECH_ASSETS") ?? "", resources(), "assets/icons", "../assets/icons"] {
         if dir.is_empty() { continue }
-        c.a.mascot = load_one(mut sh, "$dir/mascot.png")
-        if c.a.mascot.is_none() { c.a.mascot = load_one(mut sh, "$dir/linux/leech-mascot-256.png") }
-        if c.a.mascot.is_none() { continue }
+        c.mascot = load_one(mut sh, "$dir/mascot.png")
+        if c.mascot.is_none() { c.mascot = load_one(mut sh, "$dir/linux/leech-mascot-256.png") }
+        if c.mascot.is_none() { continue }
+        if !std.os.macos() { load_icons(mut c, mut sh, dir) }
         c.resting = load_one(mut sh, "$dir/leech-rest.png")
         return
     }
@@ -295,7 +120,7 @@ fn portraits(mut c: Change, mut sh: ui.Window) needs { std.sys.Env, std.sys.Fs, 
 
 /// Match the native run loop: pending work still gets a retry and a running
 /// display link gets one final disarm. A quiet poll does not submit a frame.
-priv fn submit_change(mut sh: ui.Window, mut w: ui.Scene<Act>, kind: ui.engine.FrameKind,
+priv fn submit_change(mut sh: ui.Window, mut w: ui.Scene<leech.Act>, kind: ui.engine.FrameKind,
     moving: bool, starting: bool, mut linked: bool) -> u64 needs { ui.WindowHost } {
     let active = moving || w.wants_frame()
     if kind == .Idle && !starting && !sh.has_pending_submit() && !(linked && !active) { return 0 }
@@ -304,7 +129,7 @@ priv fn submit_change(mut sh: ui.Window, mut w: ui.Scene<Act>, kind: ui.engine.F
     else { sh.present(mut w, kind, active) }
 }
 
-fn change_window(o: Options, jobs: std.sync.Channel<ChangeJob>, done: std.sync.Channel<Reply>, mut held: Option<std.sys.Fs.Lock>)
+fn change_window(o: Options, jobs: std.sync.Sink<leech.ChangeJob>, done: std.sync.Channel<leech.Reply>, mut held: Option<std.sys.Fs.Lock>)
     -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui.WindowHost, Native, leech.Disk, leech.Reaper, std.tasks.Tasks } {
     let shooting = !o.shot.is_empty()
     let size = scene_size(o)
@@ -312,142 +137,136 @@ fn change_window(o: Options, jobs: std.sync.Channel<ChangeJob>, done: std.sync.C
     let sh = ui.Window.open(size.w, size.h, "Leech", ui.tokens.Theme.Dark, mode)
     if !sh.is_open() { return 2 }
     defer sh.close()
-    let c = Change { a: App.empty(false), width: size.w }
+    let c = Window { width: size.w }
     let asked = if o.look.is_empty() { (std.sys.Env.var("LEECH_THEME") ?? "").lower() } else { o.look.clone() }
-    follow_look(mut c.a, mut sh, asked)
-    c.a.reduced = o.reduce || wants_less_motion()
+    follow_look(mut c, mut sh, asked)
+    c.reduced = o.reduce || wants_less_motion()
     portraits(mut c, mut sh)
     if !shooting { add_about(); Native.install_quit() }
-    let s = Scanner { scan: .None, places: leech.Places { root: "", derived: "", xcode: false, stores: leech.Stores { home: "", cargo: "", gradle: "" }, caches: false, guards: leech.guards_of([]) }, home: std.sys.Env.var("HOME") ?? "", now: 0 }
-    let root = if !o.root.is_empty() { o.root.clone() } else if o.welcome { "" } else { remembered() }
-    if s.home.starts_with("/") {
-        c.home = s.home.clone()
-        c.log = "${s.home}/Library/Logs/leech/deletions.log"
-        let config = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
-        c.guard_file = if config.starts_with("/") { "$config/leech/protected" } else { "${s.home}/.config/leech/protected" }
-        let text: Option<str> = try std.sys.Fs.read_text(c.log)
-        if text is .Some(log) { c.old = earlier(log, s.home) }
-        else { c.log_error = std.sys.Fs.exists(c.log) ?? true }
-    }
-    if !root.is_empty() { change_scan(mut c, mut s, root) } else { c.a.welcome = true; c.a.starts = starting_places(s.home) }
-    let w = ui.Scene.open<Act>(512, size.w, size.h)
-    if c.a.reduced { w.prefer(.Reduced) }
+    let s = leech.Scanner.new(std.sys.Env.var("HOME") ?? "", leech.Reach { xcode: std.os.macos() })
+    let root = if !o.root.is_empty() { o.root.clone() } else if o.welcome { "" } else { leech.remembered() }
+    leech.open_change(mut c.change, mut s, root)
+    let w = ui.Scene.open<leech.Act>(512, size.w, size.h)
+    if c.reduced { w.prefer(.Reduced) }
     let events = std.buf.filled<ui.engine.HostEvent>(POLL_SIZE, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     let start = std.sys.Clock.now()
     let looked: f32 = 0.0
     let open = true
     let linked = false
     let staged = false
-    let state = if shooting { std.sys.Env.var("LEECH_CHANGE_STATE") ?? "" } else { "" }
+    let state = if shooting { std.sys.Env.var("LEECH_STATE") ?? "" } else { "" }
     while open {
-        c.now = std.sys.Clock.now()
+        c.change.now = std.sys.Clock.now()
         // Keep the pressed control under the pointer until its release.
-        if !c.holding_stop && done.try_recv() is .Ok(reply) { receive_change(mut c, move reply); w.invalidate() }
-        if c.check_trash_at == 0 || (!c.holding_stop && c.now >= c.check_trash_at) {
-            c.check_trash_at = c.now + 1000000000
-            if refresh_trash(mut c) { w.invalidate() }
+        if !c.change.holding_stop && done.try_recv() is .Ok(reply) { leech.receive_change(mut c.change, move reply); w.invalidate() }
+        if c.change.check_trash_at == 0 || (!c.change.holding_stop && c.change.now >= c.change.check_trash_at) {
+            c.change.check_trash_at = c.change.now + 1000000000
+            if leech.refresh_trash(mut c.change) { w.invalidate() }
         }
-        if !working(c) { unlock(std.mem.replace(mut held, .None)) }
-        c.a.t = ((c.now - start).to_f64() / 1.0e9).to_f32()
-        if c.width != w.vp().w || c.a.win_h != w.vp().h { w.invalidate() }
+        if !leech.working(c.change) { leech.unlock(std.mem.replace(mut held, .None)) }
+        c.t = ((c.change.now - start).to_f64() / 1.0e9).to_f32()
+        if c.width != w.vp().w || c.win_h != w.vp().h { w.invalidate() }
         c.width = w.vp().w
-        c.a.win_h = w.vp().h
-        if c.a.t - looked >= 1.0 {
-            looked = c.a.t
-            let light = c.a.tone.light
-            follow_look(mut c.a, mut sh, asked)
-            if c.a.tone.light != light { w.invalidate() }
+        c.win_h = w.vp().h
+        if c.t - looked >= 1.0 {
+            looked = c.t
+            let light = c.tone.light
+            follow_look(mut c, mut sh, asked)
+            if c.tone.light != light { w.invalidate() }
         }
-        if c.a.choosing {
+        if c.change.a.choosing {
             let (picked, path) = chosen()
-            c.a.choosing = !picked
+            c.change.a.choosing = !picked
             if picked && !path.is_empty() {
-                change_scan(mut c, mut s, path)
-                if c.a.scanning { remember(path) }
+                leech.scan_chosen(mut c.change, mut s, path)
                 w.invalidate()
             }
         }
-        if c.a.scanning {
-            scan_change_some(mut c, mut s, false)
-            if shooting && !c.a.scanning {
-                for i in 0..std.num.min(o.latched, c.a.folders.len()) { c.a.folders[i].latched = true }
-                if o.pick > 0 && o.pick <= c.a.folders.len() {
-                    let path = c.a.folders[o.pick - 1].finding.path.clone()
+        if c.change.a.scanning {
+            leech.scan_change_some(mut c.change, mut s, false)
+            if shooting && !c.change.a.scanning {
+                for i in 0..std.num.min(o.latched, c.change.a.folders.len()) { c.change.a.folders[i].latched = true }
+                if o.pick > 0 && o.pick <= c.change.a.folders.len() {
+                    let path = c.change.a.folders[o.pick - 1].finding.path.clone()
                     ui.dispatch_with(mut w, mut c, .Jump(move path), change_draw, change_on)
                 }
             }
             w.invalidate()
         }
-        if !s.places.root.is_empty() && (c.a.t - c.a.disk_at > 4.0 || c.a.disk_at < 0.0) {
-            let (_, _, free) = disk_of(s.places.root)
-            if free != c.a.disk_free_mb { c.a.disk_free_mb = free; w.invalidate() }
-            c.a.disk_at = c.a.t
+        if !s.places.root.is_empty() && (c.t - c.disk_at > 4.0 || c.change.a.check_disk) {
+            let free = disk_free_mb(s.places.root)
+            if free != c.change.a.disk_free_mb { c.change.a.disk_free_mb = free; w.invalidate() }
+            c.change.a.check_disk = false
+            c.disk_at = c.t
         }
-        if shooting && !c.a.scanning && !staged {
+        if shooting && !c.change.a.scanning && !staged {
             staged = true
+            if o.about && !std.os.macos() { c.change.sheet = 3; c.about_at = c.t }
             match state {
                 "history" => ui.dispatch_with(mut w, mut c, .Tab(1), change_draw, change_on),
                 "left" => ui.dispatch_with(mut w, mut c, .Tab(2), change_draw, change_on),
                 "palette" => ui.dispatch_with(mut w, mut c, .Commands, change_draw, change_on),
                 "shortcuts" => ui.dispatch_with(mut w, mut c, .Help, change_draw, change_on),
                 "nomatch" => ui.dispatch_with(mut w, mut c, .Search("flutter web"), change_draw, change_on),
-                "peek" => c.peek = true,
+                "peek" => c.change.peek = true,
                 _ => {},
             }
             if o.scroll > 0 {
-                c.reset_scroll = false
-                c.reveal_row = false
+                c.change.reset_scroll = false
+                c.change.reveal_row = false
                 let _ = w.eph.scroll_by(tree_id().child("rows"), o.scroll.to_f32(), 100000000.0, w.now_ns)
             }
         }
-        let moving = c.dock.advance(c.now, c.a.reduced || shooting)
+        let about_opening = c.change.sheet == 3 && !c.reduced && c.t - c.about_at < 0.25
+        if about_opening { w.invalidate() }
+        let moving = c.dock.advance(c.change.now, c.reduced || shooting)
         if moving { w.invalidate() }
-        if c.until > 0 && c.now >= c.until { c.notice = ""; c.until = 0; w.invalidate() }
+        if c.change.until > 0 && c.change.now >= c.change.until { c.change.notice = ""; c.change.until = 0; w.invalidate() }
         scroll_change(mut c, mut w)
         let kind = w.step_host_with(c, mut sh, change_draw)
         // Commit the first Undo frame in the window transaction. A missed
         // GPU submission must leave all eight seconds for the next frame.
-        let ticking = c.remaining > 0 && c.sheet == 0 && !c.holding_stop && !c.a.choosing
-        let starting = ticking && c.last_frame == 0
-        let animating = moving || c.a.scanning || (ticking && !c.a.reduced)
+        let ticking = c.change.remaining > 0 && c.change.sheet == 0 && !c.change.holding_stop && !c.change.a.choosing
+        let starting = ticking && c.change.last_frame == 0
+        let animating = about_opening || moving || c.change.a.scanning || (ticking && !c.reduced)
         let submitted = submit_change(mut sh, mut w, kind, animating, starting, mut linked)
         let presented = std.sys.Clock.now()
         if submitted > 0 { presented_change(mut c, w) }
         if starting {
             if submitted > 0 && undo_visible(w) {
-                advance_clock(mut c, presented)
+                leech.advance_clock(mut c.change, presented)
             } else { w.invalidate() }
         }
-        if shooting && !c.a.scanning && c.a.t > o.after {
+        if shooting && !c.change.a.scanning && c.t > o.after {
             if !sh.screenshot(o.shot) { return 3 }
             break
         }
         let into = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0u64, POLL_SIZE)
-        let busy = moving || c.dock.running || c.a.scanning || shooting || (working(c) && c.sheet == 0)
-        let n = sh.poll_window(if busy || c.quitting { 16 } else { 180 }, mut into, mut w, ui.OutlineText { advance: 8.0 })
+        let busy = about_opening || moving || c.dock.running || c.change.a.scanning || shooting || (leech.working(c.change) && c.change.sheet == 0)
+        let n = sh.poll_window(if busy || c.change.quitting { 16 } else { 180 }, mut into, mut w, ui.OutlineText { advance: 8.0 })
         // Consume the menu request once. Undo in this or a later poll
         // cancels Quit, including when AppKit filled the whole buffer.
-        if !shooting && Native.explicit_quit() == 1 { leave_window(mut c, true); w.invalidate() }
+        if !shooting && Native.explicit_quit() == 1 { leech.leave_window(mut c.change, true); w.invalidate() }
         for i in 0..n {
             let e = into[i]
             if e.kind == ui.engine.EV_QUIT || (e.kind == ui.engine.EV_KEY && e.a == 'w' && e.mods == 1) {
                 open = false
                 break
             }
-            c.now = std.sys.Clock.now()
-            note_mods(mut c.a, e)
+            c.change.now = std.sys.Clock.now()
+            note_mods(mut c.change.a, e)
             note_press(mut c, w, e)
             if e.kind == ui.engine.EV_KEY && e.a == 'q' && e.mods == 1 {
-                leave_window(mut c, true)
+                leech.leave_window(mut c.change, true)
                 w.invalidate()
                 continue
             }
             let typing = w.focused() == search_id() || w.focused() == palette_id()
             // Several presses can arrive in one poll before the next
             // frame has shown where the cursor landed.
-            if e.kind == ui.engine.EV_RESIZE { c.visible = false }
+            if e.kind == ui.engine.EV_RESIZE { c.change.visible = false }
             if e.kind == ui.engine.EV_KEY || e.kind == ui.engine.EV_TEXT {
-                c.visible = c.visible && !c.reveal_row && !c.reset_scroll && row_visible(c, w)
+                c.change.visible = c.change.visible && !c.change.reveal_row && !c.change.reset_scroll && row_visible(c, w)
             }
             if shortcut(c, e, typing) is .Some(m) {
                 ui.dispatch_with(mut w, mut c, move m, change_draw, change_on)
@@ -458,27 +277,27 @@ fn change_window(o: Options, jobs: std.sync.Channel<ChangeJob>, done: std.sync.C
                     open = sh.route_event_with(e, mut w, mut c, change_draw, change_on)
                 }
             }
-            if !shooting && !c.effects.is_empty() {
-                change_effects(mut c, mut s, sh, mut held)
+            if !shooting && !c.change.effects.is_empty() {
+                window_effects(mut c, mut s, sh, mut held)
                 w.invalidate()
             }
             if !open { break }
         }
         if shooting { continue }
         // Host Close, logout and shutdown always cancel waiting folders.
-        if quitting(c, open, n) { return finish_window(mut c, jobs, done) }
+        if quitting(c, open, n) { return leech.finish_window(mut c.change, false, jobs, done) }
         // Drain a full input buffer before authorising any work. After
         // expiry present Stop and poll once more before the first handoff.
-        if n == POLL_SIZE || c.holding_stop || c.sheet != 0 || c.a.choosing { continue }
-        if c.remaining > 0 && c.last_frame != 0 {
-            let before = c.remaining
+        if n == POLL_SIZE || c.change.holding_stop || c.change.sheet != 0 || c.change.a.choosing { continue }
+        if c.change.remaining > 0 && c.change.last_frame != 0 {
+            let before = c.change.remaining
             // Charge time only up to the instant *before* this poll. An
             // event arriving during dispatch gets a turn before expiry.
-            advance_clock(mut c, presented)
-            if !c.a.reduced || (before + 999999999) / 1000000000 != (c.remaining + 999999999) / 1000000000 { w.invalidate() }
-            if c.remaining == 0 { continue }
+            leech.advance_clock(mut c.change, presented)
+            if !c.reduced || (before + 999999999) / 1000000000 != (c.change.remaining + 999999999) / 1000000000 { w.invalidate() }
+            if c.change.remaining == 0 { continue }
         }
-        if next_job(mut c) is .Some(job) && jobs.send(move job).is_err() { return 2 }
+        if leech.next_job(mut c.change) is .Some(job) && jobs.send(move job).is_err() { return 2 }
     }
     0
 }

@@ -1,5 +1,4 @@
-// What Leech asks of the system on Linux. There is no Touch ID or Finder here: confirming
-// is a hold, and the Trash is the freedesktop.org one, which leech writes itself.
+// What Leech asks of the system on Linux.
 #include <errno.h>
 #include <spawn.h>
 #include <sys/wait.h>
@@ -37,27 +36,33 @@ int64_t leech_gui_resources(uint8_t *out, size_t cap) {
     return (int64_t)(base + more);
 }
 
-int32_t leech_gui_auth_begin(const uint8_t *reason, size_t len) { (void)reason; (void)len; return 0; }
-int32_t leech_gui_auth_poll(void) { return 0; }
-void leech_gui_auth_cancel(void) {}
-int32_t leech_gui_open_trash(void) { return 0; }
-int32_t leech_gui_reveal(const uint8_t *path, size_t len) { (void)path; (void)len; return 0; }
 int32_t leech_gui_reduce_motion(void) { return 0; }
 // No menu bar: the window draws About Leech itself.
 void leech_gui_add_about(void) {}
-void leech_gui_rest(int32_t resting) { (void)resting; }
 
-// The project's page, through xdg-open, which a shell leaves running on its own: the shell
-// returns at once and is waited for here, so nothing is left to collect, and the picker's
-// own waiting is untouched. The command line is fixed here.
-void leech_gui_open_site(void) {
-    char *const argv[] = { "sh", "-c", "xdg-open https://github.com/mineiro/leech >/dev/null 2>&1 &", NULL };
+// Give the desktop a folder or the project's URL as a single argument.
+static int desktop_open(char *path) {
+    char *const argv[] = { "sh", "-c", "xdg-open \"$1\" >/dev/null 2>&1 &", "sh", path, NULL };
     pid_t pid;
-    if (posix_spawn(&pid, "/bin/sh", NULL, NULL, argv, environ) == 0) {
-        int status;
-        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-    }
+    if (posix_spawn(&pid, "/bin/sh", NULL, NULL, argv, environ)) return 0;
+    int status;
+    while (waitpid(pid, &status, 0) < 0) if (errno != EINTR) return 0;
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
+
+void leech_gui_open_site(void) { desktop_open("https://github.com/mineiro/leech"); }
+
+int32_t leech_gui_reveal(const uint8_t *path, size_t len) {
+    char dir[4096];
+    if (!len || len >= sizeof dir || path[0] != '/' || memchr(path, 0, len)) return 0;
+    memcpy(dir, path, len);
+    dir[len] = 0;
+    char *slash = strrchr(dir, '/');
+    if (slash == dir) slash++;
+    *slash = 0;
+    return desktop_open(dir);
+}
+
 // The folder picker: the desktop's own, through zenity (GNOME and most others) or kdialog
 // (KDE), whichever is installed. Their command lines are fixed here; nothing from the
 // person or the disk goes into them.
@@ -147,26 +152,13 @@ int32_t leech_gui_dark(void) {
     return -1;
 }
 
-// The disk `path` is on, by statvfs: no name here (the window says "Disk"), and its size and
-// the space a normal user may still write, in megabytes.
-static int leech_statvfs(const uint8_t *path, size_t len, struct statvfs *st) {
+// The space a normal user may still write, in megabytes.
+int64_t leech_gui_disk_free_mb(const uint8_t *path, size_t len) {
+    struct statvfs st;
     char buf[4096];
     if (len >= sizeof buf) return -1;
     memcpy(buf, path, len);
     buf[len] = 0;
-    return statvfs(buf, st);
-}
-
-int64_t leech_gui_disk_name(const uint8_t *path, size_t len, uint8_t *out, size_t cap) { (void)path; (void)len; (void)out; (void)cap; return -1; }
-
-int64_t leech_gui_disk_total_mb(const uint8_t *path, size_t len) {
-    struct statvfs st;
-    if (leech_statvfs(path, len, &st) != 0) return -1;
-    return (int64_t)((unsigned long long)st.f_blocks * st.f_frsize / 1000000ULL);
-}
-
-int64_t leech_gui_disk_free_mb(const uint8_t *path, size_t len) {
-    struct statvfs st;
-    if (leech_statvfs(path, len, &st) != 0) return -1;
+    if (statvfs(buf, &st) != 0) return -1;
     return (int64_t)((unsigned long long)st.f_bavail * st.f_frsize / 1000000ULL);
 }

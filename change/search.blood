@@ -1,0 +1,69 @@
+namespace leech
+
+/// Parse once per query, before walking the scan. Months and years follow
+/// the engine's age labels. Bare numbers after a sign await their unit.
+pub struct SearchWord {
+    text: str = "", negative: bool = false, age: bool = false,
+    greater: bool = false, threshold: u64 = 0, invalid: bool = false,
+}
+
+priv fn comparison(bare: str, negative: bool) -> Option<SearchWord> {
+    let n = 0u64
+    let scale = 1u64
+    let decimal = false
+    let digits = 0u64
+    let at = 1u64
+    let bad = SearchWord { invalid: true }
+    while at < bare.len() {
+        let c = bare.byte(at).to_u64()
+        if c == 46 && !decimal { decimal = true; at += 1; continue }
+        if c < 48 || c > 57 { break }
+        if n > (std.u64.MAX - 9) / 10 || (decimal && scale >= 1000000000) { return .Some(bad) }
+        n = n * 10 + (c - 48)
+        if decimal { scale *= 10 }
+        digits += 1
+        at += 1
+    }
+    let unit = bare[at..bare.len()]
+    let factor: u64 = match unit {
+        "" | "m" | "g" => return .None,
+        "d" => 1, "w" => 7, "mo" => 30, "y" => 365,
+        "mb" => 1000000, "gb" => 1000000000, _ => return .Some(bad),
+    }
+    let age = factor < 1000000
+    if digits == 0 || factor % scale != 0 || n > std.u64.MAX / (factor / scale) { return .Some(bad) }
+    .Some(SearchWord { negative, age, greater: bare.starts_with(">"), threshold: n * (factor / scale) })
+}
+
+pub fn search_words(query: str) -> Vec<SearchWord> {
+    let out: Vec<SearchWord> = []
+    for word in query.trim().lower().split(" ") {
+        let negative = word.starts_with("!")
+        let bare = if negative { word[1..word.len()].clone() } else { word.clone() }
+        if bare.is_empty() { continue }
+        if bare.starts_with(">") || bare.starts_with("<") {
+            if comparison(bare, negative) is .Some(term) { out.push(term) }
+        } else { out.push(SearchWord { text: bare, negative }) }
+    }
+    out
+}
+
+pub fn matches_words(f: Folder, words: [SearchWord]) -> bool {
+    let text = ""
+    for word in words {
+        if word.invalid { return false }
+        if word.text.is_empty() {
+            if f.finding.blind || (if word.age { f.finding.built <= 0 } else { f.finding.bytes == 0 }) { return false }
+            let value = if word.age { f.days } else { f.finding.bytes }
+            let matches = if word.greater { value > word.threshold } else { value < word.threshold }
+            if matches == word.negative { return false }
+            continue
+        }
+        if text.is_empty() {
+            let risk = if f.finding.risk == Risk.Safe { "safe" } else { "review" }
+            text = "${f.path} ${f.restore} ${f.evidence} $risk ${if f.latched { "latched ticked" } else { "" }}".lower()
+        }
+        if text.contains(word.text) == word.negative { return false }
+    }
+    true
+}

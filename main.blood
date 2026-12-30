@@ -125,13 +125,17 @@ pub fn find_places(root: str, reach: Reach) -> Places needs { std.sys.Env, Disk,
         cabal: cabal_stores(home),
         stack: store_path("STACK_ROOT", home, ".stack"),
     }
-    let config = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
-    if !config.starts_with("/") { config = if home.is_empty() { "" } else { "$home/.config" } }
-    let guards = read_guards(if config.is_empty() { "" } else { "$config/leech/protected" }, home)?
+    let guards = read_guards(protected_file(home), home)?
     for path in guards.missing {
         std.sys.Stdio.eprintln("leech: protected, but not there: ${printable(path)}")
     }
     Places { root: full, derived, xcode: reach.xcode, stores, caches: reach.caches, guards, trash: trash_of(home), log: log_of(home) }
+}
+
+fn protected_file(home: str) -> str needs { std.sys.Env } {
+    let config = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
+    if !config.starts_with("/") { config = if home.is_empty() { "" } else { "$home/.config" } }
+    if config.is_empty() { "" } else { "$config/leech/protected" }
 }
 
 /// Where deleted folders go: the Mac's own Trash, or the freedesktop.org one on Linux.

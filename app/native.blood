@@ -1,62 +1,43 @@
-/// What the system does for the window: Touch ID, the Finder, the disk's free space, and
-/// finding the pictures.
-/// On Linux there is no Touch ID or Finder, and these say so.
+/// What the window asks of the system.
 namespace gui
 
-/// Thread-safe: posts to the main queue without touching AppKit on the worker.
-shareable extern service ChangeWake {
+shareable extern service WindowWake {
     priv fn wake_change() = "leech_gui_wake_change";
+}
+
+layer WakeWindow: leech.ChangeWake needs { WindowWake } {
+    fn wake_change() { WindowWake.wake_change() }
 }
 
 pub extern service Native {
     priv fn install_quit() = "leech_gui_install_quit";
     priv fn explicit_quit() -> i32 = "leech_gui_explicit_quit";
     priv fn resources(mut out: [u8]) -> i64 = "leech_gui_resources";
-    priv fn auth_begin(reason: [u8]) -> i32 = "leech_gui_auth_begin";
-    priv fn auth_poll() -> i32 = "leech_gui_auth_poll";
-    priv fn auth_cancel() = "leech_gui_auth_cancel";
-    priv fn open_trash() -> i32 = "leech_gui_open_trash";
     priv fn reveal(path: [u8]) -> i32 = "leech_gui_reveal";
     priv fn reduce_motion() -> i32 = "leech_gui_reduce_motion";
     priv fn dark() -> i32 = "leech_gui_dark";
     priv fn choose_begin() -> i32 = "leech_gui_choose_begin";
     priv fn choose_poll(mut out: [u8]) -> i64 = "leech_gui_choose_poll";
-    priv fn can_choose() -> i32 = "leech_gui_can_choose";
     priv fn add_about() = "leech_gui_add_about";
-    priv fn rest(resting: i32) = "leech_gui_rest";
     priv fn open_site() = "leech_gui_open_site";
-    priv fn disk_name(path: [u8], mut out: [u8]) -> i64 = "leech_gui_disk_name";
-    priv fn disk_total_mb(path: [u8]) -> i64 = "leech_gui_disk_total_mb";
     priv fn disk_free_mb(path: [u8]) -> i64 = "leech_gui_disk_free_mb";
 }
 
-/// The disk `path` is on: its name ("Disk" where the system has none to give), and its
-/// size and free space in MB, both 0 when it can't be read.
-pub fn disk_of(path: str) -> (str, u64, u64) needs { Native } {
-    let p = std.bytes.of_str(path)
-    let buf: Vec<u8> = Vec.filled(512, 0u8)
-    let n = Native.disk_name(p.view_of(), mut buf.items.slice_mut(0, 512))
-    let name = text_of(buf, n)
-    let total = Native.disk_total_mb(p.view_of())
-    let free = Native.disk_free_mb(p.view_of())
-    (if name.is_empty() { "Disk" } else { name }, if total > 0 { total.to_u64() } else { 0 }, if free > 0 { free.to_u64() } else { 0 })
+pub fn disk_free_mb(path: str) -> u64 needs { Native } {
+    let free = Native.disk_free_mb(std.bytes.of_str(path).view_of())
+    if free > 0 { free.to_u64() } else { 0 }
 }
 
 /// Where the app keeps its pictures: in Leech.app, in `share/leech` beside the program on
-/// Linux, or else the repository's `app/assets` when run from a checkout.
+/// Linux, or else the repository's `assets/icons` when run from a checkout.
 pub fn resources() -> str needs { Native } {
     let buf: Vec<u8> = Vec.filled(4096, 0u8)
     let n = Native.resources(mut buf.items.slice_mut(0, 4096))
     text_of(buf, n)
 }
 
-/// Whether the system has a folder picker: always on a Mac; on Linux, zenity or kdialog.
-pub fn can_choose() -> bool needs { Native } { Native.can_choose() == 1 }
-
 /// Puts About Leech at the top of the app menu, where the system has one.
 pub fn add_about() needs { Native } { Native.add_about() }
-
-pub fn rest_dock(resting: bool) needs { Native } { Native.rest(if resting { 1 } else { 0 }) }
 
 /// Opens the project's page in the browser.
 pub fn open_site() needs { Native } { Native.open_site() }
@@ -76,22 +57,6 @@ fn text_of(buf: Vec<u8>, n: i64) -> str {
     if n <= 0 { return "" }
     std.text.from_utf8_slice(buf.view_of()[0..n.to_u64()]) ?? ""
 }
-
-/// What came of asking for Touch ID.
-@derive(Copy, Eq)
-pub enum Auth { Idle, Waiting, Allowed, Refused }
-
-/// Asks for Touch ID, or the password, with `reason` finishing "Leech is trying to …".
-/// False if this computer can't ask.
-pub fn ask_owner(reason: str) -> bool needs { Native } { Native.auth_begin(std.bytes.of_str(reason).view_of()) == 1 }
-
-pub fn owner_answer() -> Auth needs { Native } {
-    match Native.auth_poll() { 1 => Auth.Waiting, 2 => Auth.Allowed, 3 => Auth.Refused, _ => Auth.Idle }
-}
-
-pub fn stop_asking() needs { Native } { Native.auth_cancel() }
-
-pub fn open_trash() -> bool needs { Native } { Native.open_trash() == 1 }
 
 pub fn reveal(path: str) -> bool needs { Native } { Native.reveal(std.bytes.of_str(path).view_of()) == 1 }
 

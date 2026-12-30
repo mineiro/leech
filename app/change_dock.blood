@@ -11,17 +11,17 @@ const DOCK_BUTTON: f32 = 38.0
 
 /// Whether the dock itself is the clock. With something new ticked, the
 /// number is the new choice, so the time left stays with its own Undo.
-fn dock_clock(c: Change, p: Pair) -> bool { c.remaining > 0 && !p.pick }
+fn dock_clock(c: Window, p: leech.Pair) -> bool { c.change.remaining > 0 && !p.pick }
 
 /// How much of the eight seconds is left. Reduce Motion takes whole seconds.
-fn dock_left(c: Change) -> f32 {
-    let left = if c.a.reduced { (c.remaining + 999999999) / 1000000000 * 1000000000 } else { c.remaining }
-    std.f32.min(1.0, left.to_f32() / GRACE.to_f32())
+fn dock_left(c: Window) -> f32 {
+    let left = if c.reduced { (c.change.remaining + 999999999) / 1000000000 * 1000000000 } else { c.change.remaining }
+    std.f32.min(1.0, left.to_f32() / leech.GRACE.to_f32())
 }
 
 /// `kept` is a button that was already there and only moves: a new one waits
 /// until the edge has passed it.
-priv fn dock_button(mut v: ui.View<Act>, layer_kind: DockLayer, key: str, title: str, hint: str, fill: u32, width: f32, inset: f32, clock: bool, kept: bool, move act: Act) {
+priv fn dock_button(mut v: ui.View<leech.Act>, layer_kind: DockLayer, key: str, title: str, hint: str, fill: u32, width: f32, inset: f32, clock: bool, kept: bool, move act: leech.Act) {
     let opacity = if kept { 1.0 } else { layer_kind.reveal(8.0 + inset) }
     if opacity == 0.0 {
         v.spacer(key, .Fixed(width), .Fixed(DOCK_BUTTON))
@@ -47,77 +47,6 @@ priv fn dock_button(mut v: ui.View<Act>, layer_kind: DockLayer, key: str, title:
     }
 }
 
-fn receipt_size(s: Totals) -> str {
-    if s.gone > 0 { amount(s.freed) } else if s.trash > 0 { amount(s.trash_bytes) } else { "" }
-}
-
-fn result_words(s: Totals) -> (str, str) {
-    if s.moving > 0 { return ("Moving ${s.moving} to the Trash", "") }
-    if s.putting > 0 { return ("Putting back ${s.putting}", "") }
-    if s.aside > 0 { return ("Moved aside", "See History for the location") }
-    if s.unknown > 0 { return ("Location unknown", "Check the original location") }
-    if s.missing > 0 && s.gone + s.trash + s.partial == 0 { return ("No longer in the Trash", "Put back is unavailable") }
-    let word = if s.trash > 0 && s.partial + s.gone == 0 { "${plural(s.trash, "folder", "folders")} in the Trash" } else { past_title(s) }
-    let parts: Vec<str> = []
-    if s.partial > 0 { parts.push("See History for remaining files") }
-    if s.trash > 0 { parts.push("${amount(s.trash_bytes)} moved to Trash") }
-    if s.left > 0 { parts.push("${s.left} left alone") }
-    (word, std.text.join(parts, " · "))
-}
-
-/// The one amount the dock is about: what you chose, what is waiting, what has
-/// come free, or what is free now. Anything unusual is said in words alone.
-fn dock_number(c: Change, s: Totals, p: Pair) -> str {
-    if p.pick { return amount(if p.delete > 0 { p.permanent } else { p.recoverable }) }
-    if p.delete > 0 { return if c.remaining > 0 { amount(p.permanent) } else if s.freed == 0 { "0 GB" } else { amount(s.freed) } }
-    if p.trash > 0 { return amount(p.recoverable) }
-    if c.quitting { return "" }
-    if c.a.scanning { return if c.a.folders.is_empty() { "0 GB" } else { amount(measured(c.a)) } }
-    if showing(c).is_some() { return if plain_receipt(s) { receipt_size(s) } else { "" } }
-    size_text(c.a.disk_free_mb)
-}
-
-fn plain_receipt(s: Totals) -> bool {
-    s.gone + s.trash > 0 && s.moving + s.putting + s.aside + s.unknown + s.partial + s.interrupted == 0
-}
-
-/// What happens to the number, and what goes with it.
-fn dock_words(c: Change, s: Totals, p: Pair) -> (str, str) {
-    if p.pick {
-        let count = plural(p.delete + p.trash, "folder", "folders")
-        if p.delete == 0 { return ("to the Trash", count) }
-        return ("for good", if p.trash > 0 { "${amount(p.recoverable)} to the Trash" } else { count })
-    }
-    if p.delete + p.trash > 0 {
-        let ash = if p.trash == 0 { "" }
-            else if s.moving > 0 { "${s.trash} of ${p.trash} in the Trash" }
-            else { "${amount(p.recoverable)} in the Trash" }
-        if p.delete == 0 { return (if c.quitting { "Moving to the Trash, then quitting" } else { "to the Trash" }, ash) }
-        if c.remaining > 0 {
-            return (if c.quitting { "Deleting ${s.wait}, then quitting" } else { "waiting to delete" },
-                if ash.is_empty() { plural(p.delete, "folder", "folders") } else { ash })
-        }
-        // The number and its first line are already the receipt's, so the end
-        // of a clean-up changes nothing you were reading.
-        let step = "Deleting ${s.gone + 1} of ${s.gone + s.wait}"
-        return ("free again", if c.quitting { "$step, then quitting" } else { step })
-    }
-    if c.quitting { return ("Finishing, then quitting", result_words(s).0) }
-    if c.a.scanning { return (if c.a.scan_at.is_empty() { "Scanning" } else { c.a.scan_at.clone() }, "${plural(c.a.folders.len(), "folder", "folders")} so far") }
-    if showing(c).is_some() {
-        if s.partial > 0 && s.trash > 0 && s.aside + s.unknown + s.putting == 0 {
-            return ("Partly deleted · ${amount(s.trash_bytes)} in the Trash", "See History for remaining files")
-        }
-        if !plain_receipt(s) { return result_words(s) }
-        let parts: Vec<str> = []
-        if s.gone > 0 && s.trash > 0 { parts.push(if single_pane(c) { "${amount(s.trash_bytes)} more in the Trash" } else { "${amount(s.trash_bytes)} more when you empty the Trash" }) }
-        else { parts.push(plural(s.gone + s.trash, "folder", "folders")) }
-        if s.left > 0 { parts.push("${s.left} left alone") }
-        return (if s.gone > 0 { "free again" } else { "in the Trash" }, std.text.join(parts, " · "))
-    }
-    ("free", "")
-}
-
 /// "23.1 GB" as its number and its unit.
 fn parted(size: str) -> (str, str) {
     let at = std.text.rfind(size, " ") catch { std.NotFound { .. } => return (size.clone(), "") }
@@ -131,24 +60,7 @@ fn widest(size: str) -> str {
     out
 }
 
-/// Read the project, not every file in its build tree. Scan progress and
-/// cancellation keep running at full speed between label samples.
-fn scan_label(mut c: Change, path: str) {
-    if c.now < c.scan_label_at || path.is_empty() { return }
-    let root = c.a.root_shown
-    let prefix = if root == "/" { "/" } else { "$root/" }
-    let name = if path.starts_with(prefix) && path.len() > prefix.len() {
-        let start = prefix.len()
-        let end = path.find_from("/", start) ?? path.len()
-        path[start..end].clone()
-    } else { path.clone() }
-    if !name.is_empty() && name != c.a.scan_at {
-        c.a.scan_at = leech.escaped(name)
-        c.scan_label_at = c.now + 225000000
-    }
-}
-
-fn fit_text(mut v: ui.View<Act>, text: str, f: ui.Font, width: f32) -> str {
+fn fit_text(mut v: ui.View<leech.Act>, text: str, f: ui.Font, width: f32) -> str {
     if v.measure_text(text, f) <= width { return text.clone() }
     let lo = 0u64
     let hi = text.len()
@@ -161,7 +73,7 @@ fn fit_text(mut v: ui.View<Act>, text: str, f: ui.Font, width: f32) -> str {
     "${text[0..end]}…"
 }
 
-fn button_width(mut v: ui.View<Act>, title: str, hint: str, inset: f32) -> f32 {
+fn button_width(mut v: ui.View<leech.Act>, title: str, hint: str, inset: f32) -> f32 {
     if title.is_empty() { return 0.0 }
     let key: f32 = if hint.is_empty() { 0.0 } else { v.measure_text(hint, font(12.0, ui.FACE_TABULAR_MONO)) + 8.0 }
     std.f32.ceil(v.measure_text(title, font(13.0, ui.FACE_TABULAR_MONO)) + key + inset * 2.0)
@@ -179,7 +91,7 @@ struct DockFace {
 
 fn DockFace.inks(f: DockFace) -> (u32, u32) { if f.clock { (0xffffff, 0xf3d3d2) } else { (0xf5efea, TEXT2) } }
 
-fn DockFace.size(f: DockFace, mut v: ui.View<Act>, opacity: f32) {
+fn DockFace.size(f: DockFace, mut v: ui.View<leech.Act>, opacity: f32) {
     let (ink, sub) = f.inks()
     v.row("size", ui.Box { w: .Fixed(f.number), h: .Fixed(34.0), gap: 4.0, justify: .End, align: .Baseline, pad: ui.Insets { right: 12.0 }, style: v.style(ui.Style { opacity }) }) { mut v =>
         label(mut v, "n", f.n, ink, f.big, 2)
@@ -187,7 +99,7 @@ fn DockFace.size(f: DockFace, mut v: ui.View<Act>, opacity: f32) {
     }
 }
 
-fn DockFace.text(f: DockFace, mut v: ui.View<Act>, opacity: f32) {
+fn DockFace.text(f: DockFace, mut v: ui.View<leech.Act>, opacity: f32) {
     let (ink, sub) = f.inks()
     v.col("text", ui.Box { w: .Fixed(f.copy_w), gap: 2.0, style: v.style(ui.Style { opacity }) }) { mut v =>
         label(mut v, "what", f.first, ink, 13.0, 2)
@@ -195,52 +107,52 @@ fn DockFace.text(f: DockFace, mut v: ui.View<Act>, opacity: f32) {
     }
 }
 
-fn DockFace.first_button(f: DockFace, c: Change, mut v: ui.View<Act>, kind: DockLayer, kept: bool) {
-    if c.remaining > 0 { dock_button(mut v, kind, "undo", f.left, f.timer, CREAM, f.left_w, f.inset, f.clock, kept, .Undo) }
+fn DockFace.first_button(f: DockFace, c: Window, mut v: ui.View<leech.Act>, kind: DockLayer, kept: bool) {
+    if c.change.remaining > 0 { dock_button(mut v, kind, "undo", f.left, f.timer, CREAM, f.left_w, f.inset, f.clock, kept, .Undo) }
     else if f.active { dock_button(mut v, kind, "stop", f.left, "", DOCK_CONTROL, f.left_w, f.inset, f.clock, kept, .StopDeleting) }
 }
 
-fn DockFace.see_button(f: DockFace, mut v: ui.View<Act>, kind: DockLayer, kept: bool) {
+fn DockFace.see_button(f: DockFace, mut v: ui.View<leech.Act>, kind: DockLayer, kept: bool) {
     if f.see { dock_button(mut v, kind, "see", f.peek, "", DOCK_CONTROL, f.peek_w, f.inset, f.clock, kept, .Peek) }
 }
 
-fn DockFace.last_button(f: DockFace, c: Change, mut v: ui.View<Act>, kind: DockLayer, kept: bool) {
+fn DockFace.last_button(f: DockFace, c: Window, mut v: ui.View<leech.Act>, kind: DockLayer, kept: bool) {
     if f.right.is_empty() { return }
-    if c.a.scanning { dock_button(mut v, kind, "scan", f.right, "", DOCK_CONTROL, f.right_w, f.inset, f.clock, kept, .Stop) }
-    else if f.pick { dock_button(mut v, kind, "go${c.revision}", f.right, f.hint, if f.red { DOCK_RED } else { DOCK_ASH }, f.right_w, f.inset, f.clock, kept, .Release(c.revision)) }
+    if c.change.a.scanning { dock_button(mut v, kind, "scan", f.right, "", DOCK_CONTROL, f.right_w, f.inset, f.clock, kept, .Stop) }
+    else if f.pick { dock_button(mut v, kind, "go${c.change.revision}", f.right, f.hint, if f.red { DOCK_RED } else { DOCK_ASH }, f.right_w, f.inset, f.clock, kept, .Release(c.change.revision)) }
     else if f.receipt is .Some(j) { dock_button(mut v, kind, "put", f.right, "", DOCK_CONTROL, f.right_w, f.inset, f.clock, kept, .Put(j, .None)) }
 }
 
 /// A new choice has the dock, so the round before keeps its time under Undo.
-fn DockFace.late(f: DockFace, c: Change, mut v: ui.View<Act>) {
+fn DockFace.late(f: DockFace, c: Window, mut v: ui.View<leech.Act>) {
     v.col("late", ui.Box { w: .Fixed(f.left_w), h: .Fixed(DOCK_HEIGHT), justify: .End, pad: ui.Insets { left: 9.0, bottom: 3.5 } }) { mut v =>
         v.decorative()
         v.rect("line", ui.Box { w: .Fixed((f.left_w - 18.0) * dock_left(c)), h: .Fixed(2.0), style: v.style(ui.Style { bg: .Some(rgb(0xe4354c)), radius: 1.0 }) })
     }
 }
 
-fn change_dock(c: Change, mut v: ui.View<Act>) {
-    let receipt = showing(c)
-    let s = if receipt is .Some(j) { totals(c.history[j]) } else { Totals {} }
-    let p = dock_pair(c, s)
-    let (what, more) = dock_words(c, s, p)
-    let size = dock_number(c, s, p)
+fn change_dock(c: Window, mut v: ui.View<leech.Act>) {
+    let receipt = leech.showing(c.change)
+    let s = if receipt is .Some(j) { leech.totals(c.change.history[j]) } else { leech.Totals {} }
+    let p = leech.dock_pair(c.change, s)
+    let (what, more) = leech.dock_words(c.change, s, p, single_pane(c))
+    let size = leech.dock_number(c.change, s, p)
     let clock = dock_clock(c, p)
     let narrow = single_pane(c)
-    let active = c.remaining > 0 || can_stop(c)
-    let see = narrow && (p.pick || receipt.is_some()) && !c.a.scanning && c.pane == 0
-    let tight = active && (c.a.scanning || (p.pick && c.width <= 1080.0))
+    let active = c.change.remaining > 0 || leech.can_stop(c.change)
+    let see = narrow && (p.pick || receipt.is_some()) && !c.change.a.scanning && c.change.pane == 0
+    let tight = active && (c.change.a.scanning || (p.pick && c.width <= 1080.0))
     let gap: f32 = if tight { 8.0 } else if narrow { 10.0 } else { 14.0 }
     let inset: f32 = if tight { 9.0 } else if narrow { 11.0 } else { 15.0 }
-    let left = if c.remaining > 0 { "Undo" } else if active { "Stop" } else { "" }
-    let seconds = (c.remaining + 999999999) / 1000000000
-    let timer = if c.remaining == 0 { "" } else if tight || narrow { "$seconds s" } else { "⌘Z · $seconds s" }
-    let peek = if !see { "" } else if c.peek { "Back" } else { "See it" }
-    let right = if c.quitting { "" }
-        else if c.a.scanning { if c.same_root { "Stop, keep the last scan" } else { "Stop here" } }
-        else if p.pick { change_verb(p.delete, p.trash) }
+    let left = if c.change.remaining > 0 { "Undo" } else if active { "Stop" } else { "" }
+    let seconds = (c.change.remaining + 999999999) / 1000000000
+    let timer = if c.change.remaining == 0 { "" } else if tight || narrow { "$seconds s" } else { keys("⌘Z · $seconds s") }
+    let peek = if !see { "" } else if c.change.peek { "Back" } else { "See it" }
+    let right = if c.change.quitting { "" }
+        else if c.change.a.scanning { if c.change.same_root { "Stop, keep the last scan" } else { "Stop here" } }
+        else if p.pick { leech.change_verb(p.delete, p.trash) }
         else if s.wait == 0 && s.trash > 0 { "Put back ${s.trash}" } else { "" }
-    let hint = if p.pick && !narrow && !tight { "⌘⌫" } else { "" }
+    let hint = if p.pick && !narrow && !tight { keys("⌘⌫") } else { "" }
     // Measure the controls first. The number is never cut: it gets smaller
     // before its words get shorter.
     let pad = ui.Insets { top: 8.0, bottom: 8.0, left: if active { 8.0 } else { 18.0 }, right: if see || !right.is_empty() { 8.0 } else { 20.0 } }
@@ -249,20 +161,20 @@ fn change_dock(c: Change, mut v: ui.View<Act>) {
     let right_w = button_width(mut v, right, hint, inset)
     let fixed = pad.left + pad.right
     for w in [left_w, peek_w, right_w] { if w > 0.0 { fixed += w + gap } }
-    let limit = if c.a.scanning { std.f32.min(if active { 560.0 } else if c.same_root { 508.0 } else { 440.0 }, dock_limit(c)) } else { dock_limit(c) }
+    let limit = if c.change.a.scanning { std.f32.min(if active { 560.0 } else if c.change.same_root { 508.0 } else { 440.0 }, dock_limit(c)) } else { dock_limit(c) }
     let room = limit - fixed
     let title = font(13.0, 2)
     let small = font(12.0, ui.FACE_TABULAR_MONO)
     let copy = std.f32.max(v.measure_text(what, title), v.measure_text(more, small))
     // The Trash fills in the first moments of the countdown. Undo stays put.
-    if c.remaining > 0 && !p.pick && p.trash > 0 {
-        for text in ["${p.trash} of ${p.trash} in the Trash", "${amount(p.recoverable)} in the Trash"] { copy = std.f32.max(copy, v.measure_text(text, small)) }
+    if c.change.remaining > 0 && !p.pick && p.trash > 0 {
+        for text in ["${p.trash} of ${p.trash} in the Trash", "${leech.amount(p.recoverable)} in the Trash"] { copy = std.f32.max(copy, v.measure_text(text, small)) }
     }
     copy = std.f32.ceil(copy) + 1.0
     // The dock is as wide as its number. Only one that keeps running up by
     // itself has room for any digits, so its words don't shiver.
     let (n, unit) = parted(size)
-    let runs = !p.pick && (c.a.scanning || (p.delete > 0 && c.remaining == 0))
+    let runs = !p.pick && (c.change.a.scanning || (p.delete > 0 && c.change.remaining == 0))
     let digits = if runs { widest(n) } else { n.clone() }
     let big: f32 = 27.0
     let number = 0.0f32
@@ -274,7 +186,7 @@ fn change_dock(c: Change, mut v: ui.View<Act>) {
         }
         number += 12.0
     }
-    let width = dock_target(c, if c.a.scanning { limit } else { fixed + number + copy })
+    let width = dock_target(c, if c.change.a.scanning { limit } else { fixed + number + copy })
     let words_w = width - fixed
     let copy_w = words_w - number
     let copy_x = pad.left + (if active { left_w + gap } else { 0.0 })
@@ -282,13 +194,13 @@ fn change_dock(c: Change, mut v: ui.View<Act>) {
     let half = width / 2.0
     let end = half - pad.right
     let spots = [
-        Spot { kind: if c.remaining > 0 { 1 } else if active { 2 } else { 0 }, x: pad.left - half },
+        Spot { kind: if c.change.remaining > 0 { 1 } else if active { 2 } else { 0 }, x: pad.left - half },
         Spot { kind: if size.is_empty() { 0 } else { 1 }, x: copy_x - half },
         Spot { kind: 1, x: copy_x + number - half },
         Spot { kind: if see { 1 } else { 0 }, x: if right.is_empty() { end } else { end - right_w - gap } },
-        Spot { kind: if right.is_empty() { 0 } else if c.a.scanning { 3 } else if p.pick { 1 } else { 2 }, x: end },
+        Spot { kind: if right.is_empty() { 0 } else if c.change.a.scanning { 3 } else if p.pick { 1 } else { 2 }, x: end },
     ]
-    let away = !c.a.reduced && c.dock.away(width, spots)
+    let away = !c.reduced && c.dock.away(width, spots)
     let first = fit_text(mut v, what, title, copy_w)
     let second = fit_text(mut v, more, small, copy_w)
     let told = if size.is_empty() { "$what. $more" } else if more.is_empty() { "$size $what" } else { "$size $what. $more" }
@@ -296,7 +208,7 @@ fn change_dock(c: Change, mut v: ui.View<Act>) {
         n, unit, first, second, left, timer, peek, right, hint, big, number, copy_w, left_w, peek_w, right_w, inset, clock, see, active,
         pick: p.pick, red: p.delete > 0, receipt,
     }
-    let late = c.remaining > 0 && !clock
+    let late = c.change.remaining > 0 && !clock
     floating_dock(c, mut v, width, if clock { dock_left(c) } else { 0.0 }, away) { mut v, kind =>
         if kind is .Ink(_) {
             let fresh = kind.reveal(copy_inset)

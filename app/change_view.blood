@@ -8,8 +8,8 @@ struct Paint {
     del: u32, minus: u32, add: u32, plus: u32, keep: u32,
 }
 
-fn paint(c: Change) -> Paint {
-    if c.a.tone.light {
+fn paint(c: Window) -> Paint {
+    if c.tone.light {
         return Paint {
             deep: 0xf1ece8, paper: 0xffffff, card: 0xfaf7f5, edge: 0xe2dad4, hair: 0xe9e3de, hover: 0xf3eeea,
             text: 0x1f1a17, sub: 0x62574f, mute: 0x6f6359, field: 0xffffff, button: 0xffffff, over: 0xf5f0ec,
@@ -27,23 +27,54 @@ fn paint(c: Change) -> Paint {
 
 fn rgb(color: u32) -> ui.Color { ui.Color.from_rgb(color, 1.0) }
 
-fn label(mut v: ui.View<Act>, key: str, text: str, color: u32, size: f32, face: u8) {
+fn label(mut v: ui.View<leech.Act>, key: str, text: str, color: u32, size: f32, face: u8) {
     v.text(key, text, v.style(ui.Style { color: .Some(rgb(color)), font: font(size, face) }))
 }
 
-fn icon(mut v: ui.View<Act>, key: str, name: str, size: f32, color: u32) {
-    v.system_symbol_styled(key, name, size + 2.0, size, 1, ui.IconTint.StyleInk, v.style(ui.Style { color: .Some(rgb(color)) }))
+fn icon(mut v: ui.View<leech.Act>, key: str, name: str, size: f32, color: u32) {
+    let box = size + 2.0
+    // The Linux symbol table has only a question mark or a dot for these.
+    if !std.os.macos() && (name == "magnifyingglass" || name == "clock" || name == "lock" || name == "capsule.lefthalf.filled") {
+        v.canvas(key, ui.Size { w: box, h: box }) { mut g, _ =>
+            let m = box / 2.0
+            let pen = stroke(rgb(color), std.f32.max(1.3, size / 12.0))
+            let pi = std.f32.PI
+            if name == "magnifyingglass" {
+                let r = size * 0.32
+                let a = m - r * 0.25
+                g.arc(at(a, a), r, 0.0, 2.0 * pi, pen)
+                g.line(at(a + r * 0.7, a + r * 0.7), at(a + r * 1.6, a + r * 1.6), pen)
+            } else if name == "clock" {
+                g.arc(at(m, m), size * 0.44, 0.0, 2.0 * pi, pen)
+                g.line(at(m, m), at(m, m - size * 0.26), pen)
+                g.line(at(m, m), at(m + size * 0.2, m + size * 0.1), pen)
+            } else if name == "lock" {
+                g.arc(at(m, m - 2.0), 3.5, pi, 2.0 * pi, pen)
+                block(mut g, m - 5.0, m - 2.0, 10.0, 8.0, rgb(color))
+            } else {
+                let r = size * 0.23
+                disc(mut g, m - r, m, r, rgb(color), 16)
+                block(mut g, m - r, m - r, r, 2.0 * r, rgb(color))
+                g.arc(at(m + r, m), r, -pi / 2.0, pi / 2.0, pen)
+                for y in [m - r, m + r] { g.line(at(m - r, y), at(m + r, y), pen) }
+                g.arc(at(m - r, m), r, pi / 2.0, pi * 1.5, pen)
+            }
+        }
+        return
+    }
+    let symbol = if !std.os.macos() && name == "hand.raised" { "exclamationmark.triangle" } else { name }
+    v.system_symbol_styled(key, symbol, box, size, 1, ui.IconTint.StyleInk, v.style(ui.Style { color: .Some(rgb(color)) }))
 }
 
-fn edge(mut v: ui.View<Act>, key: str, color: u32) {
+fn edge(mut v: ui.View<leech.Act>, key: str, color: u32) {
     v.rect(key, ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(rgb(color)) }) })
 }
 
-fn framed(mut v: ui.View<Act>, fill: u32, line: u32, r: f32) -> ui.StyleId {
+fn framed(mut v: ui.View<leech.Act>, fill: u32, line: u32, r: f32) -> ui.StyleId {
     v.style(ui.Style { bg: .Some(rgb(fill)), border: .Some(rgb(line)), border_w: 1.0, radius: r })
 }
 
-fn small(mut v: ui.View<Act>, p: Paint, key: str, title: str, move act: Act) {
+fn small(mut v: ui.View<leech.Act>, p: Paint, key: str, title: str, move act: leech.Act) {
     let style = v.style(ui.Style { bg: .Some(rgb(p.button)), hover_bg: .Some(rgb(p.over)), border: .Some(rgb(p.edge)), border_w: 1.0, radius: 6.0 })
     v.row(key, ui.Box { w: .Hug, h: .Fixed(24.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style }) { mut v =>
         v.on_click(move act)
@@ -52,7 +83,7 @@ fn small(mut v: ui.View<Act>, p: Paint, key: str, title: str, move act: Act) {
     }
 }
 
-fn tool(mut v: ui.View<Act>, p: Paint, key: str, name: str, help: str, move act: Act) {
+fn tool(mut v: ui.View<leech.Act>, p: Paint, key: str, name: str, help: str, move act: leech.Act) {
     let style = v.style(ui.Style { hover_bg: .Some(rgb(p.over)), radius: 5.0 })
     v.col(key, ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center, style }) { mut v =>
         v.on_click(move act)
@@ -61,16 +92,16 @@ fn tool(mut v: ui.View<Act>, p: Paint, key: str, name: str, help: str, move act:
     }
 }
 
-priv fn square(mut v: ui.View<Act>, p: Paint, solid: bool, on: bool) {
+priv fn square(mut v: ui.View<leech.Act>, p: Paint, solid: bool, on: bool) {
     let color = rgb(if !on { p.mute } else if solid { p.red } else { p.sub })
     let style = v.style(ui.Style { bg: if solid { .Some(color) } else { .None }, border_w: if solid { 0.0 } else { 1.25 }, border: .Some(color), radius: 1.5 })
     v.rect("sq", ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style })
 }
 
-fn tick(mut v: ui.View<Act>, p: Paint, n: u64, total: u64, title: str, move act: Act) {
+fn tick(mut v: ui.View<leech.Act>, p: Paint, n: u64, total: u64, title: str, move act: leech.Act) {
     v.col("tick", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center }) { mut v =>
         v.on_click(move act)
-        v.describe_click_label(if total == 0 { ONE_AT_A_TIME } else if n == total { "Untick $title" } else { "Tick $title" })
+        v.describe_click_label(if total == 0 { leech.ONE_AT_A_TIME } else if n == total { "Untick $title" } else { "Tick $title" })
         let s = framed(mut v, if n == 0 { p.field } else { p.red }, if n == 0 { p.box } else { p.red }, 3.5)
         v.col("box", ui.Box { w: .Fixed(14.0), h: .Fixed(14.0), align: .Center, justify: .Center, style: s }) { mut v =>
             if n > 0 { icon(mut v, "i", if n == total { "checkmark" } else { "minus" }, 9.0, 0xffffff) }
@@ -78,34 +109,32 @@ fn tick(mut v: ui.View<Act>, p: Paint, n: u64, total: u64, title: str, move act:
     }
 }
 
-fn pane_name(k: u64) -> str { match k { 0 => "Clean up", 1 => "History", 2 => "Left alone", _ => "Commands" } }
-
-fn side_action(c: Change, mut v: ui.View<Act>, k: u64, name: str, end: str) {
+fn side_action(c: Window, mut v: ui.View<leech.Act>, k: u64, name: str, end: str) {
     let p = paint(c)
-    let active = c.pane == k
+    let active = c.change.pane == k
     let style = v.style(ui.Style { radius: 7.0, bg: .Some(rgb(if active { p.nav } else { p.deep })), hover_bg: .Some(rgb(if active { p.nav } else { p.hover })) })
     v.row_ix(k, ui.Box { h: .Fixed(34.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style }) { mut v =>
-        v.on_click(if k == 3 { Act.Commands } else { Act.Tab(k) })
+        v.on_click(if k == 3 { leech.Act.Commands } else { leech.Act.Tab(k) })
         icon(mut v, "i", name, 14.0, if active { p.link } else { p.sub })
-        label(mut v, "n", pane_name(k), if active { p.text } else { p.sub }, 13.0, 1)
+        label(mut v, "n", leech.pane_name(k), if active { p.text } else { p.sub }, 13.0, 1)
         v.spacer("g", .Fill, .Fixed(1.0))
         label(mut v, "e", end, p.mute, 12.0, 0)
     }
 }
 
-fn side_change(c: Change, mut v: ui.View<Act>) {
+fn side_change(c: Window, mut v: ui.View<leech.Act>) {
     let p = paint(c)
     v.col("side", ui.Box { w: .Fixed(196.0), h: .Fill, gap: 2.0, pad: ui.Insets { top: 46.0, left: 8.0, right: 8.0, bottom: 12.0 } }) { mut v =>
         side_action(c, mut v, 0, "capsule.lefthalf.filled", "")
-        side_action(c, mut v, 1, "clock", if working(c) { "working…" } else if !c.history.is_empty() { receipt_size(totals(c.history[c.history.len() - 1])) } else { "" })
-        side_action(c, mut v, 2, "lock", if c.a.welcome { "" } else { "${c.a.left_out}" })
+        side_action(c, mut v, 1, "clock", if leech.working(c.change) { "working…" } else if !c.change.history.is_empty() { leech.receipt_size(leech.totals(c.change.history[c.change.history.len() - 1])) } else { "" })
+        side_action(c, mut v, 2, "lock", if c.change.a.welcome { "" } else { "${c.change.a.left_out}" })
         v.spacer("push", .Fill, .Fill)
-        side_action(c, mut v, 3, "terminal", "⌘K")
+        side_action(c, mut v, 3, "terminal", keys("⌘K"))
         v.spacer("gap", .Fill, .Fixed(4.0))
         edge(mut v, "hair", p.hair)
         v.row("foot", ui.Box { gap: 10.0, align: .Center, pad: ui.Insets { top: 10.0, left: 10.0 } }) { mut v =>
-            let asleep = c.pane == 0 && !working(c) && c.a.latched() == 0 && c.receipt is .Some(j) && clean_receipt(totals(c.history[j]))
-            let portrait = if asleep && !c.resting.is_none() { c.resting } else { c.a.mascot }
+            let asleep = c.change.pane == 0 && !leech.working(c.change) && c.change.a.latched() == 0 && c.change.receipt is .Some(j) && leech.clean_receipt(leech.totals(c.change.history[j]))
+            let portrait = if asleep && !c.resting.is_none() { c.resting } else { c.mascot }
             if !portrait.is_none() { v.image("latch", ui.Size { w: 38.0, h: 38.0 }, portrait) }
             v.col("app", ui.Box { gap: 2.0 }) { mut v =>
                 label(mut v, "t", "Leech", p.sub, 12.0, 2)
@@ -115,60 +144,47 @@ fn side_change(c: Change, mut v: ui.View<Act>) {
     }
 }
 
-fn change_head(c: Change, mut v: ui.View<Act>) {
+fn change_head(c: Window, mut v: ui.View<leech.Act>) {
     let p = paint(c)
     let narrow = single_pane(c)
     v.row("title", ui.Box { h: .Fixed(51.0), gap: 10.0, align: .Center, pad: ui.Insets { left: if narrow { 82.0 } else { 20.0 }, right: 16.0 } }) { mut v =>
         if narrow { tool(mut v, p, "cmd", "terminal", "Commands", .Commands) }
-        label(mut v, "t", pane_name(c.pane), p.text, 17.0, 2)
-        if c.pane == 0 && !c.a.welcome && !c.a.root_shown.is_empty() {
+        label(mut v, "t", leech.pane_name(c.change.pane), p.text, 17.0, 2)
+        if c.change.pane == 0 && !c.change.a.welcome && !c.change.a.root_shown.is_empty() {
             v.row("where", ui.Box { w: .Hug, h: .Fixed(24.0), gap: 5.0, align: .Center, pad: ui.Insets.xy(7.0, 0.0), style: v.style(ui.Style { radius: 6.0, hover_bg: .Some(rgb(p.hover)) }) }) { mut v =>
                 v.on_click(.Choose)
-                label(mut v, "r", place(c.a), p.sub, 12.0, 4)
+                label(mut v, "r", leech.place_name(c.change.a), p.sub, 12.0, 4)
                 icon(mut v, "i", "chevron.down", 9.0, p.sub)
             }
             v.spacer("g", .Fill, .Fixed(1.0))
-            if !c.a.scanning { small(mut v, p, "again", "Rescan", .Again) }
+            if !c.change.a.scanning { small(mut v, p, "again", "Rescan", .Again) }
         }
     }
     edge(mut v, "header", p.hair)
 }
 
-/// A group is checked as soon as pressing it again would clear ticks.
-/// Keep the skipped count visible alongside the actual selection.
-@derive(Copy)
-struct TickCount { taken: u64 = 0, look: u64 = 0, refused: u64 = 0 }
-
-fn TickCount.include(mut count: TickCount, f: Folder) {
-    if !f.refusal.is_empty() { count.refused += 1 }
-    else if f.latched { count.taken += 1 }
-    else if category(f) == 3 { count.look += 1 }
-}
-
-fn refused_mark(mut v: ui.View<Act>, p: Paint) {
+fn refused_mark(mut v: ui.View<leech.Act>, p: Paint) {
     v.col("refusal", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center }) { mut v =>
         icon(mut v, "i", "exclamationmark.triangle", 13.0, p.amber)
     }
 }
 
-fn needs_look(n: u64) -> str { if n == 1 { "1 needs a look" } else { "$n need a look" } }
-
-fn controls(c: Change, mut v: ui.View<Act>) {
+fn controls(c: Window, mut v: ui.View<leech.Act>) {
     let p = paint(c)
     v.col("tools", ui.Box { pad: ui.Insets { top: 12.0, left: 12.0, right: 12.0 } }) { mut v =>
         v.row("search", ui.Box { h: .Fixed(30.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(9.0, 0.0), style: framed(mut v, p.field, p.edge, 8.0) }) { mut v =>
             icon(mut v, "i", "magnifyingglass", 12.0, p.mute)
             let field = v.style(ui.Style { color: .Some(rgb(p.text)), font: font(13.0, 0), bg: .Some(ui.Color.clear()) })
-            v.field("q", "Search folders", c.a.search, ui.FieldSpec { h: .Fixed(24.0), style: field }, { move s => Act.Search(s) })
+            v.field("q", "Search folders", c.change.a.search, ui.FieldSpec { h: .Fixed(24.0), style: field }, { move s => leech.Act.Search(s) })
         }
         v.row("rail", ui.Box { gap: if c.width <= 1000.0 { 12.0 } else { 14.0 }, pad: ui.Insets { top: 6.0, left: 4.0 } }) { mut v =>
             for (k, title) in [(0u64, "All"), (1u64, "Rebuilds"), (2u64, "Downloads"), (3u64, "Needs a look")] {
-                let active = c.a.filter == k
+                let active = c.change.a.filter == k
                 v.col_ix(k, ui.Box { w: .Hug }) { mut v =>
                     v.on_click(.Filter(k))
                     v.row("name", ui.Box { w: .Hug, h: .Fixed(26.0), gap: 4.0, align: .Center }) { mut v =>
                         label(mut v, "n", title, if active { p.text } else { p.sub }, 12.5, 1)
-                        if c.width > 1240.0 || single_pane(c) { label(mut v, "count", "${c.counts[k] + c.refused[k]}", p.mute, 12.0, 0) }
+                        if c.width > 1240.0 || single_pane(c) { label(mut v, "count", "${c.change.counts[k] + c.change.refused[k]}", p.mute, 12.0, 0) }
                     }
                     v.rect("bar", ui.Box { h: .Fixed(2.0), style: v.style(ui.Style { bg: .Some(rgb(if active { p.link } else { p.paper })) }) })
                 }
@@ -176,139 +192,139 @@ fn controls(c: Change, mut v: ui.View<Act>) {
         }
         edge(mut v, "rule", p.hair)
     }
-    let available = c.counts[c.a.filter]
-    let count = TickCount {}
-    for r in c.rows { if !r.head { count.include(c.a.folders[r.i]) } }
+    let available = c.change.counts[c.change.a.filter]
+    let count = leech.TickCount {}
+    for r in c.change.rows { if !r.head { count.include(c.change.a.folders[r.i]) } }
     let taken = count.taken
     let look = count.look
-    v.row("all${c.revision}", ui.Box { h: .Fixed(34.0), gap: 9.0, align: .Center, pad: ui.Insets { left: 14.0, right: 16.0 } }) { mut v =>
-        if available > 0 && !c.a.scanning { tick(mut v, p, taken, available - look, "shown folders", .All) }
-        let n = plural(available + count.refused, "folder", "folders")
-        let summary = if taken > 0 { "$taken of $n" } else if count.refused > 0 { "$n · ${count.refused} left alone" } else if available == 0 { n } else { "$n · ${amount(c.sizes[0])}" }
+    v.row("all${c.change.revision}", ui.Box { h: .Fixed(34.0), gap: 9.0, align: .Center, pad: ui.Insets { left: 14.0, right: 16.0 } }) { mut v =>
+        if available > 0 && !c.change.a.scanning { tick(mut v, p, taken, available - look, "shown folders", .All) }
+        let n = leech.plural(available + count.refused, "folder", "folders")
+        let summary = if taken > 0 { "$taken of $n" } else if count.refused > 0 { "$n · ${count.refused} left alone" } else if available == 0 { n } else { "$n · ${leech.amount(c.change.sizes[0])}" }
         label(mut v, "n", summary, p.mute, 12.0, 0)
         v.spacer("g", .Fill, .Fixed(1.0))
-        if !c.a.scanning {
-            if look > 0 && look + taken == available && c.a.filter != 3 {
-                label(mut v, "look", needs_look(look), p.sub, 12.0, 0)
+        if !c.change.a.scanning {
+            if look > 0 && look + taken == available && c.change.a.filter != 3 {
+                label(mut v, "look", leech.needs_look(look), p.sub, 12.0, 0)
                 v.on_click(.Filter(3))
             } else {
-                label(mut v, "sort", if c.a.sort == 0 { "Largest first" } else { "Oldest first" }, p.sub, 12.0, 0)
+                label(mut v, "sort", if c.change.a.sort == 0 { "Largest first" } else { "Oldest first" }, p.sub, 12.0, 0)
                 v.on_click(.Sort)
             }
         }
     }
 }
 
-fn tree_row(c: Change, mut v: ui.View<Act>, k: u64) {
+fn tree_row(c: Window, mut v: ui.View<leech.Act>, k: u64) {
     let p = paint(c)
-    let r = c.rows[k]
-    let active = c.cursor == k + 1
+    let r = c.change.rows[k]
+    let active = c.change.cursor == k + 1
     let s = v.style(ui.Style { radius: 6.0, bg: .Some(rgb(if active { p.row } else { p.paper })), hover_bg: .Some(rgb(if active { p.row } else { p.hover })) })
-    let key = row_key(c, k)
+    let key = leech.row_key(c.change, k)
     v.row(key, ui.Box { h: .Fixed(if r.head { 32.0 } else { 46.0 }), style: s, align: .Center, gap: 7.0, pad: ui.Insets { left: if r.kid { 24.0 } else { 6.0 }, right: 10.0 } }) { mut v =>
         v.on_click(.Inspect(key.clone()))
-        if c.a.scanning { v.spacer("box", .Fixed(24.0), .Fixed(1.0)) }
+        if c.change.a.scanning { v.spacer("box", .Fixed(24.0), .Fixed(1.0)) }
         if r.head {
-            let pr = c.groups[r.i]
+            let pr = c.change.groups[r.i]
             let total = pr.folders.len()
-            let count = TickCount {}
-            for i in pr.folders { count.include(c.a.folders[i]) }
+            let count = leech.TickCount {}
+            for i in pr.folders { count.include(c.change.a.folders[i]) }
             let available = total - count.refused
-            if !c.a.scanning {
+            if !c.change.a.scanning {
                 if available == 0 { refused_mark(mut v, p) }
                 else { tick(mut v, p, count.taken, available - count.look, pr.name, .Tick(key.clone())) }
             }
             let skipped = count.taken > 0 && count.taken < total && count.taken + count.look == available
             let limit: u64 = if skipped && list_width(c) < 350.0 { 14 } else { 23 }
-            label(mut v, "n", clip_left(leech.escaped(pr.name), limit), p.text, 13.0, 2)
+            label(mut v, "n", leech.clip_left(leech.escaped(pr.name), limit), p.text, 13.0, 2)
             label(mut v, "c", if skipped { "${count.taken} of $total" } else { "$total" }, p.mute, 12.0, 0)
             v.spacer("g", .Fill, .Fixed(1.0))
-            if skipped && count.look > 0 { label(mut v, "look", needs_look(count.look), p.amber, 12.0, 0) }
+            if skipped && count.look > 0 { label(mut v, "look", leech.needs_look(count.look), p.amber, 12.0, 0) }
             else if count.refused > 0 { label(mut v, "left", "${count.refused} left alone", p.amber, 12.0, 0) }
-            else { label(mut v, "size", amount(pr.bytes), p.sub, 13.0, 0) }
+            else { label(mut v, "size", leech.amount(pr.bytes), p.sub, 13.0, 0) }
             return
         }
-        let f = c.a.folders[r.i]
+        let f = c.change.a.folders[r.i]
         let refused = !f.refusal.is_empty()
-        let state = if refused { RESCAN_FIRST } else if f.latched { "ticked" } else { "not ticked" }
-        v.describe_click_label("${leech.escaped(f.path)}, ${size_text(f.mb)}, $state, ${brief(f)}, ${f.age}")
-        if !c.a.scanning {
+        let state = if refused { leech.RESCAN_FIRST } else if f.latched { "ticked" } else { "not ticked" }
+        v.describe_click_label("${leech.escaped(f.path)}, ${leech.size_text(f.mb)}, $state, ${leech.brief(f)}, ${f.age}")
+        if !c.change.a.scanning {
             if refused { refused_mark(mut v, p) }
             else { tick(mut v, p, if f.latched { 1 } else { 0 }, 1, f.path, .Tick(key.clone())) }
         }
         let dots = c.width > 1000.0 && !refused
         let room = list_width(c) - (if r.kid { 137.0 } else { 119.0 }) - (if dots { 58.0 } else { 0.0 })
         v.col("what", ui.Box { gap: 2.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-            label(mut v, "n", clip_left(short_name(f, r.kid), (room / 7.0).to_u64()), p.text, 13.0, 1)
+            label(mut v, "n", leech.clip_left(leech.short_name(f, r.kid), (room / 7.0).to_u64()), p.text, 13.0, 1)
             v.row("reason", ui.Box { gap: 6.0, align: .Center }) { mut v =>
-                if !refused { square(mut v, p, frees_now(f), f.latched) }
-                label(mut v, "t", clip(brief(f), (room / 5.6).to_u64()), if refused || category(f) == 3 { p.amber } else { p.sub }, 12.0, 0)
+                if !refused { square(mut v, p, leech.frees_now(f), f.latched) }
+                label(mut v, "t", leech.clip(leech.brief(f), (room / 5.6).to_u64()), if refused || leech.category(f) == 3 { p.amber } else { p.sub }, 12.0, 0)
             }
         }
         v.col("right", ui.Box { w: .Hug, gap: 2.0, align: .End }) { mut v =>
             v.row("size", ui.Box { w: .Hug, gap: 9.0, align: .Center }) { mut v =>
                 if dots {
-                    let n = std.f32.max(1.0, std.f32.round(10.0 * f.finding.bytes.to_f32() / c.top.to_f32())).to_u64()
+                    let n = std.f32.max(1.0, std.f32.round(10.0 * f.finding.bytes.to_f32() / c.change.top.to_f32())).to_u64()
                     let color = rgb(if f.latched { p.red } else { p.mute })
                     v.canvas_static("dots", ui.Size { w: 49.0, h: 4.0 }) { mut g =>
                         for j in 0..10u64 { disc(mut g, 2.0 + j.to_f32() * 5.0, 2.0, 1.75, if j < n { color } else { color.with_alpha(0.18) }, 8) }
                     }
                 }
-                label(mut v, "s", size_text(f.mb), p.text, 13.0, 0)
+                label(mut v, "s", leech.size_text(f.mb), p.text, 13.0, 0)
             }
             label(mut v, "a", f.age, p.sub, 12.0, 0)
         }
     }
-    if !r.head && c.a.picked == r.i + 1 { detail(c, mut v, r.i) }
+    if !r.head && c.change.a.picked == r.i + 1 { detail(c, mut v, r.i) }
 }
 
-fn detail(c: Change, mut v: ui.View<Act>, i: u64) {
+fn detail(c: Window, mut v: ui.View<leech.Act>, i: u64) {
     let p = paint(c)
-    let f = c.a.folders[i]
+    let f = c.change.a.folders[i]
     // This column is short. Keep the reason visible in full; the diff
     // explains the consequences of removing a folder that may hold work.
-    let warn = short_warning(f)
+    let warn = leech.short_warning(f)
     v.col("detail:${f.finding.path}", ui.Box { h: .Fixed(146.0), pad: ui.Insets { left: 30.0, right: 6.0 } }) { mut v =>
         for (name, value) in [("Where", leech.escaped(f.path)), ("Found by", f.evidence.clone()), ("Changed", if f.days == 0 { "today" } else { "${f.age} ago" }), (if warn.is_empty() { "Comes back" } else { "Look first" }, if warn.is_empty() { f.restore.clone() } else { warn.clone() })] {
             v.row(name, ui.Box { h: .Fixed(23.0), align: .Center }) { mut v =>
                 v.col("l", ui.Box { w: .Fixed(84.0) }) { mut v => label(mut v, "n", name, p.sub, 12.0, 0) }
                 let mono = name == "Where"
                 let cap = ((list_width(c) - 144.0) / (if mono { 7.4 } else { 6.0 })).to_u64()
-                label(mut v, "v", if mono { clip_left(value, cap) } else { clip(value, cap) }, if name == "Look first" { p.amber } else { p.text }, 12.0, if mono { 4 } else { 0 })
+                label(mut v, "v", if mono { leech.clip_left(value, cap) } else { leech.clip(value, cap) }, if name == "Look first" { p.amber } else { p.text }, 12.0, if mono { 4 } else { 0 })
             }
             edge(mut v, "$name-rule", p.hair)
         }
         v.row("actions", ui.Box { pad: ui.Insets { top: 8.0 }, gap: 6.0 }) { mut v =>
-            small(mut v, p, "show", "Show in Finder", .Reveal(f.finding.path.clone()))
+            small(mut v, p, "show", if std.os.macos() { "Show in Finder" } else { "Show in folder" }, .Reveal(f.finding.path.clone()))
             small(mut v, p, "shield", "Never offer this", .Protect(f.finding.path.clone()))
         }
     }
 }
 
-fn offers(c: Change, mut v: ui.View<Act>) {
+fn offers(c: Window, mut v: ui.View<leech.Act>) {
     let p = paint(c)
     v.col("offers", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets { left: 24.0, right: 24.0, bottom: DOCK_CLEAR } }) { mut v =>
-        if !c.a.scanning && c.counts[c.a.filter] == 0 {
-            label(mut v, "again", RESCAN_FIRST, p.sub, 13.0, 0)
+        if !c.change.a.scanning && c.change.counts[c.change.a.filter] == 0 {
+            label(mut v, "again", leech.RESCAN_FIRST, p.sub, 13.0, 0)
             return
         }
         v.col("card", ui.Box { max_w: 472.0, style: framed(mut v, p.card, p.edge, 10.0), pad: ui.Insets.all(1.0) }) { mut v =>
             let first = true
-            for (g, title, sub) in [(1u64, "This Mac rebuilds these", "Deleted for good"), (2u64, "These download again", "Moved to the Trash"), (3u64, "Needs a look", "May hold work, or be in use")] {
-                let n = c.counts[g]
-                if !c.a.scanning && (n == 0 || (c.a.filter != 0 && c.a.filter != g)) { continue }
+            for (g, title, sub) in [(1u64, if std.os.macos() { "This Mac rebuilds these" } else { "This computer rebuilds these" }, "Deleted for good"), (2u64, "These download again", "Moved to the Trash"), (3u64, "Needs a look", "May hold work, or be in use")] {
+                let n = c.change.counts[g]
+                if !c.change.a.scanning && (n == 0 || (c.change.a.filter != 0 && c.change.a.filter != g)) { continue }
                 if !first { edge(mut v, "e$g", p.hair) }
                 first = false
-                v.row("offer:$g:${c.revision}", ui.Box { h: .Fixed(63.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { radius: 8.0, hover_bg: .Some(rgb(p.hover)) }) }) { mut v =>
-                    if !c.a.scanning { v.on_click(.Offer(g)) }
+                v.row("offer:$g:${c.change.revision}", ui.Box { h: .Fixed(63.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { radius: 8.0, hover_bg: .Some(rgb(p.hover)) }) }) { mut v =>
+                    if !c.change.a.scanning { v.on_click(.Offer(g)) }
                     v.col("k", ui.Box { w: .Fixed(30.0) }) { mut v => label(mut v, "n", "[$g]", p.mute, 12.0, 4) }
                     v.col("why", ui.Box { gap: 2.0 }) { mut v =>
                         label(mut v, "t", title, p.text, 13.0, 2)
                         label(mut v, "s", sub, p.sub, 12.0, 0)
                     }
                     v.col("r", ui.Box { w: .Hug, align: .End, gap: 2.0 }) { mut v =>
-                        label(mut v, "size", if n == 0 { "0" } else { amount(c.sizes[g]) }, p.text, 13.0, 0)
-                        if !c.a.scanning { label(mut v, "act", if g == 3 { "Show $n" } else { "Add $n" }, p.link, 12.0, 1) }
+                        label(mut v, "size", if n == 0 { "0" } else { leech.amount(c.change.sizes[g]) }, p.text, 13.0, 0)
+                        if !c.change.a.scanning { label(mut v, "act", if g == 3 { "Show $n" } else { "Add $n" }, p.link, 12.0, 1) }
                     }
                 }
             }
@@ -316,30 +332,30 @@ fn offers(c: Change, mut v: ui.View<Act>) {
     }
 }
 
-fn tree(c: Change, mut v: ui.View<Act>) {
+fn tree(c: Window, mut v: ui.View<leech.Act>) {
     let p = paint(c)
     v.col("tree", ui.Box { w: .Fixed(list_width(c) - 1.0), h: .Fill }) { mut v =>
         controls(c, mut v)
         v.scroll("rows", ui.Box { h: .Fill, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
-            if c.a.folders.is_empty() && !c.a.scanning {
+            if c.change.a.folders.is_empty() && !c.change.a.scanning {
                 v.col("none", ui.Box { pad: ui.Insets.all(16.0) }) { mut v => label(mut v, "done", "No more folders in this scan", p.sub, 13.0, 0) }
-            } else if c.rows.is_empty() && !c.a.scanning {
+            } else if c.change.rows.is_empty() && !c.change.a.scanning {
                 v.col("empty", ui.Box { h: .Fixed(230.0), gap: 14.0, align: .Center, justify: .Center }) { mut v =>
-                    label(mut v, "none", if c.a.search.is_empty() { "Nothing of this kind" } else { "Nothing matches “${clip(c.a.search, 18)}”" }, p.sub, 13.0, 0)
-                    small(mut v, p, "clear", if c.a.search.is_empty() { "Show all" } else { "Clear the search" }, .ClearSearch)
+                    label(mut v, "none", if c.change.a.search.is_empty() { "Nothing of this kind" } else { "Nothing matches “${leech.clip(c.change.a.search, 18)}”" }, p.sub, 13.0, 0)
+                    small(mut v, p, "clear", if c.change.a.search.is_empty() { "Show all" } else { "Clear the search" }, .ClearSearch)
                 }
             }
             // Keep the scroll extent stable with two blank pieces. Buffer a
             // viewport either side for trackpad movement between declarations.
-            if !c.rows.is_empty() {
-                let last = c.rows[c.rows.len() - 1]
+            if !c.change.rows.is_empty() {
+                let last = c.change.rows[c.change.rows.len() - 1]
                 let end = last.y + last.h
                 let y = std.f32.min(c.list_y, end)
                 let bottom = 0.0f32
-                for k in 0..c.rows.len() {
-                    let r = c.rows[k]
-                    if r.y + r.h < y - c.a.win_h { continue }
-                    if r.y > y + c.a.win_h * 2.0 { break }
+                for k in 0..c.change.rows.len() {
+                    let r = c.change.rows[k]
+                    if r.y + r.h < y - c.win_h { continue }
+                    if r.y > y + c.win_h * 2.0 { break }
                     if bottom == 0.0 && r.y > 0.0 { v.spacer("before", .Fill, .Fixed(r.y)) }
                     tree_row(c, mut v, k)
                     bottom = r.y + r.h
@@ -352,21 +368,21 @@ fn tree(c: Change, mut v: ui.View<Act>) {
     if !single_pane(c) { v.rect("sep", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(p.hair)) }) }) }
 }
 
-fn change_draw(c: Change, mut v: ui.View<Act>) {
-    // The loop copies the viewport into Change for keyboard geometry too.
+fn change_draw(c: Window, mut v: ui.View<leech.Act>) {
+    // The loop copies the viewport into Window for keyboard geometry too.
     // On live resize rebuild the split and dock together; relaying out the
     // previous declaration alone would retain the old fixed control widths.
     let _ = v.width()
     v.stack("window", ui.Box { h: .Fill }) { mut v =>
         change_frame(c, mut v)
-        if c.sheet != 0 {
+        if c.change.sheet != 0 {
             v.decorative()
-            cover(c, mut v)
+            if c.change.sheet == 3 { about(c, mut v) } else { cover(c, mut v) }
         }
     }
 }
 
-fn change_frame(c: Change, mut v: ui.View<Act>) {
+fn change_frame(c: Window, mut v: ui.View<leech.Act>) {
     let p = paint(c)
     let narrow = single_pane(c)
     let panel = v.style(ui.Style { bg: .Some(rgb(p.paper)), border: .Some(rgb(p.edge)), border_w: 1.0, radius: 12.0, clip_children: true })
@@ -374,33 +390,33 @@ fn change_frame(c: Change, mut v: ui.View<Act>) {
         if !narrow { side_change(c, mut v) }
         v.col("in", ui.Box { h: .Fill, pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
             v.stack("body", ui.Box { h: .Fill, style: panel }) { mut v =>
-                let blank = !c.a.scanning && c.a.folders.is_empty() && showing(c).is_none()
+                let blank = !c.change.a.scanning && c.change.a.folders.is_empty() && leech.showing(c.change).is_none()
                 change_page(c, mut v, blank)
-                if (c.pane == 0 && !blank) || working(c) { change_dock(c, mut v) }
+                if (c.change.pane == 0 && !blank) || leech.working(c.change) { change_dock(c, mut v) }
             }
         }
     }
 }
 
-fn change_page(c: Change, mut v: ui.View<Act>, blank: bool) {
+fn change_page(c: Window, mut v: ui.View<leech.Act>, blank: bool) {
     let p = paint(c)
     let narrow = single_pane(c)
     v.col("page", ui.Box { h: .Fill }) { mut v =>
         change_head(c, mut v)
         if !policy_by_diff(c) { policy(c, mut v) }
-        if !c.notice.is_empty() {
+        if !c.change.notice.is_empty() {
             v.row("note", ui.Box { h: .Fixed(32.0), align: .Center, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(rgb(p.card)) }) }) { mut v =>
-                label(mut v, "text", clip(c.notice, if c.width < 950.0 { 82 } else { 125 }), p.text, 12.5, 1)
+                label(mut v, "text", leech.clip(c.change.notice, if c.width < 950.0 { 82 } else { 125 }), p.text, 12.5, 1)
             }
         }
         v.row("split", ui.Box { h: .Fill }) { mut v =>
-            if c.pane == 2 { left_page(c, mut v); return }
-            if c.pane == 1 { history_page(c, mut v); return }
+            if c.change.pane == 2 { left_page(c, mut v); return }
+            if c.change.pane == 1 { history_page(c, mut v); return }
             if blank { message_page(c, mut v); return }
-            if !narrow || !c.peek { tree(c, mut v) }
-            if narrow && !c.peek { return }
-            if (c.a.scanning && !working(c)) || (c.a.latched() == 0 && showing(c).is_none()) {
-                if c.a.scanning || !c.rows.is_empty() { offers(c, mut v) }
+            if !narrow || !c.change.peek { tree(c, mut v) }
+            if narrow && !c.change.peek { return }
+            if (c.change.a.scanning && !leech.working(c.change)) || (c.change.a.latched() == 0 && leech.showing(c.change).is_none()) {
+                if c.change.a.scanning || !c.change.rows.is_empty() { offers(c, mut v) }
             } else { diff_view(c, mut v) }
         }
     }

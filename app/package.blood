@@ -1,6 +1,4 @@
-// Leech, the app: a window over the leech command's scan and deletion. Everything that
-// reads or changes folders is the `leech` package's; this one draws, and asks the system
-// for Touch ID and the Finder.
+// A window over leech's scan, clean-up and history.
 Package {
     name: "leech-app"
     version: "0.1.19"
@@ -20,7 +18,7 @@ Package {
         macos: Link {
             c_sources: ["native/mac.m"]
             c_flags: ["-fobjc-arc"]
-            frameworks: ["AppKit", "LocalAuthentication"]
+            frameworks: ["AppKit"]
         }
         linux: Link { c_sources: ["native/linux.c"] }
     }

@@ -1,8 +1,8 @@
 namespace gui
 
-fn long_list(mut c: Change) {
-    let f = c.a.folders[1].clone()
-    c.a.folders.clear()
+fn long_list(mut c: Window) {
+    let f = c.change.a.folders[1].clone()
+    c.change.a.folders.clear()
     for i in 0..36u64 {
         let row = f.clone()
         row.finding.path = "/w/project$i/target"
@@ -10,53 +10,53 @@ fn long_list(mut c: Change) {
         row.project = row.head.clone()
         row.days = 40
         row.level = .Rebuild
-        c.a.folders.push(move row)
+        c.change.a.folders.push(move row)
     }
-    reset_rows(mut c)
+    leech.reset_rows(mut c.change)
     c.width = 600.0
-    c.a.win_h = 540.0
+    c.win_h = 540.0
 }
 
 test "floating dock covers a real row and cannot authorize a direct deletion" {
     provide { std.sys.MemFs, leech.Disk.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, _) = trial_change()?
+        let (c, _) = trial_window()?
         long_list(mut c)
-        let w = ui.Scene.open<Act>(512, c.width, c.a.win_h)
+        let w = ui.Scene.open<leech.Act>(512, c.width, c.win_h)
         let sh = ui.FakeShell {}
         w.prefer(.Instant)
-        c.cursor = 8
-        c.armed = true
+        c.change.cursor = 8
+        c.change.armed = true
         let _ = w.step_with(c, mut sh, ui.OutlineText {}, change_draw)
         let id = tree_id().child("rows")
         let .Some(list) = w.rect_of(id) else { assert false; return }
         let .Some(cap) = w.rect_of(capsule_id()) else { assert false; return }
-        let .Some(row) = w.rect_of(id.child(row_key(c, 7))) else { assert false; return }
+        let .Some(row) = w.rect_of(id.child(leech.row_key(c.change, 7))) else { assert false; return }
         assert list.y + list.h >= 531.0 && cap.y + cap.h == 526.0
         assert row.y < cap.y + cap.h && row.y + row.h > cap.y
         presented_change(mut c, w)
-        assert !row_visible(c, w) && !c.visible
+        assert !row_visible(c, w) && !c.change.visible
         assert shortcut(c, chord(ui.engine.HOST_KEY_SPACE, 0), false) is .Some(.Navigate(0))
         assert shortcut(c, chord(ui.engine.HOST_KEY_ENTER, 0), false) is .Some(.Navigate(0))
         act(mut c, .Direct)
-        assert c.preview_only && c.effects.is_empty()
+        assert c.change.preview_only && c.change.effects.is_empty()
         scroll_change(mut c, mut w)
         w.invalidate()
         let _ = w.step_with(c, mut sh, ui.OutlineText {}, change_draw)
-        let .Some(clear) = w.rect_of(id.child(row_key(c, 7))) else { assert false; return }
+        let .Some(clear) = w.rect_of(id.child(leech.row_key(c.change, 7))) else { assert false; return }
         assert clear.y + clear.h < cap.y && row_visible(c, w)
     }
 }
 
 test "scanner path cannot change the dock or move its stop control" {
     provide { std.sys.MemFs, leech.Disk.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, _) = trial_change()?
-        c.a.scanning = true
-        let w = ui.Scene.open<Act>(512, 1120.0, 740.0)
+        let (c, _) = trial_window()?
+        c.change.a.scanning = true
+        let w = ui.Scene.open<leech.Act>(512, 1120.0, 740.0)
         let sh = ui.FakeShell {}
         let width = 0.0f32
         let x = 0.0f32
         for path in ["a", "/Volumes/work/山林山林山林山林山林山林山林山林", "/a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p/q/r/s/t/u", "b"] {
-            c.a.scan_at = path.clone()
+            c.change.a.scan_at = path.clone()
             w.invalidate()
             let _ = w.step_with(c, mut sh, ui.OutlineText {}, change_draw)
             let .Some(cap) = w.rect_of(capsule_id()) else { assert false; return }
@@ -70,15 +70,15 @@ test "scanner path cannot change the dock or move its stop control" {
 
 test "dock catches hover, click and drag, passes the wheel, and leaves the paper clickable" {
     provide { std.sys.MemFs, leech.Disk.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, _) = trial_change()?
+        let (c, _) = trial_window()?
         long_list(mut c)
-        let w = ui.Scene.open<Act>(512, c.width, c.a.win_h)
+        let w = ui.Scene.open<leech.Act>(512, c.width, c.win_h)
         let sh = ui.FakeShell {}
         w.prefer(.Instant)
         scroll_change(mut c, mut w)
         let _ = w.step_with(c, mut sh, ui.OutlineText {}, change_draw)
         let list = tree_id().child("rows")
-        let row = list.child(row_key(c, 7))
+        let row = list.child(leech.row_key(c.change, 7))
         let .Some(plate) = w.rect_of(plate_id()) else { assert false; return }
         let .Some(r) = w.rect_of(row) else { assert false; return }
         let x = plate.x + plate.w / 2.0
@@ -91,14 +91,14 @@ test "dock catches hover, click and drag, passes the wheel, and leaves the paper
             mouse_at(mut c, mut w, ui.engine.EV_DOWN, x, y)
             mouse_at(mut c, mut w, ui.engine.EV_MOVE, end, y)
             mouse_at(mut c, mut w, ui.engine.EV_UP, end, y)
-            assert c.cursor == 0 && c.effects.is_empty()
+            assert c.change.cursor == 0 && c.change.effects.is_empty()
         }
         mouse_at(mut c, mut w, ui.engine.EV_DOWN, 90.0, y)
         mouse_at(mut c, mut w, ui.engine.EV_UP, x, y)
-        assert c.cursor == 0
+        assert c.change.cursor == 0
         mouse_at(mut c, mut w, ui.engine.EV_DOWN, 90.0, y)
         mouse_at(mut c, mut w, ui.engine.EV_UP, 90.0, y)
-        assert c.cursor == 8
+        assert c.change.cursor == 8
         mouse_at(mut c, mut w, ui.engine.EV_MOVE, x, y)
         mouse_at(mut c, mut w, ui.engine.EV_SCROLL, 0.0, -46.0)
         assert w.scroll_of(list) > 0.0
@@ -108,19 +108,19 @@ test "dock catches hover, click and drag, passes the wheel, and leaves the paper
 test "the tail clears the plate for wheel, End and an expanded inspector with a notice" {
     provide { std.sys.MemFs, leech.Disk.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
         for width in [600.0f32, 760.0, 1100.0, 1500.0] {
-            let (c, _) = trial_change()?
+            let (c, _) = trial_window()?
             long_list(mut c)
             c.width = width
-            let w = ui.Scene.open<Act>(512, width, c.a.win_h)
+            let w = ui.Scene.open<leech.Act>(512, width, c.win_h)
             let sh = ui.FakeShell {}
             w.prefer(.Instant)
             let list = tree_id().child("rows")
             for phase in 0..3u64 {
                 if phase == 1 { act(mut c, .Navigate(200)) }
                 if phase == 2 {
-                    let key = row_key(c, c.rows.len() - 1)
+                    let key = leech.row_key(c.change, c.change.rows.len() - 1)
                     act(mut c, .Inspect(move key))
-                    notify(mut c, "Keeping the last scan")
+                    leech.notify(mut c.change, "Keeping the last scan")
                 }
                 scroll_change(mut c, mut w)
                 w.invalidate()
@@ -132,8 +132,8 @@ test "the tail clears the plate for wheel, End and an expanded inspector with a 
                     let _ = w.step_with(c, mut sh, ui.OutlineText {}, change_draw)
                 }
                 let .Some(plate) = w.rect_of(plate_id()) else { assert false; return }
-                let .Some(row) = w.rect_of(list.child(row_key(c, 35))) else { assert false; return }
-                assert row.y + c.rows[35].h <= plate.y - 8.0
+                let .Some(row) = w.rect_of(list.child(leech.row_key(c.change, 35))) else { assert false; return }
+                assert row.y + c.change.rows[35].h <= plate.y - 8.0
                 if phase != 0 { assert row_visible(c, w) }
             }
         }
@@ -175,51 +175,51 @@ test "the edge and the parts move as one, turn from what was painted, and stop d
 
 test "the project label samples at most every 225 ms and fits by measured points" {
     provide { std.sys.MemFs, leech.Disk.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, _) = trial_change()?
-        c.a.root_shown = "~/Code"
-        scan_label(mut c, "~/Code/gcp-platform/src/a/b/c")
-        assert c.a.scan_at == "gcp-platform"
-        c.now = 224999999
-        scan_label(mut c, "~/Code/other-project/x")
-        assert c.a.scan_at == "gcp-platform"
-        c.now += 1
-        scan_label(mut c, "~/Code/漢字のとても長い名前/src")
-        assert c.a.scan_at == "漢字のとても長い名前"
-        let v = ui.View.new<Act>(128, 600.0, 540.0)
-        let text = fit_text(mut v, c.a.scan_at, font(13.0, 2), 46.0)
+        let (c, _) = trial_window()?
+        c.change.a.root_shown = "~/Code"
+        leech.scan_label(mut c.change, "~/Code/gcp-platform/src/a/b/c")
+        assert c.change.a.scan_at == "gcp-platform"
+        c.change.now = 224999999
+        leech.scan_label(mut c.change, "~/Code/other-project/x")
+        assert c.change.a.scan_at == "gcp-platform"
+        c.change.now += 1
+        leech.scan_label(mut c.change, "~/Code/漢字のとても長い名前/src")
+        assert c.change.a.scan_at == "漢字のとても長い名前"
+        let v = ui.View.new<leech.Act>(128, 600.0, 540.0)
+        let text = fit_text(mut v, c.change.a.scan_at, font(13.0, 2), 46.0)
         assert text.ends_with("…") && v.measure_text(text, font(13.0, 2)) <= 46.0
     }
 }
 
 test "final action geometry and accessibility order survive an opening and a modal" {
     provide { std.sys.MemFs, leech.Disk.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, _) = trial_change()?
+        let (c, _) = trial_window()?
         long_list(mut c)
-        let w = ui.Scene.open<Act>(512, c.width, c.a.win_h)
+        let w = ui.Scene.open<leech.Act>(512, c.width, c.win_h)
         let sh = ui.FakeShell {}
         w.prefer(.Instant)
         scroll_change(mut c, mut w)
         let _ = w.step_with(c, mut sh, ui.OutlineText {}, change_draw)
         presented_change(mut c, w)
         let initial = c.dock.width
-        take_ticks(mut c, [0, 1], true)
+        leech.take_ticks(mut c.change, [0, 1], true)
         w.invalidate()
         let _ = w.step_with(c, mut sh, ui.OutlineText {}, change_draw)
         presented_change(mut c, w)
         let id = capsule_id()
-        let go = id.child("go${c.revision}")
+        let go = id.child("go${c.change.revision}")
         let .Some(r) = w.rect_of(go) else { assert false; return }
         assert c.dock.goal > initial && c.dock.width == initial
-        let .Some(a) = w.a11y.curr.find(tree_id().child("rows").child(row_key(c, 0))) else { assert false; return }
+        let .Some(a) = w.a11y.curr.find(tree_id().child("rows").child(leech.row_key(c.change, 0))) else { assert false; return }
         let .Some(b) = w.a11y.curr.find(id.child("words")) else { assert false; return }
         let .Some(e) = w.a11y.curr.find(go) else { assert false; return }
         assert a < b && b < e
         press_change(mut c, mut w, go)
-        assert c.effects.len() == 1 && c.effects[0] is .Release(_)
-        c.effects.clear()
+        assert c.change.effects.len() == 1 && c.change.effects[0] is .Release(_)
+        c.change.effects.clear()
         for t in [100000000u64, 250000000] {
-            c.now = t
-            assert c.dock.advance(c.now, false)
+            c.change.now = t
+            assert c.dock.advance(c.change.now, false)
             w.invalidate()
             let _ = w.step_with(c, mut sh, ui.OutlineText {}, change_draw)
             presented_change(mut c, w)
@@ -229,11 +229,11 @@ test "final action geometry and accessibility order survive an opening and a mod
             ui.dispatch_with(mut w, mut c, if sheet == 1 { .Commands } else { .Help }, change_draw, change_on)
             let _ = w.step_with(c, mut sh, ui.OutlineText {}, change_draw)
             presented_change(mut c, w)
-            assert !c.visible && w.a11y.curr.find(go).is_none()
+            assert !c.change.visible && w.a11y.curr.find(go).is_none()
             assert w.a11y.curr.find(ui.key("window").child("cover").child("sheet")).is_some()
             press_change(mut c, mut w, go)
-            assert c.effects.is_empty()
-            if c.sheet != 0 { act(mut c, .Escape) }
+            assert c.change.effects.is_empty()
+            if c.change.sheet != 0 { act(mut c, .Escape) }
             w.invalidate()
             let _ = w.step_with(c, mut sh, ui.OutlineText {}, change_draw)
         }
@@ -243,18 +243,18 @@ test "final action geometry and accessibility order survive an opening and a mod
 test "a replacement arriving under a stationary pointer cannot inherit a press" {
     provide { std.sys.MemFs, leech.Disk.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
         for undo in [false, true] {
-            let (c, s) = trial_change()?
+            let (c, s) = trial_window()?
             long_list(mut c)
-            c.now = 1000000000
-            let w = ui.Scene.open<Act>(512, c.width, c.a.win_h)
+            c.change.now = 1000000000
+            let w = ui.Scene.open<leech.Act>(512, c.width, c.win_h)
             let sh = ui.FakeShell {}
             w.prefer(.Instant)
             let _ = w.step_with(c, mut sh, ui.OutlineText {}, change_draw)
             presented_change(mut c, w)
-            take_ticks(mut c, [0], true)
-            if undo { queue_release(mut c, s) }
-            let key = capsule_id().child(if undo { "undo" } else { "go${c.revision}" })
-            let probe = ui.Scene.open<Act>(512, c.width, c.a.win_h)
+            leech.take_ticks(mut c.change, [0], true)
+            if undo { leech.queue_release(mut c.change, s) }
+            let key = capsule_id().child(if undo { "undo" } else { "go${c.change.revision}" })
+            let probe = ui.Scene.open<leech.Act>(512, c.width, c.win_h)
             let _ = probe.step_with(c, mut sh, ui.OutlineText {}, change_draw)
             let .Some(r) = probe.rect_of(key) else { assert false; return }
             let x = r.x + r.w / 2.0
@@ -264,41 +264,41 @@ test "a replacement arriving under a stationary pointer cannot inherit a press" 
             let _ = w.step_with(c, mut sh, ui.OutlineText {}, change_draw)
             presented_change(mut c, w)
             mouse_at(mut c, mut w, ui.engine.EV_DOWN, x, y)
-            c.now += 300000000
+            c.change.now += 300000000
             mouse_at(mut c, mut w, ui.engine.EV_UP, x, y)
-            assert c.effects.is_empty()
+            assert c.change.effects.is_empty()
             mouse_at(mut c, mut w, ui.engine.EV_MOVE, x + 5.0, y)
             mouse_at(mut c, mut w, ui.engine.EV_DOWN, x + 5.0, y)
             mouse_at(mut c, mut w, ui.engine.EV_UP, x + 5.0, y)
-            assert c.effects.len() == 1
-            if undo { assert c.effects[0] is .Undo } else { assert c.effects[0] is .Release(_) }
+            assert c.change.effects.len() == 1
+            if undo { assert c.change.effects[0] is .Undo } else { assert c.change.effects[0] is .Release(_) }
         }
     }
 }
 
 test "the dock is as wide as what it says, up and down, and then draws no extra frames" {
     provide { std.sys.MemFs, leech.Disk.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, _) = trial_change()?
+        let (c, _) = trial_window()?
         long_list(mut c)
         c.width = 1120.0
-        for i in 0..12u64 { c.a.folders[i].finding.bytes = if i == 0 { 5000000 } else { 60000000000 } }
-        c.scanned_bytes = measured(c.a)
-        let w = ui.Scene.open<Act>(512, c.width, c.a.win_h)
+        for i in 0..12u64 { c.change.a.folders[i].finding.bytes = if i == 0 { 5000000 } else { 60000000000 } }
+        c.change.scanned_bytes = leech.measured(c.change.a)
+        let w = ui.Scene.open<leech.Act>(512, c.width, c.win_h)
         let sh = ui.FakeShell {}
         let first = 0.0f32
         let widest = 0.0f32
         for n in [1u64, 2, 10, 12, 9, 1] {
-            for i in 0..12u64 { take_ticks(mut c, [i], i < n) }
+            for i in 0..12u64 { leech.take_ticks(mut c.change, [i], i < n) }
             w.invalidate()
             for _ in 0..30u64 {
-                c.now += 16666667
-                if c.dock.advance(c.now, false) { w.invalidate() }
+                c.change.now += 16666667
+                if c.dock.advance(c.change.now, false) { w.invalidate() }
                 let kind = w.step_with(c, mut sh, ui.OutlineText {}, change_draw)
                 if kind != .Idle { presented_change(mut c, w) }
             }
             let cap = capsule_id()
             let .Some(plate) = w.rect_of(plate_id()) else { assert false; return }
-            let .Some(go) = w.rect_of(cap.child("go${c.revision}")) else { assert false; return }
+            let .Some(go) = w.rect_of(cap.child("go${c.change.revision}")) else { assert false; return }
             let .Some(number) = w.rect_of(cap.child("words").child("size").child("n")) else { assert false; return }
             let .Some(size) = w.rect_of(cap.child("words").child("size")) else { assert false; return }
             let .Some(text) = w.rect_of(cap.child("words").child("text")) else { assert false; return }
@@ -310,8 +310,8 @@ test "the dock is as wide as what it says, up and down, and then draws no extra 
             if n == 1 { if first == 0.0 { first = plate.w } else { assert plate.w == first } }
             if n == 12 { widest = plate.w }
             for _ in 0..60u64 {
-                c.now += 16666667
-                assert !c.dock.advance(c.now, false)
+                c.change.now += 16666667
+                assert !c.dock.advance(c.change.now, false)
                 assert w.step_with(c, mut sh, ui.OutlineText {}, change_draw) == .Idle
                 assert !w.wants_frame()
             }
@@ -322,18 +322,18 @@ test "the dock is as wide as what it says, up and down, and then draws no extra 
 
 test "the opening edge never cuts through the Delete label" {
     provide { std.sys.MemFs, leech.Disk.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, _) = trial_change()?
+        let (c, _) = trial_window()?
         long_list(mut c)
-        let w = ui.Scene.open<Act>(512, c.width, c.a.win_h)
+        let w = ui.Scene.open<leech.Act>(512, c.width, c.win_h)
         let sh = ui.FakeShell {}
         let _ = w.step_with(c, mut sh, ui.OutlineText {}, change_draw)
         presented_change(mut c, w)
-        take_group(mut c, 0)
+        leech.take_group(mut c.change, 0)
         let reveal = plate_id().child("clip").child("reveal").child("capsule")
-        let go = "go${c.revision}"
+        let go = "go${c.change.revision}"
         for i in 0..=15u64 {
-            c.now = i * 16666667
-            let _ = c.dock.advance(c.now, false)
+            c.change.now = i * 16666667
+            let _ = c.dock.advance(c.change.now, false)
             w.invalidate()
             let _ = w.step_with(c, mut sh, ui.OutlineText {}, change_draw)
             presented_change(mut c, w)
@@ -349,20 +349,20 @@ test "the opening edge never cuts through the Delete label" {
 
 test "resizing across the sidebar breakpoint keeps live controls on the paper" {
     provide { std.sys.MemFs, leech.Disk.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, s) = trial_change()?
+        let (c, s) = trial_window()?
         long_list(mut c)
-        take_ticks(mut c, [0], true)
-        queue_release(mut c, s)
-        for i in 1..16u64 { c.a.folders[i].level = .Download }
-        take_group(mut c, 0)
-        let w = ui.Scene.open<Act>(512, 1500.0, c.a.win_h)
+        leech.take_ticks(mut c.change, [0], true)
+        leech.queue_release(mut c.change, s)
+        for i in 1..16u64 { c.change.a.folders[i].level = .Download }
+        leech.take_group(mut c.change, 0)
+        let w = ui.Scene.open<leech.Act>(512, 1500.0, c.win_h)
         let sh = ui.FakeShell {}
         w.prefer(.Instant)
         for width in [1500.0f32, 868.0, 867.0, 600.0, 1100.0] {
-            w.input_with(mut c, .Resize { width, height: c.a.win_h }, change_draw, change_on)
+            w.input_with(mut c, .Resize { width, height: c.win_h }, change_draw, change_on)
             c.width = width
-            c.a.reduced = width == 600.0
-            let _ = c.dock.advance(c.now, c.a.reduced)
+            c.reduced = width == 600.0
+            let _ = c.dock.advance(c.change.now, c.reduced)
             scroll_change(mut c, mut w)
             w.invalidate()
             let _ = w.step_with(c, mut sh, ui.OutlineText {}, change_draw)
@@ -374,26 +374,26 @@ test "resizing across the sidebar breakpoint keeps live controls on the paper" {
                 assert r.x > body.x && r.x + r.w < body.x + body.w
                 assert r.x + r.w / 2.0 == body.x + body.w / 2.0
             }
-            if c.a.reduced { assert shell == content }
-            let .Some(go) = w.rect_of(capsule_id().child("go${c.revision}")) else { assert false; return }
+            if c.reduced { assert shell == content }
+            let .Some(go) = w.rect_of(capsule_id().child("go${c.change.revision}")) else { assert false; return }
             let .Some(undo) = w.rect_of(capsule_id().child("undo")) else { assert false; return }
             assert undo.x >= content.x && go.x + go.w <= content.x + content.w
             assert w.reads_viewport()
-            c.now += 50000000
+            c.change.now += 50000000
         }
     }
 }
 
 test "Tab into a covered checkbox reveals its whole row above the dock" {
     provide { std.sys.MemFs, leech.Disk.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, _) = trial_change()?
+        let (c, _) = trial_window()?
         long_list(mut c)
-        let w = ui.Scene.open<Act>(512, c.width, c.a.win_h)
+        let w = ui.Scene.open<leech.Act>(512, c.width, c.win_h)
         let sh = ui.FakeShell {}
         w.prefer(.Instant)
         scroll_change(mut c, mut w)
         let _ = w.step_with(c, mut sh, ui.OutlineText {}, change_draw)
-        let id = tree_id().child("rows").child(row_key(c, 7))
+        let id = tree_id().child("rows").child(leech.row_key(c.change, 7))
         let _ = w.eph.focus_to(id)
         let _ = ui.engine.dispatch_host_event_with(chord(ui.engine.HOST_KEY_TAB, 0), mut w, mut c, change_draw, change_on)
         assert w.focused() == id.child("tick")
@@ -408,23 +408,23 @@ test "Tab into a covered checkbox reveals its whole row above the dock" {
 test "a rescan during deletion fits both actions and starts grace on visible Undo" {
     provide { std.sys.MemFs, leech.Disk.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
         for width in [600.0f32, 868.0, 1100.0, 1500.0] {
-            let (c, s) = trial_change()?
+            let (c, s) = trial_window()?
             c.width = width
-            c.a.win_h = 540.0
-            let w = ui.Scene.open<Act>(512, width, c.a.win_h)
+            c.win_h = 540.0
+            let w = ui.Scene.open<leech.Act>(512, width, c.win_h)
             let sh = ui.FakeShell {}
             let _ = w.step_with(c, mut sh, ui.OutlineText {}, change_draw)
             presented_change(mut c, w)
-            take_ticks(mut c, [0, 1], true)
-            queue_release(mut c, s)
-            c.a.scanning = true
-            c.same_root = true
+            leech.take_ticks(mut c.change, [0, 1], true)
+            leech.queue_release(mut c.change, s)
+            c.change.a.scanning = true
+            c.change.same_root = true
             w.invalidate()
             let _ = w.step_with(c, mut sh, ui.OutlineText {}, change_draw)
             presented_change(mut c, w)
-            assert !undo_visible(w) && c.remaining == GRACE
-            c.now += DOCK_DURATION
-            assert c.dock.advance(c.now, false)
+            assert !undo_visible(w) && c.change.remaining == leech.GRACE
+            c.change.now += DOCK_DURATION
+            assert c.dock.advance(c.change.now, false)
             w.invalidate()
             let _ = w.step_with(c, mut sh, ui.OutlineText {}, change_draw)
             presented_change(mut c, w)
@@ -442,27 +442,27 @@ test "a rescan during deletion fits both actions and starts grace on visible Und
 
 test "the last line of each secondary scroll clears the dock while Stop and Undo coexist" {
     provide { std.sys.MemFs, leech.Disk.Live, leech.Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let c = two_rounds(true)?
+        let c = Window { change: leech.two_rounds(true)? }
         c.width = 600.0
-        c.a.win_h = 540.0
-        let entry = LogEntry { at: "2026-01-01T00:00:00Z" }
+        c.win_h = 540.0
+        let entry = leech.LogEntry { at: "2026-01-01T00:00:00Z" }
         for i in 0..30u64 {
-            c.guarded.push("/w/guarded/$i")
+            c.change.guarded.push("/w/guarded/$i")
             entry.sums.gone += 1
-            entry.rows.push(LogRow { path: "w/$i", mb: 12, action: "deleted", how: "", fate: .Gone })
-            c.old.push(entry.clone())
+            entry.rows.push(leech.LogRow { path: "w/$i", mb: 12, action: "deleted", how: "", fate: .Gone })
+            c.change.old.push(entry.clone())
         }
-        c.a.folders.push(c.history[0].items[0].folder.clone())
-        c.a.folders.push(c.history[1].items[0].folder.clone())
+        c.change.a.folders.push(c.change.history[0].items[0].folder.clone())
+        c.change.a.folders.push(c.change.history[1].items[0].folder.clone())
         long_list(mut c)
-        take_group(mut c, 0)
+        leech.take_group(mut c.change, 0)
         let split = split_id()
         for (pane, scroll) in [(0u64, split.child("change").child("lines")), (1, split.child("records")),
             (1, split.child("earlier").child("entry${entry.at}")), (2, split.child("left"))] {
             act(mut c, .Tab(pane))
             if pane == 1 && scroll != split.child("records") { act(mut c, .Older(29)) }
-            if pane == 0 { c.peek = true }
-            let w = ui.Scene.open<Act>(512, c.width, c.a.win_h)
+            if pane == 0 { c.change.peek = true }
+            let w = ui.Scene.open<leech.Act>(512, c.width, c.win_h)
             let sh = ui.FakeShell {}
             w.prefer(.Instant)
             scroll_change(mut c, mut w)

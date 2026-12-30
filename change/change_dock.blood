@@ -1,0 +1,89 @@
+namespace leech
+
+pub fn receipt_size(s: Totals) -> str {
+    if s.gone > 0 { amount(s.freed) } else if s.trash > 0 { amount(s.trash_bytes) } else { "" }
+}
+
+pub fn result_words(s: Totals) -> (str, str) {
+    if s.moving > 0 { return ("Moving ${s.moving} to the Trash", "") }
+    if s.putting > 0 { return ("Putting back ${s.putting}", "") }
+    if s.aside > 0 { return ("Moved aside", "See History for the location") }
+    if s.unknown > 0 { return ("Location unknown", "Check the original location") }
+    if s.missing > 0 && s.gone + s.trash + s.partial == 0 { return ("No longer in the Trash", "Put back is unavailable") }
+    let word = if s.trash > 0 && s.partial + s.gone == 0 { "${plural(s.trash, "folder", "folders")} in the Trash" } else { past_title(s) }
+    let parts: Vec<str> = []
+    if s.partial > 0 { parts.push("See History for remaining files") }
+    if s.trash > 0 { parts.push("${amount(s.trash_bytes)} moved to Trash") }
+    if s.left > 0 { parts.push("${s.left} left alone") }
+    (word, std.text.join(parts, " · "))
+}
+
+/// The one amount the dock is about: what you chose, what is waiting, what has
+/// come free, or what is free now. Anything unusual is said in words alone.
+pub fn dock_number(c: ChangeState, s: Totals, p: Pair) -> str {
+    if p.pick { return amount(if p.delete > 0 { p.permanent } else { p.recoverable }) }
+    if p.delete > 0 { return if c.remaining > 0 { amount(p.permanent) } else if s.freed == 0 { "0 GB" } else { amount(s.freed) } }
+    if p.trash > 0 { return amount(p.recoverable) }
+    if c.quitting { return "" }
+    if c.a.scanning { return if c.a.folders.is_empty() { "0 GB" } else { amount(measured(c.a)) } }
+    if showing(c).is_some() { return if plain_receipt(s) { receipt_size(s) } else { "" } }
+    size_text(c.a.disk_free_mb)
+}
+
+pub fn plain_receipt(s: Totals) -> bool {
+    s.gone + s.trash > 0 && s.moving + s.putting + s.aside + s.unknown + s.partial + s.interrupted == 0
+}
+
+/// What happens to the number, and what goes with it.
+pub fn dock_words(c: ChangeState, s: Totals, p: Pair, narrow: bool) -> (str, str) {
+    if p.pick {
+        let count = plural(p.delete + p.trash, "folder", "folders")
+        if p.delete == 0 { return ("to the Trash", count) }
+        return ("for good", if p.trash > 0 { "${amount(p.recoverable)} to the Trash" } else { count })
+    }
+    if p.delete + p.trash > 0 {
+        let ash = if p.trash == 0 { "" }
+            else if s.moving > 0 { "${s.trash} of ${p.trash} in the Trash" }
+            else { "${amount(p.recoverable)} in the Trash" }
+        if p.delete == 0 { return (if c.quitting { "Moving to the Trash, then quitting" } else { "to the Trash" }, ash) }
+        if c.remaining > 0 {
+            return (if c.quitting { "Deleting ${s.wait}, then quitting" } else { "waiting to delete" },
+                if ash.is_empty() { plural(p.delete, "folder", "folders") } else { ash })
+        }
+        // The number and its first line are already the receipt's, so the end
+        // of a clean-up changes nothing you were reading.
+        let step = "Deleting ${s.gone + 1} of ${s.gone + s.wait}"
+        return ("free again", if c.quitting { "$step, then quitting" } else { step })
+    }
+    if c.quitting { return ("Finishing, then quitting", result_words(s).0) }
+    if c.a.scanning { return (if c.a.scan_at.is_empty() { "Scanning" } else { c.a.scan_at.clone() }, "${plural(c.a.folders.len(), "folder", "folders")} so far") }
+    if showing(c).is_some() {
+        if s.partial > 0 && s.trash > 0 && s.aside + s.unknown + s.putting == 0 {
+            return ("Partly deleted · ${amount(s.trash_bytes)} in the Trash", "See History for remaining files")
+        }
+        if !plain_receipt(s) { return result_words(s) }
+        let parts: Vec<str> = []
+        if s.gone > 0 && s.trash > 0 { parts.push(if narrow { "${amount(s.trash_bytes)} more in the Trash" } else { "${amount(s.trash_bytes)} more when you empty the Trash" }) }
+        else { parts.push(plural(s.gone + s.trash, "folder", "folders")) }
+        if s.left > 0 { parts.push("${s.left} left alone") }
+        return (if s.gone > 0 { "free again" } else { "in the Trash" }, std.text.join(parts, " · "))
+    }
+    ("free", "")
+}
+
+/// Read the project, not every file in its build tree. Scan progress and
+/// cancellation keep running at full speed between label samples.
+pub fn scan_label(mut c: ChangeState, path: str) {
+    if c.now < c.scan_label_at || path.is_empty() { return }
+    let root = c.a.root_shown
+    let prefix = if root == "/" { "/" } else { "$root/" }
+    let name = if path.starts_with(prefix) && path.len() > prefix.len() {
+        let start = prefix.len()
+        let end = path.find_from("/", start) ?? path.len()
+        path[start..end].clone()
+    } else { path.clone() }
+    if !name.is_empty() && name != c.a.scan_at {
+        c.a.scan_at = escaped(name)
+        c.scan_label_at = c.now + 225000000
+    }
+}

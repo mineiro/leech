@@ -3,12 +3,11 @@
 /// native About panel with the Dock icon picker instead.
 namespace gui
 
-pub fn about(a: App, mut v: ui.View<Msg>) {
+pub fn about(a: Window, mut v: ui.View<leech.Act>) {
     let hue = a.tone
     let k = if a.reduced { 1.0 } else { std.f32.clamp((a.t - a.about_at) / 0.22, 0.0, 1.0) }
     let ease = 1.0 - (1.0 - k) * (1.0 - k) * (1.0 - k)
     let scrim = (if hue.light { 0.18 } else { 0.4 }) * ease
-    // As the review: an overlay that takes the pointer, so nothing under it answers.
     let dim = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x000000, scrim)) })
     v.col("about-page", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.xy(40.0, 40.0), style: dim }) { mut v =>
         let frame = v.style(ui.Style {
@@ -36,7 +35,7 @@ pub fn about(a: App, mut v: ui.View<Msg>) {
                         let tile = v.style(ui.Style { radius: 12.0, pad: ui.Insets.xy(2.0, 2.0), hover_bg: .Some(ink(hue, ACCENT_SOFT)),
                             border: .Some(ink(hue, ACCENT)), border_w: if a.icon_index == i { 2.0 } else { 0.0 } })
                         v.col("icon$i", ui.Box { w: .Fixed(50.0), h: .Fixed(50.0), align: .Center, justify: .Center, style: tile }) { mut v =>
-                            v.on_click(Msg.Icon(i))
+                            v.on_click(.Extra(ICON + i))
                             v.image("i", ui.Size { w: 44.0, h: 44.0 }, a.icons[i])
                         }
                     }
@@ -49,15 +48,15 @@ pub fn about(a: App, mut v: ui.View<Msg>) {
             // The project's page, opened in the browser.
             let link = v.style(ui.Style { radius: 6.0, pad: ui.Insets.xy(6.0, 2.0), hover_bg: .Some(ink(hue, ACCENT_SOFT)) })
             v.row("where", ui.Box { w: .Hug, style: link }) { mut v =>
-                v.on_click(Msg.Site)
+                v.on_click(.Extra(SITE))
                 txt(hue, mut v, "t", "github.com/mineiro/leech", ACCENT, 12.5, 0)
             }
             v.spacer("g4", .Fixed(1.0), .Fixed(14.0))
-            let small = v.style(ui.Style { color: .Some(ink(hue, MUTE)), font: font(11.5, 0), text_align: .Some(.Center) })
-            v.text("who", "© 2026 José Tiburcio Ribeiro Netto. MIT License.", small)
-            v.text("with", "Written in Blood. Draws with wgpu-native. Their licences are in share/licenses/leech.", small)
+            let credit = v.style(ui.Style { color: .Some(ink(hue, MUTE)), font: font(11.5, 0), text_align: .Some(.Center) })
+            v.text("who", "© 2026 José Tiburcio Ribeiro Netto. MIT License.", credit)
+            v.text("with", "Written in Blood. Draws with wgpu-native. Their licences are in share/licenses/leech.", credit)
             v.spacer("g5", .Fixed(1.0), .Fixed(18.0))
-            capsule(hue, mut v, "close", "", "Close", Msg.About)
+            small(mut v, paint(a), "close", "Close", .Escape)
         }
     }
 }

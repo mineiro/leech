@@ -1,0 +1,76 @@
+namespace leech
+
+/// A scan of `/w` with Cargo's home in `/h`, a Linux-style Trash, and a log.
+pub fn scanner_at_w() -> Scanner needs { Disk } {
+    let places = Places {
+        root: "/w", derived: "", xcode: false, stores: Stores { home: "/h", cargo: "/h/.cargo", gradle: "" }, caches: false,
+        guards: guards_of([]), trash: Trash { dir: "/h/.local/share/Trash", freedesktop: true }, log: "/h/log/deletions.log",
+    }
+    Scanner { scan: .Some(Scan.new(places)), places, home: "/h", now: 0 }
+}
+
+pub fn scanned(mut s: Scanner) -> App needs { std.sys.Clock, Disk, std.tasks.Tasks } {
+    let c = ChangeState {}
+    c.a.scanning = true
+    c.a.root_shown = "/w"
+    while c.a.scanning { scan_change_some(mut c, mut s, false) }
+    c.a
+}
+
+pub fn four_folders() -> App needs { std.sys.Clock, Disk, std.tasks.Tasks, std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/w/big")?
+    std.sys.write_text("/w/big/Cargo.toml", "")?
+    let names = ["a", "b", "c", "d"]
+    for j in 0..4 {
+        let k = names[j]
+        let n = (4 - j) * 10000
+        std.sys.Fs.make_dir_all("/w/big/$k/target")?
+        std.sys.write_text("/w/big/$k/Cargo.toml", "")?
+        std.sys.write_text("/w/big/$k/target/f", "x".repeat(n))?
+    }
+    std.sys.Fs.make_dir_all("/h/.cargo")?
+    let s = scanner_at_w()
+    scanned(mut s)
+}
+
+test "the first window offers the usual places for code that exist, at most three, then home" {
+    provide { std.sys.MemFs } {
+        for name in ["Code", "code", "Projects", "src", "dev", "Music"] { std.sys.Fs.make_dir_all("/u/$name")? }
+        let got = starting_places("/u")
+        // Code and code are one folder on a Mac's disk, so only the first is offered.
+        assert got == ["/u/Code", "/u/Projects", "/u/src", "/u"]
+        assert starting_places("") == []
+    }
+}
+
+test "a typed path reads ~ as home, as a shell would" {
+    assert expand("~", "/u") == "/u"
+    assert expand("~/work", "/u") == "/u/work"
+    assert expand("/srv/~x", "/u") == "/srv/~x"
+}
+
+test "a chosen folder is remembered, and forgotten once it's gone" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/u")
+        std.sys.Fs.make_dir_all("/u/work")?
+        assert remembered() == ""
+        remember("/u/work")
+        assert remembered() == "/u/work"
+        std.sys.Fs.remove("/u/work")?
+        assert remembered() == ""
+    }
+}
+
+test "a space or newline at the end of a remembered folder belongs to its name" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/u")
+        std.sys.Fs.make_dir_all("/u/work")?
+        for path in ["/u/work ", "/u/work\n"] {
+            std.sys.Fs.make_dir_all(path)?
+            remember(path)
+            assert remembered() == path
+            std.sys.Fs.remove(path)?
+            assert remembered() == ""
+        }
+    }
+}

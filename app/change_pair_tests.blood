@@ -2,50 +2,50 @@ namespace gui
 
 test "A mixed partial receipt gives the recovery instruction its own line" {
     provide { std.sys.MemFs, leech.Disk.Live, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
-        let (c, s) = trial_change()?
+        let (c, s) = trial_window()?
         c.width = 600.0
-        c.a.folders[0].finding.bytes = 128000000000
-        take_ticks(mut c, [0, 1], true)
-        queue_release(mut c, s)
-        c.history[0].items[0].fate = .Trash
-        c.history[0].items[1].fate = .Partial
-        c.remaining = 0
-        let result = totals(c.history[0])
-        let words = dock_words(c, result, dock_pair(c, result))
+        c.change.a.folders[0].finding.bytes = 128000000000
+        leech.take_ticks(mut c.change, [0, 1], true)
+        leech.queue_release(mut c.change, s)
+        c.change.history[0].items[0].fate = .Trash
+        c.change.history[0].items[1].fate = .Partial
+        c.change.remaining = 0
+        let result = leech.totals(c.change.history[0])
+        let words = leech.dock_words(c.change, result, leech.dock_pair(c.change, result), single_pane(c))
         assert words.0.contains("128.0 GB") && words.0.contains("Partly deleted")
         assert words.1 == "See History for remaining files"
-        c.history[0].items[1].fate = .Gone
-        c.history[0].items[0].issue = "Can’t put back"
-        assert !clean_receipt(totals(c.history[0]))
+        c.change.history[0].items[1].fate = .Gone
+        c.change.history[0].items[0].issue = "Can’t put back"
+        assert !leech.clean_receipt(leech.totals(c.change.history[0]))
     }
 }
 
 test "the number gives 3000 ticks room beside Undo at the narrow and split limits" {
     provide { std.sys.MemFs, leech.Disk.Live, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
-        let (c, s) = trial_change()?
-        let sample = c.a.folders.clone()
-        take_ticks(mut c, [1], true)
-        queue_release(mut c, s)
-        c.a.folders.clear()
+        let (c, s) = trial_window()?
+        let sample = c.change.a.folders.clone()
+        leech.take_ticks(mut c.change, [1], true)
+        leech.queue_release(mut c.change, s)
+        c.change.a.folders.clear()
         for i in 0..3000u64 {
             let f = sample[i % 2].clone()
             f.finding.path = "/w/$i/${f.name}"
             f.finding.bytes = 85333334
             f.latched = true
-            c.a.folders.push(move f)
+            c.change.a.folders.push(move f)
         }
-        reset_rows(mut c)
-        let pair = dock_pair(c, totals(c.history[0]))
+        leech.reset_rows(mut c.change)
+        let pair = leech.dock_pair(c.change, leech.totals(c.change.history[0]))
         assert pair.pick && pair.delete == 1500 && pair.trash == 1500
-        assert amount(pair.permanent) == "128.0 GB" && amount(pair.recoverable) == "128.0 GB"
+        assert leech.amount(pair.permanent) == "128.0 GB" && leech.amount(pair.recoverable) == "128.0 GB"
         for width in [600.0f32, 867.0, 868.0, 880.0] {
             c.width = width
-            let w = ui.Scene.open<Act>(512, width, 540.0)
+            let w = ui.Scene.open<leech.Act>(512, width, 540.0)
             let sh = ui.FakeShell {}
             let _ = w.step_with(c, mut sh, ui.OutlineText {}, change_draw)
             let id = capsule_id()
             let .Some(cap) = w.rect_of(id) else { assert false; return }
-            let .Some(go) = w.rect_of(id.child("go${c.revision}")) else { assert false; return }
+            let .Some(go) = w.rect_of(id.child("go${c.change.revision}")) else { assert false; return }
             let .Some(text) = w.rect_of(id.child("words")) else { assert false; return }
             let .Some(undo) = w.rect_of(id.child("undo")) else { assert false; return }
             assert cap.x >= (if single_pane(c) { 12.0 } else { 200.0 }) && cap.x + cap.w <= width - 12.0
@@ -62,34 +62,34 @@ test "the number gives 3000 ticks room beside Undo at the narrow and split limit
 test "the number and its words are whole in every state, even at the minimum window size" {
     provide { std.sys.MemFs, leech.Disk.Live, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
         for width in [600.0f32, 867.0, 868.0, 880.0, 1120.0, 1600.0] {
-            let (c, s) = trial_change()?
+            let (c, s) = trial_window()?
             c.width = width
-            c.a.win_h = 540.0
-            let w = ui.Scene.open<Act>(512, width, 540.0)
+            c.win_h = 540.0
+            let w = ui.Scene.open<leech.Act>(512, width, 540.0)
             let sh = ui.FakeShell {}
             w.prefer(.Instant)
-            for f in mut c.a.folders { f.finding.bytes = 128000000000 }
-            c.scanned_bytes = 256000000000
-            let more = c.a.folders.clone()
+            for f in mut c.change.a.folders { f.finding.bytes = 128000000000 }
+            c.change.scanned_bytes = 256000000000
+            let more = c.change.a.folders.clone()
             for phase in 0..7u64 {
                 match phase {
-                    1 => take_ticks(mut c, [0], true),
-                    2 => take_ticks(mut c, [1], true),
+                    1 => leech.take_ticks(mut c.change, [0], true),
+                    2 => leech.take_ticks(mut c.change, [1], true),
                     3 => {
-                        queue_release(mut c, s)
-                        assert next_job(mut c).is_some()
-                        receive_change(mut c, Reply { result: .Reaped(.Trashed("/h/.Trash/pkg"), .None) })
+                        leech.queue_release(mut c.change, s)
+                        assert leech.next_job(mut c.change).is_some()
+                        leech.receive_change(mut c.change, leech.Reply { result: .Reaped(.Trashed("/h/.Trash/pkg"), .None) })
                     },
                     4 => {
-                        c.a.folders = more.clone()
-                        reset_rows(mut c)
-                        take_ticks(mut c, [0, 1], true)
-                        c.peek = single_pane(c)
+                        c.change.a.folders = more.clone()
+                        leech.reset_rows(mut c.change)
+                        leech.take_ticks(mut c.change, [0, 1], true)
+                        c.change.peek = single_pane(c)
                     },
-                    5 => { take_ticks(mut c, [0, 1], false); expire(mut c) },
+                    5 => { leech.take_ticks(mut c.change, [0, 1], false); leech.expire(mut c.change) },
                     6 => {
-                        assert next_job(mut c).is_some()
-                        receive_change(mut c, Reply { result: .Reaped(.Deleted, .None) })
+                        assert leech.next_job(mut c.change).is_some()
+                        leech.receive_change(mut c.change, leech.Reply { result: .Reaped(.Deleted, .None) })
                     },
                     _ => {},
                 }
@@ -111,7 +111,7 @@ test "the number and its words are whole in every state, even at the minimum win
                 assert what.y >= cap.y + 6.0 && what.y + what.h <= more.y && more.y + more.h <= cap.y + cap.h - 6.0
                 if phase == 6 { continue }
                 if phase == 4 {
-                    assert w.rect_of(id.child("undo")).is_some() && w.rect_of(id.child("go${c.revision}")).is_some()
+                    assert w.rect_of(id.child("undo")).is_some() && w.rect_of(id.child("go${c.change.revision}")).is_some()
                     if single_pane(c) { assert w.rect_of(id.child("see")).is_some() }
                 }
             }
@@ -119,63 +119,63 @@ test "the number and its words are whole in every state, even at the minimum win
     }
 }
 
-fn read(c: Change) -> (str, str, str) {
-    let t = if showing(c) is .Some(j) { totals(c.history[j]) } else { Totals {} }
-    let p = dock_pair(c, t)
-    let (what, more) = dock_words(c, t, p)
-    (dock_number(c, t, p), what, more)
+fn read(c: Window) -> (str, str, str) {
+    let t = if leech.showing(c.change) is .Some(j) { leech.totals(c.change.history[j]) } else { leech.Totals {} }
+    let p = leech.dock_pair(c.change, t)
+    let (what, more) = leech.dock_words(c.change, t, p, single_pane(c))
+    (leech.dock_number(c.change, t, p), what, more)
 }
 
 test "the number says what is chosen, waiting, freed and in the Trash, in that order" {
     provide { std.sys.MemFs, leech.Disk.Live, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
-        let (c, s) = trial_change()?
-        c.a.folders[0].finding.bytes = 5800000000
-        c.a.folders[1].finding.bytes = 6600000000
-        c.scanned_bytes = 12400000000
-        take_ticks(mut c, [0], true)
+        let (c, s) = trial_window()?
+        c.change.a.folders[0].finding.bytes = 5800000000
+        c.change.a.folders[1].finding.bytes = 6600000000
+        c.change.scanned_bytes = 12400000000
+        leech.take_ticks(mut c.change, [0], true)
         assert read(c) == ("5.8 GB", "to the Trash", "1 folder")
-        take_ticks(mut c, [1], true)
+        leech.take_ticks(mut c.change, [1], true)
         assert read(c) == ("6.6 GB", "for good", "5.8 GB to the Trash")
-        take_ticks(mut c, [0], false)
+        leech.take_ticks(mut c.change, [0], false)
         assert read(c) == ("6.6 GB", "for good", "1 folder")
-        take_ticks(mut c, [0], true)
-        queue_release(mut c, s)
+        leech.take_ticks(mut c.change, [0], true)
+        leech.queue_release(mut c.change, s)
         assert read(c) == ("6.6 GB", "waiting to delete", "0 of 1 in the Trash")
-        assert next_job(mut c).is_some()
-        receive_change(mut c, Reply { result: .Reaped(.Trashed("/h/.Trash/pkg"), .None) })
+        assert leech.next_job(mut c.change).is_some()
+        leech.receive_change(mut c.change, leech.Reply { result: .Reaped(.Trashed("/h/.Trash/pkg"), .None) })
         assert read(c) == ("6.6 GB", "waiting to delete", "5.8 GB in the Trash")
-        let waiting = receipt_lines(c.history[0], 0, true)
+        let waiting = leech.receipt_lines(c.change.history[0], 0, true)
         assert waiting[0] is .Heading("Waiting to delete for good", _, 1, _)
-        expire(mut c)
-        let going = receipt_lines(c.history[0], 0, false)
+        leech.expire(mut c.change)
+        let going = leech.receipt_lines(c.change.history[0], 0, false)
         assert going[0] is .Heading("Being deleted for good", _, 1, _)
         assert read(c) == ("0 GB", "free again", "Deleting 1 of 1")
-        assert next_job(mut c).is_some()
-        receive_change(mut c, Reply { result: .Reaped(.Deleted, .None) })
+        assert leech.next_job(mut c.change).is_some()
+        leech.receive_change(mut c.change, leech.Reply { result: .Reaped(.Deleted, .None) })
         assert read(c) == ("6.6 GB", "free again", "5.8 GB more when you empty the Trash")
         c.width = 600.0
         assert read(c).2 == "5.8 GB more in the Trash"
-        c.history[0].items[1].fate = .Partial
+        c.change.history[0].items[1].fate = .Partial
         assert read(c).0.is_empty() && read(c).1.starts_with("Partly deleted")
     }
 }
 
 test "the red is the time left, and a new choice moves it to its own Undo" {
     provide { std.sys.MemFs, leech.Disk.Live, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
-        let (c, s) = trial_change()?
-        let w = ui.Scene.open<Act>(512, 1120.0, 740.0)
+        let (c, s) = trial_window()?
+        let w = ui.Scene.open<leech.Act>(512, 1120.0, 740.0)
         let sh = ui.FakeShell {}
         w.prefer(.Instant)
-        c.a.reduced = true
+        c.reduced = true
         let tide = plate_id().child("clip").child("tide")
         let line = body_id().child("dock").child("clock").child("lateat").child("late").child("line")
-        take_ticks(mut c, [1], true)
+        leech.take_ticks(mut c.change, [1], true)
         w.invalidate()
         let _ = w.step_with(c, mut sh, ui.OutlineText {}, change_draw)
         assert w.rect_of(tide).is_none() && w.rect_of(line).is_none()
-        queue_release(mut c, s)
-        for (left, share) in [(GRACE, 1.0f32), (4000000000, 0.5), (3500000001, 0.5), (1, 0.125)] {
-            c.remaining = left
+        leech.queue_release(mut c.change, s)
+        for (left, share) in [(leech.GRACE, 1.0f32), (4000000000, 0.5), (3500000001, 0.5), (1, 0.125)] {
+            c.change.remaining = left
             w.invalidate()
             let _ = w.step_with(c, mut sh, ui.OutlineText {}, change_draw)
             let .Some(plate) = w.rect_of(plate_id()) else { assert false; return }
@@ -183,15 +183,15 @@ test "the red is the time left, and a new choice moves it to its own Undo" {
             assert red.x == plate.x && std.f32.abs(red.w - plate.w * share) < 0.6
             assert w.rect_of(line).is_none()
         }
-        c.a.reduced = false
-        c.remaining = 3000000000
+        c.reduced = false
+        c.change.remaining = 3000000000
         assert std.f32.abs(dock_left(c) - 0.375) < 0.0001
-        take_ticks(mut c, [0], true)
+        leech.take_ticks(mut c.change, [0], true)
         w.invalidate()
         let _ = w.step_with(c, mut sh, ui.OutlineText {}, change_draw)
         assert w.rect_of(tide).is_none() && w.rect_of(line).is_some()
-        expire(mut c)
-        take_ticks(mut c, [0], false)
+        leech.expire(mut c.change)
+        leech.take_ticks(mut c.change, [0], false)
         w.invalidate()
         let _ = w.step_with(c, mut sh, ui.OutlineText {}, change_draw)
         assert w.rect_of(tide).is_none() && w.rect_of(line).is_none()
@@ -200,22 +200,22 @@ test "the red is the time left, and a new choice moves it to its own Undo" {
 
 test "a resting dock never wakes the window" {
     provide { std.sys.MemFs, leech.Disk.Live, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
-        let (c, _) = trial_change()?
-        let w = ui.Scene.open<Act>(512, 1120.0, 740.0)
+        let (c, _) = trial_window()?
+        let w = ui.Scene.open<leech.Act>(512, 1120.0, 740.0)
         let sh = ui.FakeShell {}
         for phase in 0..4u64 {
             match phase {
-                1 => take_ticks(mut c, [0, 1], true),
-                2 => take_ticks(mut c, [0, 1], false),
-                3 => { c.a.folders.clear(); c.a.welcome = true },
+                1 => leech.take_ticks(mut c.change, [0, 1], true),
+                2 => leech.take_ticks(mut c.change, [0, 1], false),
+                3 => { c.change.a.folders.clear(); c.change.a.welcome = true },
                 _ => {},
             }
             w.invalidate()
             for _ in 0..3 { let _ = w.step_with(c, mut sh, ui.OutlineText {}, change_draw) }
             assert w.step_with(c, mut sh, ui.OutlineText {}, change_draw) == .Idle
         }
-        assert clean_receipt(Totals { gone: 1, trash: 2 })
-        assert !clean_receipt(Totals { gone: 1, partial: 1 })
-        assert !clean_receipt(Totals { left: 1 })
+        assert leech.clean_receipt(leech.Totals { gone: 1, trash: 2 })
+        assert !leech.clean_receipt(leech.Totals { gone: 1, partial: 1 })
+        assert !leech.clean_receipt(leech.Totals { left: 1 })
     }
 }

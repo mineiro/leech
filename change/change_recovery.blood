@@ -1,0 +1,51 @@
+namespace leech
+
+/// Observe the engine's existing directory reads, including parallel ones.
+/// Never descend into a remainder to offer its contents as a fresh build.
+layer WatchRemainders(found: std.sync.Channel<str>): Disk needs { Disk } {
+    fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
+        if dir.ends_with(".leech-deleting") {
+            let _ = found.send(dir.clone())
+            return []
+        }
+        let entries = Disk.list(dir)?
+        for e in entries {
+            if e.kind == .Dir && e.name.ends_with(".leech-deleting") {
+                let _ = found.send(std.path.join(dir, e.name))
+            }
+        }
+        entries
+    }
+    ..
+}
+
+/// Used for display and comparison only. A log path is escaped text and
+/// must never authorize a filesystem lookup, a restore or another deletion.
+pub fn aside_name(path: str) -> str {
+    std.path.join(std.path.parent(path) ?? "/", ".${last_part(path)}.leech-deleting")
+}
+
+pub fn record_remainder(mut c: ChangeState, path: str) needs { Disk } {
+    if c.remnants.contains(path) || directory_id(path).is_none() { return }
+    c.remnants.push(path.clone())
+    if c.flight is .Some(k) && aside_name(c.history[k.j].items[k.i].folder.finding.path) == path { return }
+    for b in c.history {
+        for x in b.items {
+            if (x.fate == .Aside || x.fate == .Partial) && aside_name(x.folder.finding.path) == path { return }
+        }
+    }
+    let shown = tilde(escaped(path), c.home)
+    for entry in mut c.old {
+        for row in mut entry.rows {
+            if row.remainder == shown || row.remainder == escaped(path) { return }
+            if row.action == "start" && row.how == "delete" && aside_name(row.path) == shown {
+                row.remainder = shown.clone()
+                return
+            }
+        }
+    }
+    if c.old.is_empty() || !c.old[c.old.len() - 1].at.is_empty() { c.old.push(LogEntry { at: "" }) }
+    let j = c.old.len() - 1
+    c.old[j].sums.interrupted += 1
+    c.old[j].rows.push(LogRow { path: shown.clone(), action: "found", how: "delete", mb: 0, remainder: shown })
+}

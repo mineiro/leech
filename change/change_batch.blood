@@ -1,29 +1,29 @@
 /// Only memory holds the queue. A receipt is never a list of jobs to replay.
-namespace gui
+namespace leech
 
-const GRACE: u64 = 8000000000
-const PARTIAL: str = "only part of it was deleted; the rest is in "
+pub const GRACE: u64 = 8000000000
+pub const PARTIAL: str = "only part of it was deleted; the rest is in "
 
 /// Cancelled holds an untouched slot so outstanding worker indices stay
 /// valid. Only a successful restore from the Trash can be Back.
 @derive(Copy, Eq)
-enum Fate { Waiting, Moving, Putting, Gone, Trash, Back, Failed, Partial, Aside, Unknown, Kept, Missing, Cancelled }
+pub enum Fate { Waiting, Moving, Putting, Gone, Trash, Back, Failed, Partial, Aside, Unknown, Kept, Missing, Cancelled }
 
 /// The parent engine and its existing logs both use skipped reasons.
 /// Distinguish relocation from refusal in both views.
-fn skip_fate(why: str) -> Fate {
+pub fn skip_fate(why: str) -> Fate {
     if why.starts_with(PARTIAL) { return .Partial }
     if why.contains("${MOVED_TO}/") && why.ends_with(".leech-deleting") { return .Aside }
     if why == UNVERIFIED || why == "its project was moved meanwhile" || why == "it changed while being moved" || why == "it is gone" { return .Unknown }
     .Failed
 }
 
-fn skip_words(why: str) -> str {
-    if why.starts_with("it is on another disk than the Trash") { return "On another disk, so it can't go to this Mac's Trash." }
+pub fn skip_words(why: str) -> str {
+    if why.starts_with("it is on another disk than the Trash") { return if std.os.macos() { "On another disk, so it can't go to this Mac's Trash." } else { "On another disk, so it can't go to the Trash." } }
     why.clone()
 }
 
-struct Item {
+pub struct Item {
     folder: Folder, fate: Fate, step: u64, root: str,
     /// Only a successful Trash move supplies a destination for put_back.
     detail: str = "",
@@ -32,7 +32,7 @@ struct Item {
     undo_move: bool = false, retick: bool = false,
 }
 
-struct Batch {
+pub struct Batch {
     items: Vec<Item> = [],
     /// A rescan can exclude pending folders. Keep the original scale.
     scanned_bytes: u64 = 1,
@@ -40,13 +40,13 @@ struct Batch {
     unsaved: bool = false,
     step: u64 = 0, next: u64 = 0,
     at: std.time.Timestamp,
-    places: leech.Places,
+    places: Places,
 }
 
 @derive(Copy, Eq)
-struct Slot { j: u64, i: u64 }
+pub struct Slot { j: u64, i: u64 }
 
-struct Totals {
+pub struct Totals {
     wait: u64 = 0, waiting_bytes: u64 = 0, gone: u64 = 0, freed: u64 = 0,
     trash: u64 = 0, trash_bytes: u64 = 0, left: u64 = 0, back: u64 = 0,
     moving_bytes: u64 = 0,
@@ -55,7 +55,7 @@ struct Totals {
     warning: bool = false,
 }
 
-fn totals(b: Batch) -> Totals {
+pub fn totals(b: Batch) -> Totals {
     let s = Totals { warning: b.unsaved }
     for x in b.items {
         if !x.issue.is_empty() { s.warning = true }
@@ -77,18 +77,18 @@ fn totals(b: Batch) -> Totals {
     s
 }
 
-fn working(c: Change) -> bool {
+pub fn working(c: ChangeState) -> bool {
     c.remaining > 0 || !c.deleting.is_empty() || !c.immediate.is_empty() || c.flight.is_some()
 }
 
-fn can_stop(c: Change) -> bool {
+pub fn can_stop(c: ChangeState) -> bool {
     if !c.deleting.is_empty() { return true }
     for k in c.immediate { if c.history[k.j].items[k.i].fate == .Moving { return true } }
     if c.flight is .Some(k) { return c.history[k.j].items[k.i].fate != .Putting }
     false
 }
 
-fn showing(c: Change) -> Option<u64> {
+pub fn showing(c: ChangeState) -> Option<u64> {
     if c.remaining > 0 { return .Some(c.history.len() - 1) }
     if !c.deleting.is_empty() { return .Some(c.deleting[0]) }
     if c.flight is .Some(k) { return .Some(k.j) }
@@ -96,25 +96,25 @@ fn showing(c: Change) -> Option<u64> {
     c.receipt
 }
 
-fn notify(mut c: Change, text: str) {
+pub fn notify(mut c: ChangeState, text: str) {
     c.notice = text.clone()
     c.until = c.now + 4500000000
 }
 
-fn changed_list(mut c: Change) {
+pub fn changed_list(mut c: ChangeState) {
     c.past.clear()
     c.future.clear()
     c.a.folders.sort_by { x, y => y.finding.bytes.cmp(x.finding.bytes) }
     reset_rows(mut c)
 }
 
-fn set_clock(mut c: Change, j: u64) {
+pub fn set_clock(mut c: ChangeState, j: u64) {
     c.remaining = if j < c.history.len() && totals(c.history[j]).wait > 0 { GRACE } else { 0 }
     c.last_frame = 0
 }
 
 /// Follow the neighbour by path even if removing a child reorders projects.
-fn neighbour(c: Change) -> (str, bool) {
+pub fn neighbour(c: ChangeState) -> (str, bool) {
     if !c.direct || c.cursor == 0 || c.rows.len() < 2 { return ("", false) }
     let r = c.rows[if c.cursor < c.rows.len() { c.cursor } else { c.cursor - 2 }]
     if r.head { return (c.a.folders[c.groups[r.i].folders[0]].head.clone(), true) }
@@ -123,7 +123,7 @@ fn neighbour(c: Change) -> (str, bool) {
 
 /// No filesystem work on the input path. Even within a merged batch the
 /// indices stay stable while a move or a restore is out with the worker.
-fn queue_release(mut c: Change, s: Scanner) needs { std.sys.Clock } {
+pub fn queue_release(mut c: ChangeState, s: Scanner) needs { std.sys.Clock } {
     if c.quitting || c.a.scanning || c.pane != 0 || c.sheet != 0 || c.a.latched() == 0 { return }
     if c.remaining == 0 { c.history.push(Batch { at: std.sys.Clock.wall(), places: s.places.clone(), scanned_bytes: c.scanned_bytes }) }
     let j = c.history.len() - 1
@@ -133,7 +133,7 @@ fn queue_release(mut c: Change, s: Scanner) needs { std.sys.Clock } {
     let left: Vec<Folder> = []
     for f in c.a.folders {
         if !f.latched || !f.refusal.is_empty() { left.push(f.clone()); continue }
-        let fate = if leech.to_trash(f.level) { Fate.Moving } else { Fate.Waiting }
+        let fate = if to_trash(f.level) { Fate.Moving } else { Fate.Waiting }
         if fate == .Moving { c.immediate.push(Slot { j, i: c.history[j].items.len() }) }
         c.history[j].items.push(Item { folder: Folder { latched: false, ..f.clone() }, step, fate, root: c.a.root_shown.clone() })
     }
@@ -160,7 +160,7 @@ fn queue_release(mut c: Change, s: Scanner) needs { std.sys.Clock } {
     set_clock(mut c, j)
 }
 
-fn return_folder(mut c: Change, f: Folder, on: bool) {
+pub fn return_folder(mut c: ChangeState, f: Folder, on: bool) {
     if c.a.scanning { c.returned.push(Folder { latched: on, ..f.clone() }); return }
     if c.guarded.contains(f.finding.path) || c.kept.contains(f.finding.path) { return }
     for other in mut c.a.folders {
@@ -174,7 +174,7 @@ fn return_folder(mut c: Change, f: Folder, on: bool) {
     c.a.folders.push(Folder { latched: on, ..f.clone() })
 }
 
-fn give_back(mut c: Change, k: Slot, fate: Fate, on: bool) {
+pub fn give_back(mut c: ChangeState, k: Slot, fate: Fate, on: bool) {
     c.history[k.j].items[k.i].fate = fate
     if c.history[k.j].items[k.i].root == c.a.root_shown {
         let f = c.history[k.j].items[k.i].folder.clone()
@@ -183,14 +183,14 @@ fn give_back(mut c: Change, k: Slot, fate: Fate, on: bool) {
     }
 }
 
-fn queue_put(mut c: Change, k: Slot, on: bool) {
+pub fn queue_put(mut c: ChangeState, k: Slot, on: bool) {
     c.history[k.j].items[k.i].issue = ""
     c.history[k.j].items[k.i].retick = on
     c.history[k.j].items[k.i].fate = .Putting
     c.immediate.push(k)
 }
 
-fn request_restore(mut c: Change, j: u64, which: Option<u64>) {
+pub fn request_restore(mut c: ChangeState, j: u64, which: Option<u64>) {
     if j >= c.history.len() { return }
     for i in 0..c.history[j].items.len() {
         if (which.is_none() || which == .Some(i)) && c.history[j].items[i].fate == .Trash {
@@ -200,17 +200,17 @@ fn request_restore(mut c: Change, j: u64, which: Option<u64>) {
 }
 
 /// Undo and its label use exactly the same set, including a move in flight.
-fn undoable(x: Item, waiting: bool) -> bool {
+pub fn undoable(x: Item, waiting: bool) -> bool {
     x.step > 0 && (x.fate == .Trash || (x.fate == .Moving && !x.undo_move) || (waiting && x.fate == .Waiting))
 }
 
-fn undo_step(b: Batch, waiting: bool) -> u64 {
+pub fn undo_step(b: Batch, waiting: bool) -> u64 {
     let step = 0u64
     for x in b.items { if undoable(x, waiting) { step = std.num.max(step, x.step) } }
     step
 }
 
-fn undo_words(c: Change) -> str {
+pub fn undo_words(c: ChangeState) -> str {
     let b = c.history[c.history.len() - 1]
     let step = undo_step(b, true)
     let (back, still) = (0u64, 0u64)
@@ -229,7 +229,7 @@ fn undo_words(c: Change) -> str {
     "Undo $back · $still will still wait"
 }
 
-fn discard_cancelled(mut c: Change, j: u64) {
+pub fn discard_cancelled(mut c: ChangeState, j: u64) {
     // A preflight refusal never started a transaction. Its reason stays
     // on the folder even if Undo cancels the rest of the round.
     if j + 1 != c.history.len() || c.history[j].logged || c.history[j].unsaved { return }
@@ -240,7 +240,7 @@ fn discard_cancelled(mut c: Change, j: u64) {
     if j == 0 && !c.old.is_empty() { c.older = .Some(c.old.len() - 1) }
 }
 
-fn request_undo(mut c: Change) {
+pub fn request_undo(mut c: ChangeState) {
     c.quitting = false
     if c.remaining == 0 && (!c.deleting.is_empty() || c.stopping) { stop_all(mut c); return }
     let j = c.history.len()
@@ -281,7 +281,7 @@ fn request_undo(mut c: Change) {
 
 /// Stop is global. Never pretend the one folder already handed off is safe.
 /// Restorations requested by Undo are allowed to complete.
-fn stop_all(mut c: Change) {
+pub fn stop_all(mut c: ChangeState) {
     c.quitting = false
     if c.flight is .Some(k) {
         c.stopping = true
@@ -304,13 +304,13 @@ fn stop_all(mut c: Change) {
     notify(mut c, if c.flight.is_some() { "Stopping after the current folder." } else { "Stopped. All untouched folders were kept." })
 }
 
-fn expire(mut c: Change) {
+pub fn expire(mut c: ChangeState) {
     if c.remaining > 0 { c.deleting.push(c.history.len() - 1) }
     c.remaining = 0
 }
 
 /// Sample only after presenting Undo and processing that frame's input.
-fn advance_clock(mut c: Change, now: u64) {
+pub fn advance_clock(mut c: ChangeState, now: u64) {
     if c.remaining == 0 { return }
     if c.sheet != 0 || c.a.choosing || c.holding_stop { c.last_frame = 0; return }
     if c.last_frame != 0 && now > c.last_frame {
@@ -320,7 +320,7 @@ fn advance_clock(mut c: Change, now: u64) {
     c.last_frame = now
 }
 
-fn leave_window(mut c: Change, explicit: bool) {
+pub fn leave_window(mut c: ChangeState, explicit: bool) {
     // Menu Quit changes the exit condition, never the deadline. Dismiss
     // shortcuts and Commands so that Undo is visible and the clock resumes.
     c.quitting = explicit

@@ -1,123 +1,6 @@
 namespace gui
 
-test "second 1 a chosen root or link inside a volume Trash is off limits" {
-    provide { std.sys.MemFs, leech.Disk.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, s) = trial_change()?
-        std.sys.Fs.make_dir_all("/volume/.Trashes/501")?
-        std.sys.Fs.rename("/w/tool", "/volume/.Trashes/501/tool")?
-        std.sys.Fs.symlink("/volume/.Trashes/501", "/linked")?
-        for root in ["/volume/.Trashes/501", "/linked"] {
-            let p = s.places.clone()
-            p.root = root.clone()
-            begin_change(mut c, mut s, move p, 0)
-            while c.a.scanning { scan_change_some(mut c, mut s, false) }
-            assert c.a.folders.is_empty()
-        }
-    }
-}
-
-test "second 1 moving the tree into another Trash before the worker starts saves it" {
-    provide { std.sys.MemFs, leech.Disk.Live, leech.Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, s) = trial_change()?
-        act(mut c, .Offer(1))
-        release(mut c, s)
-        std.sys.Fs.make_dir_all("/volume/.Trashes/501")?
-        std.sys.Fs.rename("/w/tool", "/volume/.Trashes/501/tool")?
-        std.sys.Fs.symlink("/volume/.Trashes/501/tool", "/w/tool")?
-        finish_quit(mut c)
-        assert std.sys.Fs.exists("/volume/.Trashes/501/tool/target/app")?
-    }
-}
-
-/// The log start follows remeasurement and precedes the engine's rename.
-layer LateShield: leech.Reaper needs { leech.Reaper, std.sys.Fs } {
-    fn append(path: str, text: str) fails { std.sys.IoError } {
-        leech.Reaper.append(path, text)?
-        if text.contains("\tstart\t") {
-            std.sys.Fs.make_dir_all("/h/.config/leech")?
-            std.sys.write_text("/h/.config/leech/protected", "/w/tool/target\n/w/web/node_modules\n")?
-        }
-    }
-    ..
-}
-
-test "second 2 protection added after remeasurement wins for permanent and Trash moves" {
-    provide { std.sys.MemFs, leech.Disk.Live, leech.Reaper.Live, LateShield, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, s) = trial_change()?
-        act(mut c, .Offer(1))
-        release(mut c, s)
-        expire(mut c)
-        finish_one(mut c, false)
-        assert std.sys.Fs.exists("/w/tool/target/app")?
-        assert c.history[0].items[0].detail.contains("protected")
-        std.sys.Fs.remove(s.places.guards.file)?
-        let .Some(i) = folder_index(c, "/w/web/node_modules") else { assert false; return }
-        take_ticks(mut c, [i], true)
-        release(mut c, s)
-        assert c.history.len() == 2 && c.history[1].items[0].detail.contains("protected")
-        assert std.sys.Fs.exists("/w/web/node_modules/pkg")?
-    }
-}
-
-test "second 2 a stale window cannot claim a moved or replaced folder is protected" {
-    provide { std.sys.MemFs, leech.Disk.Live, leech.Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, s) = trial_change()?
-        c.guard_file = s.places.guards.file.clone()
-        std.sys.Fs.rename("/w/tool/target", "/w/tool/.target.leech-deleting")?
-        assert !edit_guard(mut c, "/h", "/w/tool/target", true)
-        assert c.notice.contains("moved") && c.notice.contains("deleted")
-        std.sys.Fs.make_dir_all("/w/tool/target")?
-        assert !edit_guard(mut c, "/h", "/w/tool/target", true)
-        assert c.notice.contains("replaced")
-        assert !std.sys.Fs.exists(c.guard_file)?
-    }
-}
-
-test "second 2 an editor holding the protection lock excludes a destructive move" {
-    provide { std.sys.MemFs, leech.Disk.Live, leech.Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, s) = trial_change()?
-        act(mut c, .Offer(1))
-        release(mut c, s)
-        std.sys.Fs.make_dir_all("/h/.config/leech")?
-        let lock = std.sys.Fs.lock_path(s.places.guards.file)?
-        defer std.sys.Fs.Lock.release(move lock)
-        finish_quit(mut c)
-        assert std.sys.Fs.exists("/w/tool/target/app")?
-    }
-}
-
-/// A second editor cannot enter during the actual move. The long part
-/// (removing the isolated tree) must not keep that editor waiting.
-layer CheckMoveLock: leech.FolderMove needs { leech.FolderMove, std.sys.Fs } {
-    fn rename(from: str, to: str, src: std.sys.FileId, dst: std.sys.FileId, item: std.sys.FileId) fails { std.sys.IoError } {
-        let lock = std.sys.Fs.try_lock_path("/h/.config/leech/protected")?
-        let free = lock.is_some()
-        unlock(move lock)
-        assert !free
-        leech.FolderMove.rename(from, to, src, dst, item)?
-    }
-    ..
-}
-
-test "second 2 the worker holds the editor lock through both kinds of rename" {
-    provide { std.sys.MemFs, leech.Disk.Live, leech.Reaper.Live, MemoryMove, CheckMoveLock, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, s) = trial_change()?
-        take_ticks(mut c, [0, 1], true)
-        queue_release(mut c, s)
-        expire(mut c)
-        while next_job(mut c) is .Some(job) {
-            receive_change(mut c, perform_move(move job))
-            let lock = std.sys.Fs.try_lock_path(s.places.guards.file)?
-            let free = lock.is_some()
-            unlock(move lock)
-            assert free
-        }
-        let t = totals(c.history[0])
-        assert t.trash == 1 && t.gone == 1
-    }
-}
-
-fn key_turn(mut c: Change, mut w: ui.Scene<Act>, key: i32) {
+fn key_turn(mut c: Window, mut w: ui.Scene<leech.Act>, key: i32) {
     if shortcut(c, chord(key, 1), w.focused() == search_id()) is .Some(m) {
         ui.dispatch_with(mut w, mut c, move m, change_draw, change_on)
     }
@@ -125,37 +8,37 @@ fn key_turn(mut c: Change, mut w: ui.Scene<Act>, key: i32) {
 
 test "second 3 Find Select All Delete in one poll from History cannot touch a selection" {
     provide { std.sys.MemFs, leech.Disk.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, _) = trial_change()?
-        let w = ui.Scene.open<Act>(512, 1120.0, 740.0)
+        let (c, _) = trial_window()?
+        let w = ui.Scene.open<leech.Act>(512, 1120.0, 740.0)
         let sh = ui.FakeShell {}
         act(mut c, .Tab(1))
         let _ = w.step_with(c, mut sh, ui.OutlineText {}, change_draw)
         presented_change(mut c, w)
         let keys: Vec<i32> = ['f', 'a', 127]
         for k in keys { key_turn(mut c, mut w, k) }
-        assert c.a.latched() == 0 && c.effects.is_empty()
+        assert c.change.a.latched() == 0 && c.change.effects.is_empty()
     }
 }
 
 test "second 3 a keyboard release waits for the actual selection to be shown" {
     provide { std.sys.MemFs, leech.Disk.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, _) = trial_change()?
-        let w = ui.Scene.open<Act>(512, 1120.0, 740.0)
+        let (c, _) = trial_window()?
+        let w = ui.Scene.open<leech.Act>(512, 1120.0, 740.0)
         let sh = ui.FakeShell {}
         key_turn(mut c, mut w, 'a')
         key_turn(mut c, mut w, 127)
-        assert c.a.latched() > 0 && c.effects.is_empty()
+        assert c.change.a.latched() > 0 && c.change.effects.is_empty()
         let _ = w.step_with(c, mut sh, ui.OutlineText {}, change_draw)
         presented_change(mut c, w)
         key_turn(mut c, mut w, 127)
-        assert c.effects.len() == 1
+        assert c.change.effects.len() == 1
     }
 }
 
 test "second 3 opening Commands cannot authorize an unseen selection with Return" {
     provide { std.sys.MemFs, leech.Disk.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, _) = trial_change()?
-        let w = ui.Scene.open<Act>(512, 1120.0, 740.0)
+        let (c, _) = trial_window()?
+        let w = ui.Scene.open<leech.Act>(512, 1120.0, 740.0)
         let sh = ui.FakeShell {}
         key_turn(mut c, mut w, 'a')
         key_turn(mut c, mut w, 'k')
@@ -164,146 +47,37 @@ test "second 3 opening Commands cannot authorize an unseen selection with Return
         if shortcut(c, chord(13, 0), true) is .Some(m) {
             ui.dispatch_with(mut w, mut c, move m, change_draw, change_on)
         }
-        for e in c.effects { assert !(e is .Release(_)) }
+        for e in c.change.effects { assert !(e is .Release(_)) }
     }
 }
 
 test "second 4 presenting the neighbour and waiting never arms it" {
     provide { std.sys.MemFs, leech.Disk.Live, leech.Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, s) = trial_change()?
-        for f in mut c.a.folders { f.level = .Rebuild; f.days = 5 }
-        let w = ui.Scene.open<Act>(512, 1120.0, 740.0)
+        let (c, s) = trial_window()?
+        for f in mut c.change.a.folders { f.level = .Rebuild; f.days = 5 }
+        let w = ui.Scene.open<leech.Act>(512, 1120.0, 740.0)
         let sh = ui.FakeShell {}
         act(mut c, .Navigate(1))
-        c.visible = true
+        c.change.visible = true
         act(mut c, .Direct)
-        assert c.effects.len() == 1
-        c.effects.clear()
-        release(mut c, s)
+        assert c.change.effects.len() == 1
+        c.change.effects.clear()
+        leech.release(mut c.change, s)
         scroll_change(mut c, mut w)
         let _ = w.step_with(c, mut sh, ui.OutlineText {}, change_draw)
         assert row_visible(c, w)
         presented_change(mut c, w)
-        c.now = 500000001
-        c.visible = true
+        c.change.now = 500000001
+        c.change.visible = true
         act(mut c, .Direct)
-        assert !c.armed && c.effects.is_empty() && c.a.latched() == 0
-    }
-}
-
-test "second 5 close receives a late Trash reply and drains accepted restores only" {
-    for undo in [true, false] {
-        provide { std.sys.MemFs, leech.Disk.Live, leech.Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-            let (c, s) = trial_change()?
-            take_ticks(mut c, [0, 1], true)
-            queue_release(mut c, s)
-            let .Some(job) = next_job(mut c) else { assert false; return }
-            let reply = perform(move job)
-            let jobs = std.sync.Channel.new<ChangeJob>(2)
-            defer std.sync.Channel.release(move jobs)
-            let done = std.sync.Channel.new<Reply>(2)
-            defer std.sync.Channel.release(move done)
-            if undo {
-                request_undo(mut c)
-                assert done.send(move reply).is_ok()
-            } else {
-                receive_change(mut c, move reply)
-                request_restore(mut c, 0, .None)
-            }
-            assert done.send(Reply { result: .Restored(.None) }).is_ok()
-            assert finish_window(mut c, jobs, done) == 0
-            let .Ok(back) = jobs.try_recv() else { assert false; return }
-            assert back.restore.is_some() && perform(move back).result is .Restored(.None)
-            assert !working(c) && jobs.try_recv().is_err()
-            assert std.sys.Fs.exists("/w/web/node_modules/pkg")? && std.sys.Fs.exists("/w/tool/target/app")?
-        }
+        assert !c.change.armed && c.change.effects.is_empty() && c.change.a.latched() == 0
     }
 }
 
 test "second 5 menu Quit cannot jump a full queue ahead of Undo or Close" {
-    let c = Change { a: App.empty(false) }
-    leave_window(mut c, true)
+    let c = Window {}
+    leech.leave_window(mut c.change, true)
     assert !quitting(c, true, 16)
     assert quitting(c, false, 16)
     assert quitting(c, true, 1)
-}
-
-test "second 6 Put back refuses a different project under the same name" {
-    provide { std.sys.MemFs, leech.Disk.Live, leech.Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, s) = trial_change()?
-        take_ticks(mut c, [0], true)
-        release(mut c, s)
-        std.sys.Fs.rename("/w/web", "/w/old")?
-        std.sys.Fs.make_dir_all("/w/web")?
-        request_restore(mut c, 0, .None)
-        finish_one(mut c, false)
-        assert !std.sys.Fs.exists("/w/web/node_modules")? && c.notice.contains("parent")
-        assert totals(c.history[0]).trash == 1
-    }
-}
-
-test "second 6 missing Trash item stops offering Put back" {
-    provide { std.sys.MemFs, leech.Disk.Live, leech.Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, s) = trial_change()?
-        take_ticks(mut c, [0], true)
-        release(mut c, s)
-        std.sys.Fs.rename(c.history[0].items[0].detail, "/w/moved")?
-        request_restore(mut c, 0, .None)
-        finish_one(mut c, false)
-        assert totals(c.history[0]).trash == 0 && c.notice.contains("Trash")
-        request_restore(mut c, 0, .None)
-        assert !working(c)
-    }
-}
-
-layer UnreadableTrash: leech.Disk needs { leech.Disk } {
-    fn lstat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
-        if path.ends_with("web-node_modules") { fail std.sys.io(.Denied, path) }
-        leech.Disk.lstat(path)?
-    }
-    ..
-}
-
-test "second 6 a temporary read error is retryable, a vanished item retires without a click" {
-    provide { std.sys.MemFs, leech.Disk.Live, leech.Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, s) = trial_change()?
-        take_ticks(mut c, [0], true)
-        release(mut c, s)
-        provide { UnreadableTrash } {
-            assert !refresh_trash(mut c)
-            request_restore(mut c, 0, .None)
-            finish_one(mut c, false)
-            assert totals(c.history[0]).trash == 1 && c.notice.contains("check")
-        }
-        std.sys.Fs.rename(c.history[0].items[0].detail, "/w/elsewhere")?
-        assert refresh_trash(mut c)
-        assert totals(c.history[0]).missing == 1 && totals(c.history[0]).trash == 0
-    }
-}
-
-test "second 7 History matches ends by operation and original path within a batch" {
-    let at = "2026-01-02T03:04:05Z"
-    let log = "$at\tdelete\tstart\t30\t/h/x/target\n$at\tdelete\tstart\t20\t/h/y/target\n$at\tdelete\tdeleted\t20\t/h/y/target\n"
-    let old = earlier(log, "/h")
-    assert old.len() == 1 && old[0].rows.len() == 2
-    assert past_title(old[0].sums).contains("Interrupted") && old[0].sums.gone == 1
-}
-
-test "second 7 a hidden remainder without a log reaches History and is never offered" {
-    provide { std.sys.MemFs, leech.Disk.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, s) = trial_change()?
-        let path = "/w/tool/.target.leech-deleting"
-        std.sys.Fs.make_dir_all("$path/child/target")?
-        std.sys.write_text("$path/child/Cargo.toml", "")?
-        let p = s.places.clone()
-        begin_change(mut c, mut s, move p, 0)
-        while c.a.scanning { scan_change_some(mut c, mut s, false) }
-        assert !c.old.is_empty() && c.old[0].rows[0].path == path
-        assert c.a.folders.len() == 2
-    }
-}
-
-test "second 8 sparse sizes describe deleted files without promising disk space" {
-    let s = Totals { gone: 1, freed: 490000000 }
-    assert result_words(s).0 == "490 MB deleted"
 }

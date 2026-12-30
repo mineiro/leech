@@ -20,8 +20,8 @@ for app in "$work/disk/Leech.app" "$work/zip/Leech.app"; do
     xcrun stapler validate -q "$app"
     said=$("$app/Contents/MacOS/Leech" --version)
     [ "$said" = "$version" ] || { echo "it says it is $said" >&2; exit 1; }
-    for part in jar jar-light; do
-        [ -f "$app/Contents/Resources/$part/jar_back.png" ] || { echo "its $part pictures are missing" >&2; exit 1; }
+    for picture in mascot.png leech-rest.png Leech.icns; do
+        [ -f "$app/Contents/Resources/$picture" ] || { echo "missing $picture" >&2; exit 1; }
     done
 done
 echo "ok: Leech $version runs on macOS $(sw_vers -productVersion), $(uname -m)"

@@ -20,7 +20,6 @@ if otool -L "$app/Contents/MacOS/Leech" | grep -E "^[[:space:]]" | grep -vE "^[[
     echo "the app still needs these from this Mac" >&2
     exit 1
 fi
-cp -R app/assets/jar app/assets/jar-light "$app/Contents/Resources/"
 cp assets/icons/leech-mascot.icns "$app/Contents/Resources/Leech.icns"
 cp assets/icons/leech-rest.png "$app/Contents/Resources/"
 cp -R assets/icons/alternates "$app/Contents/Resources/"

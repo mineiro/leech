@@ -1,13 +1,13 @@
 /// The first scan, recoverable errors, and what the scanner deliberately left out.
 namespace gui
 
-fn first_scan(c: Change, mut v: ui.View<Act>) {
+fn first_scan(c: Window, mut v: ui.View<leech.Act>) {
     let p = paint(c)
-    label(mut v, "title", "Some folders on this Mac can be made again", p.text, 19.0, 2)
+    label(mut v, "title", if std.os.macos() { "Some folders on this Mac can be made again" } else { "Some folders on this computer can be made again" }, p.text, 19.0, 2)
     label(mut v, "explain", "Leech finds them and says how each one comes back. You choose what goes.", p.sub, 13.0, 0)
     v.col("kinds", ui.Box { w: .Fixed(406.0), style: framed(mut v, p.card, p.edge, 10.0) }) { mut v =>
         let i = 0u64
-        for (title, action) in [("What this Mac rebuilds", "Deleted for good"), ("What downloads again", "Moved to the Trash"), ("What may hold work", "You tick it by hand")] {
+        for (title, action) in [(if std.os.macos() { "What this Mac rebuilds" } else { "What this computer rebuilds" }, "Deleted for good"), ("What downloads again", "Moved to the Trash"), ("What may hold work", "You tick it by hand")] {
             if i > 0 { edge(mut v, "e$i", p.hair) }
             v.row_ix(i, ui.Box { h: .Fixed(36.0), align: .Center, gap: 10.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
                 if i == 2 { icon(mut v, "hand", "hand.raised", 12.0, p.sub) } else { square(mut v, p, i == 0, true) }
@@ -20,39 +20,39 @@ fn first_scan(c: Change, mut v: ui.View<Act>) {
     }
     v.row("actions", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
         small(mut v, p, "choose", "Choose another folder…", .Choose)
-        if !c.a.starts.is_empty() {
-            let root = c.a.starts[0].clone()
+        if !c.change.a.starts.is_empty() {
+            let root = c.change.a.starts[0].clone()
             let style = v.style(ui.Style { radius: 7.0, bg: .Some(rgb(p.red)), hover_bg: .Some(rgb(BLOOD)) })
             v.row("start", ui.Box { w: .Hug, h: .Fixed(30.0), pad: ui.Insets.xy(14.0, 0.0), align: .Center, style }) { mut v =>
                 v.on_click(.Scan(root.clone()))
-                label(mut v, "scan", "Scan ${tilde(root, c.home)}", 0xffffff, 13.0, 2)
+                label(mut v, "scan", "Scan ${leech.tilde(root, c.change.home)}", 0xffffff, 13.0, 2)
             }
         }
     }
 }
 
-fn message_page(c: Change, mut v: ui.View<Act>) {
+fn message_page(c: Window, mut v: ui.View<leech.Act>) {
     let p = paint(c)
     v.col("message", ui.Box { h: .Fill, gap: 14.0, align: .Center, justify: .Center }) { mut v =>
-        if c.pane == 1 {
+        if c.change.pane == 1 {
             icon(mut v, "clock", "clock", 30.0, p.mute)
-            label(mut v, "none", if c.log_error { "Can’t read the clean-up log" } else { "No clean-ups yet" }, p.text, 18.0, 2)
-            if c.log_error { small(mut v, p, "log", "Show the log", .Reveal(c.log.clone())) }
-        } else if !c.a.note.is_empty() || c.unreadable > 0 {
+            label(mut v, "none", if c.change.log_error { "Can’t read the clean-up log" } else { "No clean-ups yet" }, p.text, 18.0, 2)
+            if c.change.log_error { small(mut v, p, "log", "Show the log", .Reveal(c.change.log.clone())) }
+        } else if !c.change.a.note.is_empty() || c.change.unreadable > 0 {
             icon(mut v, "hand", "hand.raised", 30.0, p.amber)
-            let protected = c.a.note.contains("protected")
-            label(mut v, "error", if c.a.note.is_empty() { "Couldn’t read everything in ${place(c.a)}" } else { clip(c.a.note, 54) }, p.text, 18.0, 2)
-            label(mut v, "path", if protected { clip_left(tilde(c.guard_file, c.home), 68) } else { "Check access in System Settings → Privacy & Security." }, p.sub, 13.0, 0)
+            let protected = c.change.a.note.contains("protected")
+            label(mut v, "error", if c.change.a.note.is_empty() { "Couldn’t read everything in ${leech.place_name(c.change.a)}" } else { leech.clip(c.change.a.note, 54) }, p.text, 18.0, 2)
+            label(mut v, "path", if protected { leech.clip_left(leech.tilde(c.change.guard_file, c.change.home), 68) } else if std.os.macos() { "Check access in System Settings → Privacy & Security." } else { "Check folder permissions." }, p.sub, 13.0, 0)
             v.row("actions", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
                 small(mut v, p, "retry", "Try again", .Again)
-                if protected { small(mut v, p, "list", "Show the list", .Reveal(c.guard_file.clone())) }
+                if protected { small(mut v, p, "list", "Show the list", .Reveal(c.change.guard_file.clone())) }
                 else { small(mut v, p, "choose", "Choose another folder…", .Choose) }
             }
-        } else if c.a.welcome { first_scan(c, mut v) }
+        } else if c.change.a.welcome { first_scan(c, mut v) }
         else {
             icon(mut v, "i", "capsule.lefthalf.filled", 32.0, p.link)
             label(mut v, "title", "Nothing here can be made again", p.text, 18.0, 2)
-            label(mut v, "desc", "Leech read ${place(c.a)} and left ${plural(c.a.left_out, "folder", "folders")} alone.", p.sub, 13.0, 0)
+            label(mut v, "desc", "Leech read ${leech.place_name(c.change.a)} and left ${leech.plural(c.change.a.left_out, "folder", "folders")} alone.", p.sub, 13.0, 0)
             v.row("actions", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
                 small(mut v, p, "alone", "See what was left alone", .Tab(2))
                 small(mut v, p, "choose", "Scan another folder…", .Choose)
@@ -61,22 +61,22 @@ fn message_page(c: Change, mut v: ui.View<Act>) {
     }
 }
 
-fn left_page(c: Change, mut v: ui.View<Act>) {
+fn left_page(c: Window, mut v: ui.View<leech.Act>) {
     let p = paint(c)
     v.scroll("left", ui.Box { h: .Fill, pad: ui.Insets.all(24.0) }) { mut v =>
-        label(mut v, "why", if c.a.left_out == 0 { "No folders left out of this scan." } else { "Leech found these too, and won’t offer them." }, p.sub, 13.0, 0)
-        left_group(c, mut v, "You protected it", c.guarded, true)
-        left_group(c, mut v, "Git may track files here", c.kept, false)
-        left_group(c, mut v, "Syncs to other devices", c.synced, false)
-        if c.unreadable > 0 {
+        label(mut v, "why", if c.change.a.left_out == 0 { "No folders left out of this scan." } else { "Leech found these too, and won’t offer them." }, p.sub, 13.0, 0)
+        left_group(c, mut v, "You protected it", c.change.guarded, true)
+        left_group(c, mut v, "Git may track files here", c.change.kept, false)
+        left_group(c, mut v, "Syncs to other devices", c.change.synced, false)
+        if c.change.unreadable > 0 {
             v.spacer("gap", .Fill, .Fixed(20.0))
-            label(mut v, "unreadable", "Couldn’t read ${plural(c.unreadable, "folder", "folders")}. Check Privacy & Security in System Settings.", p.amber, 13.0, 1)
+            label(mut v, "unreadable", "Couldn’t read ${leech.plural(c.change.unreadable, "folder", "folders")}. ${if std.os.macos() { "Check Privacy & Security in System Settings." } else { "Check folder permissions." }}", p.amber, 13.0, 1)
         }
         dock_tail(c, mut v)
     }
 }
 
-fn left_group(c: Change, mut v: ui.View<Act>, title: str, paths: [str], guarded: bool) {
+fn left_group(c: Window, mut v: ui.View<leech.Act>, title: str, paths: [str], guarded: bool) {
     if paths.is_empty() { return }
     let p = paint(c)
     v.col(title, ui.Box { pad: ui.Insets { top: 16.0 } }) { mut v =>
@@ -84,15 +84,15 @@ fn left_group(c: Change, mut v: ui.View<Act>, title: str, paths: [str], guarded:
             label(mut v, "why", title, p.text, 14.0, 2)
             label(mut v, "n", "${paths.len()}", p.mute, 13.0, 0)
             v.spacer("g", .Fill, .Fixed(1.0))
-            if guarded { small(mut v, p, "edit", "Show the list", .Reveal(c.guard_file.clone())) }
+            if guarded { small(mut v, p, "edit", "Show the list", .Reveal(c.change.guard_file.clone())) }
         }
         v.col("paths", ui.Box { style: framed(mut v, p.card, p.edge, 8.0) }) { mut v =>
             for i in 0..paths.len() {
                 if i > 0 { edge(mut v, "edge$i", p.hair) }
                 v.row_ix(i, ui.Box { h: .Fixed(34.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
                     let path = paths[i]
-                    label(mut v, "path", clip_left(leech.escaped(tilde(path, c.home)), if c.width < 960.0 { 50 } else { 74 }), p.text, 12.0, 4)
-                    if guarded && c.added.contains(path) {
+                    label(mut v, "path", leech.clip_left(leech.escaped(leech.tilde(path, c.change.home)), if c.width < 960.0 { 50 } else { 74 }), p.text, 12.0, 4)
+                    if guarded && c.change.added.contains(path) {
                         v.spacer("g", .Fill, .Fixed(1.0))
                         small(mut v, p, "offer", "Offer it again", .Unprotect(path.clone()))
                     }

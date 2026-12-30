@@ -1,35 +1,35 @@
-namespace gui
+namespace leech
 
 /// A root can be chosen inside the Trash, or lead there through a link.
 /// Keep interrupted removals out of normal clean-up as well.
-fn recovery_path(path: str) -> bool needs { leech.Disk } {
-    let real = leech.Disk.resolve(path) catch { std.sys.IoError { .. } => return true }
+pub fn recovery_path(path: str) -> bool needs { Disk } {
+    let real = Disk.resolve(path) catch { std.sys.IoError { .. } => return true }
     for name in real.lower().split("/") {
         if name == ".trash" || name == ".trashes" || name.starts_with(".trash-") || name.ends_with(".leech-deleting") { return true }
     }
     false
 }
 
-fn directory_id(path: str) -> Option<std.sys.FileId> needs { leech.Disk } {
-    let st = leech.Disk.lstat(path) catch { std.sys.IoError { .. } => return .None }
+pub fn directory_id(path: str) -> Option<std.sys.FileId> needs { Disk } {
+    let st = Disk.lstat(path) catch { std.sys.IoError { .. } => return .None }
     if st.kind == .Dir { st.file_id() } else { .None }
 }
 
-fn parent_id(path: str) -> Option<std.sys.FileId> needs { leech.Disk } {
+pub fn parent_id(path: str) -> Option<std.sys.FileId> needs { Disk } {
     let dir = std.path.parent(path) ?? ""
-    let real = leech.Disk.resolve(dir) catch { std.sys.IoError { .. } => return .None }
+    let real = Disk.resolve(dir) catch { std.sys.IoError { .. } => return .None }
     directory_id(real)
 }
 
 /// One call to reap or put_back. The engine ignores errors on its final
 /// note, so remember whether a successful start still lacks a completion.
-struct MoveReport { logged: bool = false, pending: bool = false, isolated: bool = false, refusal: str = "" }
-const UNVERIFIED: str = "the folder’s location could not be verified"
-const MOVED_TO: str = ", and it is now in "
+pub struct MoveReport { logged: bool = false, pending: bool = false, isolated: bool = false, refusal: str = "" }
+pub const UNVERIFIED: str = "the folder’s location could not be verified"
+pub const MOVED_TO: str = ", and it is now in "
 
 /// A failed rollback or removal may mean that the item or parent moved.
 /// Check before recording the location, including when the log is offline.
-fn verify_remainder(job: ChangeJob, parent: std.sys.FileId, report: std.sync.Mutex<MoveReport>) needs { leech.Disk } {
+pub fn verify_remainder(job: ChangeJob, parent: std.sys.FileId, report: std.sync.Mutex<MoveReport>) needs { Disk } {
     if !report.with({ mut r => r.isolated }) { return }
     let aside = aside_name(job.folder.finding.path)
     if parent_id(aside) != .Some(parent) || directory_id(aside) != job.folder.finding.id {
@@ -40,8 +40,8 @@ fn verify_remainder(job: ChangeJob, parent: std.sys.FileId, report: std.sync.Mut
 /// The engine's rename is the last point before a move. Remeasuring a
 /// large folder happens before taking the lock; unlinking happens after
 /// releasing it. An editor can therefore still win during measurement.
-layer AtMove(job: ChangeJob, parent: std.sys.FileId, report: std.sync.Mutex<MoveReport>): leech.Reaper
-    needs { leech.Reaper, leech.Disk, std.sys.Fs, leech.FolderMove } {
+layer AtMove(job: ChangeJob, parent: std.sys.FileId, report: std.sync.Mutex<MoveReport>): Reaper
+    needs { Reaper, Disk, std.sys.Fs, FolderMove } {
     fn rename(from: str, to: str) fails { std.sys.IoError } {
         let .Some(src) = parent_id(from) else { fail std.sys.io(.Denied, from) }
         let .Some(dst) = parent_id(to) else { fail std.sys.io(.Denied, to) }
@@ -51,37 +51,37 @@ layer AtMove(job: ChangeJob, parent: std.sys.FileId, report: std.sync.Mutex<Move
         // the original item to its original, still-empty location.
         if to == job.folder.finding.path {
             if dst != parent { fail std.sys.io(.Denied, to) }
-            leech.FolderMove.rename(from, to, src, dst, id)?
+            FolderMove.rename(from, to, src, dst, id)?
             report.with { mut r => r.isolated = false }
             return
         }
         if src != parent || from != job.folder.finding.path { fail std.sys.io(.Denied, from) }
-        if !leech.to_trash(job.folder.level) && dst != parent { fail std.sys.io(.Denied, to) }
+        if !to_trash(job.folder.level) && dst != parent { fail std.sys.io(.Denied, to) }
         let file = job.places.guards.file
         if !file.starts_with("/") { fail std.sys.io(.Denied, file) }
-        leech.Reaper.make_dir_all(std.path.parent(file) ?? "/")?
+        Reaper.make_dir_all(std.path.parent(file) ?? "/")?
         let .Some(lock) = std.sys.Fs.try_lock_path(file)? else { fail std.sys.io(.Denied, file) }
         defer std.sys.Fs.Lock.release(move lock)
-        let .Ok(guards) = try leech.read_guards(file, job.places.stores.home) else { fail std.sys.io(.Denied, file) }
-        if leech.is_guarded(guards, from) || recovery_path(from) { fail std.sys.io(.Denied, from) }
-        leech.FolderMove.rename(from, to, src, dst, id)?
-        if !leech.to_trash(job.folder.level) { report.with { mut r => r.isolated = true } }
+        let .Ok(guards) = try read_guards(file, job.places.stores.home) else { fail std.sys.io(.Denied, file) }
+        if is_guarded(guards, from) || recovery_path(from) { fail std.sys.io(.Denied, from) }
+        FolderMove.rename(from, to, src, dst, id)?
+        if !to_trash(job.folder.level) { report.with { mut r => r.isolated = true } }
     }
     fn remove_tree(path: str) fails { std.sys.IoError } {
         let f = job.folder.finding
         let .Some(id) = f.id else { fail std.sys.io(.Denied, path) }
         if path != aside_name(f.path) { fail std.sys.io(.Denied, path) }
-        let result = leech.FolderMove.remove(path, parent, id)
+        let result = FolderMove.remove(path, parent, id)
         if result is .Done { return }
         // Only a refusal before the first unlink leaves an intact tree.
         // The exclusive rename rechecks both identities and cannot replace
         // a build that has already reclaimed the original name.
         if result is .Refused {
             let back = parent_id(path) == .Some(parent) && directory_id(path) == f.id &&
-                (try leech.FolderMove.rename(path, f.path, parent, parent, id)).is_ok()
+                (try FolderMove.rename(path, f.path, parent, parent, id)).is_ok()
             report.with { mut r =>
                 r.isolated = !back
-                r.refusal = if back { "Part of it can't be deleted" } else { "it could not be removed$MOVED_TO${leech.printable(path)}" }
+                r.refusal = if back { "Part of it can't be deleted" } else { "it could not be removed$MOVED_TO${printable(path)}" }
             }
         }
         fail std.sys.io(.Denied, path)
@@ -90,13 +90,13 @@ layer AtMove(job: ChangeJob, parent: std.sys.FileId, report: std.sync.Mutex<Move
         if text.contains("\tdelete\tskipped: ") { verify_remainder(job, parent, report) }
         let refusal = report.with { mut r => r.refusal.clone() }
         if refusal.is_empty() {
-            leech.Reaper.append(path, text)?
+            Reaper.append(path, text)?
         } else {
             // Keep the on-disk result consistent with the live receipt.
             let fields = text.split("\t")
             if fields.len() != 5 { fail std.sys.io(.Denied, path) }
             fields[2] = "skipped: $refusal"
-            leech.Reaper.append(path, std.text.join(fields, "\t"))?
+            Reaper.append(path, std.text.join(fields, "\t"))?
         }
         report.with { mut r =>
             r.logged = true

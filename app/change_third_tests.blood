@@ -1,300 +1,82 @@
 namespace gui
 
-/// MemFs has no status clock. Supply only the metadata difference a
-/// timestamp-preserving editor would leave on a regular file.
-layer EditedFile: leech.Disk needs { leech.Disk } {
-    fn lstat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
-        let st = leech.Disk.lstat(path)?
-        if path.ends_with("/app") {
-            return std.sys.Stat { changed: std.time.Timestamp { ns: 1000 }, nlink: 1, ..st }
-        }
-        st
-    }
-    ..
-}
-
-test "third 1 a same-inode edit with unchanged size and date keeps the tree" {
-    provide { std.sys.MemFs, leech.Disk.Live, leech.Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, s) = trial_change()?
-        act(mut c, .Offer(1))
-        release(mut c, s)
-        expire(mut c)
-        provide { EditedFile } { finish_one(mut c, false) }
-        assert totals(c.history[0]).gone == 0 && std.sys.Fs.exists("/w/tool/target/app")?
-    }
-}
-
 test "third 2 Quit one second in leaves seven seconds and the last instant of Undo" {
     provide { std.sys.MemFs, leech.Disk.Live, leech.Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, s) = trial_change()?
+        let (c, s) = trial_window()?
         act(mut c, .Offer(1))
-        release(mut c, s)
-        advance_clock(mut c, 1)
-        advance_clock(mut c, 1000000001)
+        leech.release(mut c.change, s)
+        leech.advance_clock(mut c.change, 1)
+        leech.advance_clock(mut c.change, 1000000001)
         c.dock.width = 390.0
-        leave_window(mut c, true)
-        assert c.remaining == 7000000000 && next_job(mut c).is_none()
+        leech.leave_window(mut c.change, true)
+        assert c.change.remaining == 7000000000 && leech.next_job(mut c.change).is_none()
         assert c.dock.width == 390.0 && dock_mode(c) == .Quitting
-        assert c.quitting && !quitting(c, true, 0) && quitting(c, false, 0)
-        let result = totals(c.history[0])
-        assert dock_words(c, result, dock_pair(c, result)).0.contains("then quitting")
-        advance_clock(mut c, GRACE)
-        assert c.remaining == 1 && next_job(mut c).is_none()
-        undo_batch(mut c)
-        assert !working(c) && !quitting(c, true, 1) && c.a.latched() == 1 && !std.sys.Fs.exists(s.places.log)?
+        assert c.change.quitting && !quitting(c, true, 0) && quitting(c, false, 0)
+        let result = leech.totals(c.change.history[0])
+        assert leech.dock_words(c.change, result, leech.dock_pair(c.change, result), single_pane(c)).0.contains("then quitting")
+        leech.advance_clock(mut c.change, leech.GRACE)
+        assert c.change.remaining == 1 && leech.next_job(mut c.change).is_none()
+        leech.undo_batch(mut c.change)
+        assert !leech.working(c.change) && !quitting(c, true, 1) && c.change.a.latched() == 1 && !std.sys.Fs.exists(s.places.log)?
         // A fresh deliberate release is possible again.
-        queue_release(mut c, s)
-        assert c.remaining == GRACE
+        leech.queue_release(mut c.change, s)
+        assert c.change.remaining == leech.GRACE
     }
 }
 
 test "third 2 Quit blocks new releases and Close still cancels" {
     provide { std.sys.MemFs, leech.Disk.Live, leech.Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, s) = trial_change()?
+        let (c, s) = trial_window()?
         act(mut c, .Offer(1))
-        release(mut c, s)
-        take_ticks(mut c, [0], true)
+        leech.release(mut c.change, s)
+        leech.take_ticks(mut c.change, [0], true)
         act(mut c, .Commands)
-        leave_window(mut c, true)
-        assert c.sheet == 0
-        let rev = c.revision
+        leech.leave_window(mut c.change, true)
+        assert c.change.sheet == 0
+        let rev = c.change.revision
         act(mut c, .Direct)
         act(mut c, .Release(rev))
-        assert c.effects.is_empty()
-        queue_release(mut c, s)
-        assert c.history.len() == 1 && c.immediate.is_empty()
-        let w = ui.Scene.open<Act>(512, 600.0, 540.0)
+        assert c.change.effects.is_empty()
+        leech.queue_release(mut c.change, s)
+        assert c.change.history.len() == 1 && c.change.immediate.is_empty()
+        let w = ui.Scene.open<leech.Act>(512, 600.0, 540.0)
         let sh = ui.FakeShell {}
         let _ = w.step_with(c, mut sh, ui.OutlineText {}, change_draw)
         assert w.rect_of(capsule_id().child("go$rev")).is_none()
         assert w.rect_of(capsule_id().child("undo")).is_some()
-        leave_window(mut c, false)
-        assert !working(c) && std.sys.Fs.exists("/w/tool/target/app")?
+        leech.leave_window(mut c.change, false)
+        assert !leech.working(c.change) && std.sys.Fs.exists("/w/tool/target/app")?
     }
 }
 
 test "third 2 repeated Quit never starts or resets the clock and expiry hands off once" {
     provide { std.sys.MemFs, leech.Disk.Live, leech.Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, s) = trial_change()?
+        let (c, s) = trial_window()?
         act(mut c, .Offer(1))
-        release(mut c, s)
-        leave_window(mut c, true)
-        assert c.remaining == GRACE && c.last_frame == 0
-        advance_clock(mut c, 10)
-        advance_clock(mut c, GRACE)
-        leave_window(mut c, true)
-        assert c.remaining == 10 && next_job(mut c).is_none()
-        advance_clock(mut c, GRACE + 10)
-        finish_one(mut c, false)
-        assert !working(c) && quitting(c, true, 0) && totals(c.history[0]).gone == 1
-    }
-}
-
-/// A build writes after isolation and recreates the original path.
-layer BlockRollback: leech.Reaper needs { leech.Reaper, std.sys.Fs } {
-    fn rename(from: str, to: str) fails { std.sys.IoError } {
-        leech.Reaper.rename(from, to)?
-        if to.ends_with(".leech-deleting") {
-            std.sys.write_text("$to/new", "keep")?
-            std.sys.Fs.make_dir_all(from)?
-        }
-    }
-    ..
-}
-
-fn warnings(b: Batch) -> str {
-    let out = ""
-    for line in receipt_lines(b, 0, false) {
-        match line { .Warn(text) => out.push(text), .Location(path) => out.push(path), _ => {} }
-    }
-    out
-}
-
-test "third 3 blocked rollback has its own receipt and History location" {
-    provide { std.sys.MemFs, leech.Disk.Live, leech.Reaper.Live, BlockRollback, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, s) = trial_change()?
-        act(mut c, .Offer(1))
-        release(mut c, s)
-        expire(mut c)
-        finish_one(mut c, false)
-        let aside = "/w/tool/.target.leech-deleting"
-        assert std.sys.Fs.exists("$aside/new")? && std.sys.Fs.exists("/w/tool/target")?
-        let b = c.history[0]
-        assert result_words(totals(b)).0 == "Moved aside" && totals(b).left == 0
-        assert warnings(b).contains(aside) && folder_index(c, "/w/tool/target").is_none()
-        let old = earlier(std.sys.Fs.read_text(s.places.log)?, "/h")
-        assert past_title(old[0].sums) == "Moved aside" && old[0].rows[0].remainder == aside
-        c.home = "/w"
-        c.old = earlier(std.sys.Fs.read_text(s.places.log)?, c.home)
-        record_remainder(mut c, aside)
-        assert c.old.len() == 1 && c.old[0].rows[0].remainder == aside
-    }
-}
-
-/// Return the final stat then move its parent before removal opens it.
-layer LostProject: leech.Disk needs { leech.Disk, std.sys.Fs } {
-    fn lstat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
-        let st = leech.Disk.lstat(path)?
-        if path == "/w/tool/.target.leech-deleting" && std.sys.Fs.exists("/w/checked")? && !std.sys.Fs.exists("/w/away")? {
-            std.sys.Fs.rename("/w/tool", "/w/away")?
-            if std.sys.Fs.exists("/w/other")? { std.sys.Fs.rename("/w/other", "/w/tool")? }
-        }
-        st
-    }
-    fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
-        let entries = leech.Disk.list(dir)?
-        if dir.ends_with(".leech-deleting") { std.sys.write_text("/w/checked", "")? }
-        entries
-    }
-    ..
-}
-
-test "third 3 a colliding hidden folder in a replacement project survives removal" {
-    provide { std.sys.MemFs, leech.Disk.Live, LostProject, leech.Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, s) = trial_change()?
-        std.sys.Fs.make_dir_all("/w/other/.target.leech-deleting")?
-        std.sys.write_text("/w/other/.target.leech-deleting/keep", "unrelated")?
-        act(mut c, .Offer(1))
-        release(mut c, s)
-        expire(mut c)
-        finish_one(mut c, false)
-        assert std.sys.Fs.exists("/w/tool/.target.leech-deleting/keep")?
-        assert std.sys.Fs.exists("/w/away/.target.leech-deleting/app")?
-        assert !std.sys.Fs.read_text(s.places.log)?.contains("\tdeleted\t")
-    }
-}
-
-test "third 3 missing project at removal cannot become a successful deletion" {
-    provide { std.sys.MemFs, leech.Disk.Live, LostProject, leech.Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, s) = trial_change()?
-        act(mut c, .Offer(1))
-        release(mut c, s)
-        expire(mut c)
-        finish_one(mut c, false)
-        assert std.sys.Fs.exists("/w/away/.target.leech-deleting/app")?
-        let t = totals(c.history[0])
-        assert t.gone + t.partial == 0 && !result_words(t).0.contains("deleted")
-        let log = std.sys.Fs.read_text(s.places.log)?
-        assert !log.contains("\tdeleted\t") && !past_title(earlier(log, "/h")[0].sums).contains("deleted")
-    }
-}
-
-test "third 3 a vanished parent during the wait leaves no stale candidate or deletion claim" {
-    provide { std.sys.MemFs, leech.Disk.Live, leech.Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, s) = trial_change()?
-        act(mut c, .Offer(1))
-        release(mut c, s)
-        std.sys.Fs.rename("/w/tool", "/w/away")?
-        finish_quit(mut c)
-        assert totals(c.history[0]).unknown == 1 && folder_index(c, "/w/tool/target").is_none()
-        assert !std.sys.Fs.exists(s.places.log)?
-    }
-}
-
-/// The checked item disappears on the way back. Its old hidden name is
-/// no longer a recovery location, even if the original name is also busy.
-layer MovedDuringRollback: leech.FolderMove needs { leech.FolderMove, std.sys.Fs } {
-    fn rename(from: str, to: str, src: std.sys.FileId, dst: std.sys.FileId, item: std.sys.FileId) fails { std.sys.IoError } {
-        if from.ends_with(".leech-deleting") {
-            std.sys.Fs.rename(from, "/w/away")?
-            fail std.sys.io(.NotFound, from)
-        }
-        leech.FolderMove.rename(from, to, src, dst, item)?
-        std.sys.write_text("$to/new", "keep")?
-    }
-    ..
-}
-
-test "third 3 a vanished rollback source cannot promise a recovery location" {
-    provide { std.sys.MemFs, leech.Disk.Live, leech.Reaper.Live, MemoryMove, MovedDuringRollback, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, s) = trial_change()?
-        act(mut c, .Offer(1))
-        queue_release(mut c, s)
-        expire(mut c)
-        let .Some(job) = next_job(mut c) else { assert false; return }
-        receive_change(mut c, perform_move(move job))
-        assert std.sys.Fs.exists("/w/away/new")? && totals(c.history[0]).unknown == 1
-        let old = earlier(std.sys.Fs.read_text(s.places.log)?, "/h")
-        assert old[0].sums.unknown == 1 && old[0].rows[0].remainder.is_empty()
-    }
-}
-
-layer EndFull: leech.Reaper needs { leech.Reaper } {
-    fn append(path: str, text: str) fails { std.sys.IoError } {
-        if !text.contains("\tstart\t") { fail std.sys.io(.Denied, path) }
-        leech.Reaper.append(path, text)?
-    }
-    ..
-}
-
-layer LogDirectoryOffline: leech.Reaper needs { leech.Reaper, std.sys.Fs } {
-    fn make_dir_all(path: str) fails { std.sys.IoError } {
-        if std.sys.Fs.exists("/w/away")? { fail std.sys.io(.Denied, path) }
-        leech.Reaper.make_dir_all(path)?
-    }
-    ..
-}
-
-test "third 4 losing the project and log directory together preserves uncertainty in the receipt" {
-    provide { std.sys.MemFs, leech.Disk.Live, LostProject, leech.Reaper.Live, LogDirectoryOffline, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, s) = trial_change()?
-        act(mut c, .Offer(1))
-        release(mut c, s)
-        finish_quit(mut c)
-        let b = c.history[0]
-        assert warnings(b).contains("History") && totals(b).unknown == 1
-        assert std.sys.Fs.exists("/w/away/.target.leech-deleting/app")?
-    }
-}
-
-test "third 4 failed final append warns in the receipt without changing the result" {
-    provide { std.sys.MemFs, leech.Disk.Live, leech.Reaper.Live, EndFull, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, s) = trial_change()?
-        take_ticks(mut c, [0, 1], true)
-        release(mut c, s)
-        assert totals(c.history[0]).trash == 1 && warnings(c.history[0]).contains("History")
-        expire(mut c)
-        finish_one(mut c, false)
-        assert totals(c.history[0]).gone == 1 && warnings(c.history[0]).contains("History")
-        assert earlier(std.sys.Fs.read_text(s.places.log)?, "/h")[0].sums.interrupted == 2
-    }
-}
-
-test "third 4 a Put back whose final record fails still returns the folder and warns" {
-    provide { std.sys.MemFs, leech.Disk.Live, leech.Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, s) = trial_change()?
-        take_ticks(mut c, [0], true)
-        release(mut c, s)
-        assert !warnings(c.history[0]).contains("History")
-        request_restore(mut c, 0, .None)
-        provide { EndFull } { finish_one(mut c, false) }
-        assert totals(c.history[0]).back == 1 && warnings(c.history[0]).contains("History")
-    }
-}
-
-test "third 5 the Trash message names this Mac and never suggests permanent deletion" {
-    provide { std.sys.MemFs, leech.Disk.Live, leech.Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, s) = trial_change()?
-        c.a.folders[0].finding.dev = 999
-        take_ticks(mut c, [0], true)
-        release(mut c, s)
-        let text = warnings(c.history[0])
-        assert text.contains("another disk") && text.contains("this Mac") && !text.contains("for good")
-        assert std.sys.Fs.exists("/w/web/node_modules/pkg")?
+        leech.release(mut c.change, s)
+        leech.leave_window(mut c.change, true)
+        assert c.change.remaining == leech.GRACE && c.change.last_frame == 0
+        leech.advance_clock(mut c.change, 10)
+        leech.advance_clock(mut c.change, leech.GRACE)
+        leech.leave_window(mut c.change, true)
+        assert c.change.remaining == 10 && leech.next_job(mut c.change).is_none()
+        leech.advance_clock(mut c.change, leech.GRACE + 10)
+        leech.finish_one(mut c.change, false)
+        assert !leech.working(c.change) && quitting(c, true, 0) && leech.totals(c.change.history[0]).gone == 1
     }
 }
 
 test "third 6 returning to the front brings the next Trash refresh forward" {
     provide { std.sys.MemFs, leech.Disk.Live, leech.Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
-        let (c, s) = trial_change()?
-        take_ticks(mut c, [0], true)
-        release(mut c, s)
-        c.now = 100
-        c.check_trash_at = 1000000100
-        std.sys.Fs.rename(c.history[0].items[0].detail, "/w/away")?
-        let w = ui.Scene.open<Act>(512, 1120.0, 740.0)
+        let (c, s) = trial_window()?
+        leech.take_ticks(mut c.change, [0], true)
+        leech.release(mut c.change, s)
+        c.change.now = 100
+        c.change.check_trash_at = 1000000100
+        std.sys.Fs.rename(c.change.history[0].items[0].detail, "/w/away")?
+        let w = ui.Scene.open<leech.Act>(512, 1120.0, 740.0)
         note_press(mut c, w, ui.engine.HostEvent { kind: ui.engine.EV_FOCUS, a: 1, b: 0, mods: 0, t_ns: 100 })
-        assert c.check_trash_at <= c.now && refresh_trash(mut c)
-        assert totals(c.history[0]).trash == 0
+        assert c.change.check_trash_at <= c.change.now && leech.refresh_trash(mut c.change)
+        assert leech.totals(c.change.history[0]).trash == 0
     }
 }

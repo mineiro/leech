@@ -1,0 +1,147 @@
+namespace leech
+
+test "Undo before the first move or deletion leaves no live or logged clean-up" {
+    let selections: Vec<Vec<u64>> = [[0], [1], [0, 1]]
+    for ids in selections {
+        provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+            let (c, s) = trial_change()?
+            take_ticks(mut c, ids, true)
+            queue_release(mut c, s)
+            act(mut c, .Tab(1))
+            request_undo(mut c)
+            assert !working(c) && c.history.is_empty() && showing(c).is_none()
+            assert !std.sys.Fs.exists(s.places.log)?
+            assert std.sys.Fs.exists("/w/tool/target/app")? && std.sys.Fs.exists("/w/web/node_modules/pkg")?
+        }
+    }
+}
+
+test "Undo keeps only real restores across merged presses and a move in flight" {
+    for inflight in [false, true] {
+        provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+            let (c, s) = trial_change()?
+            act(mut c, .Offer(1))
+            queue_release(mut c, s)
+            take_ticks(mut c, [0], true)
+            queue_release(mut c, s)
+            let .Some(job) = next_job(mut c) else { assert false; return }
+            if inflight { request_undo(mut c) }
+            receive_change(mut c, perform(move job))
+            if !inflight { request_undo(mut c) }
+            assert c.remaining == GRACE
+            finish_one(mut c, false)
+            assert totals(c.history[0]).back == 1 && totals(c.history[0]).wait == 1
+            request_undo(mut c)
+            assert !working(c) && c.history.len() == 1 && c.a.latched() == 2
+            assert summary_line(totals(c.history[0])) == "1 put back"
+            assert !std.sys.Fs.read_text(s.places.log)?.contains("target")
+            queue_release(mut c, s)
+            request_undo(mut c)
+            assert c.history.len() == 1 && c.selected == 0 && !working(c)
+        }
+    }
+}
+
+test "Undo of a round with only a preflight refusal leaves the row but no record" {
+    for inflight in [false, true] {
+        provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+            let (c, s) = trial_change()?
+            take_ticks(mut c, [0, 1], true)
+            queue_release(mut c, s)
+            std.sys.Fs.make_dir_all("/h/.config/leech")?
+            std.sys.write_text(s.places.guards.file, "/w/web/node_modules\n")?
+            let .Some(job) = next_job(mut c) else { assert false; return }
+            if inflight { request_undo(mut c) }
+            receive_change(mut c, perform(move job))
+            if !inflight { request_undo(mut c) }
+            assert !working(c) && c.history.is_empty() && showing(c).is_none()
+            assert !std.sys.Fs.exists(s.places.log)?
+            assert c.a.latched() == 1 && brief(c.a.folders[0]) == "it is protected"
+        }
+    }
+}
+
+test "a refused child stays out of a project, ranges, all, offers and Commands" {
+    provide { std.sys.MemFs, Disk.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        let c = ChangeState { a: old_builds()? }
+        let s = scanner_at_w()
+        reset_rows(mut c)
+        let path = c.a.folders[1].finding.path.clone()
+        let size = c.a.folders[1].finding.bytes
+        let all = c.sizes[1]
+        take_ticks(mut c, [1], true)
+        queue_release(mut c, s)
+        expire(mut c)
+        assert next_job(mut c).is_some()
+        receive_change(mut c, Reply { result: .Reaped(.Skipped("git may track files in it"), .None) })
+        let .Some(i) = folder_index(c, path) else { assert false; return }
+        assert brief(c.a.folders[i]) == "git may track files in it"
+        assert c.counts[1] == 3 && c.sizes[1] == all - size
+        for mode in 0..4u64 {
+            let action = match mode { 0 => Act.All, 1 => Act.Offer(1), 2 => Act.Add(1), _ => Act.Tick(row_key(c, 0)) }
+            act(mut c, move action)
+            assert c.a.latched() == 3 && !c.a.folders[i].latched
+            for entry in commands(c) { assert !(entry.action is .Add(1)) }
+            act(mut c, .All)
+            assert c.a.latched() == 0
+        }
+        let start = row_key(c, 1)
+        act(mut c, .Tick(move start))
+        c.a.shift = true
+        let end = row_key(c, 4)
+        act(mut c, .Tick(move end))
+        assert c.a.latched() == 3 && !c.a.folders[i].latched
+    }
+}
+
+test "a protected Trash refusal during a scan returns disabled until a fresh scan" {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        let (c, s) = trial_change()?
+        take_ticks(mut c, [0], true)
+        queue_release(mut c, s)
+        let p = s.places.clone()
+        let now = s.now
+        begin_change(mut c, mut s, move p, now)
+        std.sys.Fs.make_dir_all("/h/.config/leech")?
+        std.sys.write_text(s.places.guards.file, "/w/web/node_modules\n")?
+        finish_one(mut c, false)
+        while c.a.scanning { scan_change_some(mut c, mut s, false) }
+        let .Some(i) = folder_index(c, "/w/web/node_modules") else { assert false; return }
+        assert brief(c.a.folders[i]) == "it is protected"
+        act(mut c, .Search("node_modules"))
+        assert c.rows.len() == 1
+        let count = TickCount {}
+        count.include(c.a.folders[i])
+        assert count.look == 0 && count.taken == 0
+        let key = row_key(c, 0)
+        act(mut c, .Tick(move key))
+        assert !c.a.folders[i].latched && c.a.latched() == 0
+    }
+}
+
+test "Commands defaults to release only on a complete matching verb" {
+    provide { std.sys.MemFs, Disk.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        let (c, _) = trial_change()?
+        take_ticks(mut c, [0, 1], true)
+        assert c.a.latched() == 2
+        act(mut c, .Commands)
+        for q in ["d", "de", "DEL", "dele", "delet", "t", "tr", "tra", "tras", "lete 1", "1, trash", "1, tr"] {
+            act(mut c, .Query(q.clone()))
+            assert c.command_row == 0 && !c.choices.is_empty()
+            assert !(c.choices[0].action is .Release(_))
+            let k = 0u64
+            for i in 0..c.choices.len() {
+                if c.choices[i].action is .Release(_) { k = i }
+                else if k != 0 { assert c.choices[i].action is .Jump(_) }
+            }
+            assert k > 0
+            act(mut c, .Navigate(k.to_i32()))
+            assert c.choices[c.command_row].action is .Release(_)
+        }
+        for q in ["delete", "  DeLeTe 1  ", "Trash", "trash 1"] {
+            act(mut c, .Query(q.clone()))
+            assert c.command_row == 0 && c.choices[0].action is .Release(_)
+            act(mut c, .Navigate(1))
+        }
+    }
+}
