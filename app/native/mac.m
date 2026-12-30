@@ -3,12 +3,6 @@
 #import <AppKit/AppKit.h>
 #import <LocalAuthentication/LocalAuthentication.h>
 #include <stdatomic.h>
-#include <dirent.h>
-#include <errno.h>
-#include <fcntl.h>
-#include <stdio.h>
-#include <sys/stat.h>
-#include <unistd.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -146,97 +140,6 @@ int32_t leech_gui_explicit_quit(void) {
     BOOL requested = menuQuit;
     menuQuit = NO;
     return requested;
-}
-
-// Worker only. Verify the directory handles that renameatx_np will actually
-// use, so replacing a parent path cannot redirect an accepted Put back.
-static int move_parent(const uint8_t *path, size_t n, char *buf, const char **leaf,
-                       uint64_t dev, uint64_t ino) {
-    if (!n || n >= PATH_MAX || path[0] != '/' || memchr(path, 0, n)) return -1;
-    memcpy(buf, path, n);
-    buf[n] = 0;
-    char *sep = strrchr(buf, '/');
-    *leaf = sep + 1;
-    if (!**leaf || !strcmp(*leaf, ".") || !strcmp(*leaf, "..")) return -1;
-    *sep = 0;
-    int fd = open(sep == buf ? "/" : buf, O_DIRECTORY | O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return -1;
-    struct stat st;
-    if (fstat(fd, &st) || (uint64_t)st.st_dev != dev || st.st_ino != ino) {
-        close(fd);
-        return -1;
-    }
-    return fd;
-}
-
-int32_t leech_gui_move_folder(const uint8_t *from, size_t n, const uint8_t *to, size_t m,
-                              uint64_t sd, uint64_t si, uint64_t dd, uint64_t di,
-                              uint64_t dev, uint64_t ino) {
-    char left[PATH_MAX], right[PATH_MAX];
-    const char *source, *target;
-    int src = move_parent(from, n, left, &source, sd, si);
-    if (src < 0) return 0;
-    int dst = move_parent(to, m, right, &target, dd, di);
-    struct stat st;
-    int ok = dst >= 0 && !fstatat(src, source, &st, AT_SYMLINK_NOFOLLOW)
-        && S_ISDIR(st.st_mode) && (uint64_t)st.st_dev == dev && st.st_ino == ino
-        && !renameatx_np(src, source, dst, target, RENAME_EXCL);
-    if (dst >= 0) close(dst);
-    close(src);
-    return ok;
-}
-
-// A missing path is not evidence that we removed anything. Open the
-// checked directory relative to its verified parent and keep both open
-// through rmdir. Replacing a project cannot redirect this traversal.
-static int remove_checked(int parent, const char *name, uint64_t dev, uint64_t ino,
-                          unsigned depth, int *changed) {
-    if (depth > 256) return 0;
-    int fd = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (fd < 0) return 0;
-    struct stat st;
-    if (fstat(fd, &st) || (uint64_t)st.st_dev != dev || st.st_ino != ino) {
-        close(fd);
-        return 0;
-    }
-    DIR *dir = fdopendir(fd);
-    if (!dir) { close(fd); return 0; }
-    fd = dirfd(dir);
-    int ok = 0;
-    for (;;) {
-        errno = 0;
-        struct dirent *e = readdir(dir);
-        if (!e) {
-            ok = !errno && !fstatat(parent, name, &st, AT_SYMLINK_NOFOLLOW)
-                && (uint64_t)st.st_dev == dev && st.st_ino == ino
-                && !unlinkat(parent, name, AT_REMOVEDIR);
-            if (ok) *changed = 1;
-            break;
-        }
-        const char *child = e->d_name;
-        if (!strcmp(child, ".") || !strcmp(child, "..")) continue;
-        if (fstatat(fd, child, &st, AT_SYMLINK_NOFOLLOW) || (uint64_t)st.st_dev != dev) break;
-        if (S_ISDIR(st.st_mode)) {
-            if (!remove_checked(fd, child, dev, st.st_ino, depth + 1, changed)) break;
-        } else {
-            if (unlinkat(fd, child, 0)) break;
-            *changed = 1;
-        }
-    }
-    closedir(dir);
-    return ok;
-}
-
-int32_t leech_gui_remove_folder(const uint8_t *path, size_t n, uint64_t pd, uint64_t pi,
-                                uint64_t dev, uint64_t ino) {
-    char buf[PATH_MAX];
-    const char *leaf;
-    int parent = move_parent(path, n, buf, &leaf, pd, pi);
-    if (parent < 0) return 0;
-    int changed = 0;
-    int ok = pd == dev && remove_checked(parent, leaf, dev, ino, 0, &changed);
-    close(parent);
-    return ok ? 1 : changed ? -1 : 0;
 }
 
 void leech_gui_wake_change(void) {

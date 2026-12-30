@@ -21,29 +21,6 @@ fn parent_id(path: str) -> Option<std.sys.FileId> needs { leech.Disk } {
     directory_id(real)
 }
 
-@derive(Copy)
-enum Removal { Done, Refused, Partial }
-
-/// Pin both parents for the exclusive rename. At removal, reopen and
-/// verify the parent and isolated folder against those same identities.
-shareable service FolderMove {
-    fn rename(from: str, to: str, src: std.sys.FileId, dst: std.sys.FileId, item: std.sys.FileId) fails { std.sys.IoError };
-    fn remove(path: str, parent: std.sys.FileId, item: std.sys.FileId) -> Removal;
-}
-
-layer PinnedMove: FolderMove needs { ChangeWake } {
-    fn rename(from: str, to: str, src: std.sys.FileId, dst: std.sys.FileId, item: std.sys.FileId) fails { std.sys.IoError } {
-        let ok = ChangeWake.move_folder(std.bytes.of_str(from).view_of(), std.bytes.of_str(to).view_of(),
-            src.dev, src.low, dst.dev, dst.low, item.dev, item.low)
-        if ok != 1 { fail std.sys.io(.Denied, to) }
-    }
-    fn remove(path: str, parent: std.sys.FileId, item: std.sys.FileId) -> Removal {
-        match ChangeWake.remove_folder(std.bytes.of_str(path).view_of(), parent.dev, parent.low, item.dev, item.low) {
-            1 => .Done, -1 => .Partial, _ => .Refused,
-        }
-    }
-}
-
 /// One call to reap or put_back. The engine ignores errors on its final
 /// note, so remember whether a successful start still lacks a completion.
 struct MoveReport { logged: bool = false, pending: bool = false, isolated: bool = false, refusal: str = "" }
@@ -64,7 +41,7 @@ fn verify_remainder(job: ChangeJob, parent: std.sys.FileId, report: std.sync.Mut
 /// large folder happens before taking the lock; unlinking happens after
 /// releasing it. An editor can therefore still win during measurement.
 layer AtMove(job: ChangeJob, parent: std.sys.FileId, report: std.sync.Mutex<MoveReport>): leech.Reaper
-    needs { leech.Reaper, leech.Disk, std.sys.Fs, FolderMove } {
+    needs { leech.Reaper, leech.Disk, std.sys.Fs, leech.FolderMove } {
     fn rename(from: str, to: str) fails { std.sys.IoError } {
         let .Some(src) = parent_id(from) else { fail std.sys.io(.Denied, from) }
         let .Some(dst) = parent_id(to) else { fail std.sys.io(.Denied, to) }
@@ -74,7 +51,7 @@ layer AtMove(job: ChangeJob, parent: std.sys.FileId, report: std.sync.Mutex<Move
         // the original item to its original, still-empty location.
         if to == job.folder.finding.path {
             if dst != parent { fail std.sys.io(.Denied, to) }
-            FolderMove.rename(from, to, src, dst, id)?
+            leech.FolderMove.rename(from, to, src, dst, id)?
             report.with { mut r => r.isolated = false }
             return
         }
@@ -87,21 +64,21 @@ layer AtMove(job: ChangeJob, parent: std.sys.FileId, report: std.sync.Mutex<Move
         defer std.sys.Fs.Lock.release(move lock)
         let .Ok(guards) = try leech.read_guards(file, job.places.stores.home) else { fail std.sys.io(.Denied, file) }
         if leech.is_guarded(guards, from) || recovery_path(from) { fail std.sys.io(.Denied, from) }
-        FolderMove.rename(from, to, src, dst, id)?
+        leech.FolderMove.rename(from, to, src, dst, id)?
         if !leech.to_trash(job.folder.level) { report.with { mut r => r.isolated = true } }
     }
     fn remove_tree(path: str) fails { std.sys.IoError } {
         let f = job.folder.finding
         let .Some(id) = f.id else { fail std.sys.io(.Denied, path) }
         if path != aside_name(f.path) { fail std.sys.io(.Denied, path) }
-        let result = FolderMove.remove(path, parent, id)
+        let result = leech.FolderMove.remove(path, parent, id)
         if result is .Done { return }
         // Only a refusal before the first unlink leaves an intact tree.
         // The exclusive rename rechecks both identities and cannot replace
         // a build that has already reclaimed the original name.
         if result is .Refused {
             let back = parent_id(path) == .Some(parent) && directory_id(path) == f.id &&
-                (try FolderMove.rename(path, f.path, parent, parent, id)).is_ok()
+                (try leech.FolderMove.rename(path, f.path, parent, parent, id)).is_ok()
             report.with { mut r =>
                 r.isolated = !back
                 r.refusal = if back { "Part of it can't be deleted" } else { "it could not be removed$MOVED_TO${leech.printable(path)}" }

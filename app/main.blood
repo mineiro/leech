@@ -203,7 +203,7 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdi
         std.sys.Stdio.write_out("${leech.VERSION}\n") catch { std.sys.IoError { .. } => return 1 }
         return 0
     }
-    provide { ui.WindowHost, Native, ChangeWake, leech.Disk.Live, leech.Reaper.Live, std.tasks.PoolTasks } { run() }
+    provide { ui.WindowHost, Native, ChangeWake, leech.FolderMove.Live, leech.Disk.Live, leech.Reaper.Live, std.tasks.PoolTasks } { run() }
 }
 
 /// A scan in progress, or the last one, and where its folders came from.
@@ -371,7 +371,7 @@ fn resting(a: App) -> bool {
     a.res_shown && a.res.skipped.is_empty() && (!a.res.deleted.is_empty() || !a.res.trashed.is_empty())
 }
 
-fn run() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui.WindowHost, Native, ChangeWake, leech.Disk, leech.Reaper, std.tasks.Tasks } {
+fn run() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui.WindowHost, Native, ChangeWake, leech.FolderMove, leech.Disk, leech.Reaper, std.tasks.Tasks } {
     let o = options()
     if std.os.macos() && std.sys.Env.var("LEECH_CHANGE") == .Some("1") { return run_change(o) }
     let shooting = !o.shot.is_empty()

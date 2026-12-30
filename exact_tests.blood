@@ -1,0 +1,49 @@
+namespace leech
+
+fn id_at(path: str) -> std.sys.FileId needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.lstat(path)?.file_id() ?? std.sys.FileId { dev: 0, low: 0, high: 0 }
+}
+
+test "an exact move takes only the folder it was told about, and never what is already there" {
+    provide { std.sys.Host, Exact, FolderMove.Live } {
+        let t = std.r#test.TempDir.with_prefix("leech-exact")?
+        defer { let _ = try t.close() }
+        let a = "${t.path()}/a"
+        let b = "${t.path()}/b"
+        for d in ["$a/target", b.clone()] { std.sys.Fs.make_dir_all(d)? }
+        std.sys.write_text("$a/target/f", "1")?
+        let src = id_at(a)?
+        let dst = id_at(b)?
+        let item = id_at("$a/target")?
+        // The wrong folder, and the wrong parents.
+        assert (try FolderMove.rename("$a/target", "$b/x", src, dst, src)).is_err()
+        assert (try FolderMove.rename("$a/target", "$b/x", dst, dst, item)).is_err()
+        assert (try FolderMove.rename("$a/target", "$b/x", src, src, item)).is_err()
+        // An empty folder in the way stays, and so does what was to move.
+        std.sys.Fs.make_dir_all("$b/x")?
+        assert (try FolderMove.rename("$a/target", "$b/x", src, dst, item)).is_err()
+        assert id_at("$a/target")? == item && std.sys.Fs.list("$b/x")?.is_empty()
+        FolderMove.rename("$a/target", "$b/y", src, dst, item)?
+        assert id_at("$b/y")? == item && std.sys.Fs.read_text("$b/y/f")? == "1" && !std.sys.Fs.exists("$a/target")?
+    }
+}
+
+test "an exact removal follows no link and refuses a folder that took the place of another" {
+    provide { std.sys.Host, Exact, FolderMove.Live } {
+        let t = std.r#test.TempDir.with_prefix("leech-exact")?
+        defer { let _ = try t.close() }
+        let dir = t.path().clone()
+        for d in ["$dir/target/deep/er", "$dir/keep"] { std.sys.Fs.make_dir_all(d)? }
+        std.sys.write_text("$dir/keep/f", "1")?
+        std.sys.write_text("$dir/target/deep/er/f", "2")?
+        std.sys.Fs.symlink("$dir/keep", "$dir/target/link")?
+        let parent = id_at(dir)?
+        let item = id_at("$dir/target")?
+        assert FolderMove.remove("$dir/keep", parent, item) == .Refused
+        assert FolderMove.remove("$dir/link", parent, item) == .Refused
+        assert FolderMove.remove("$dir/target", item, item) == .Refused
+        assert std.sys.Fs.exists("$dir/target/deep/er/f")?
+        assert FolderMove.remove("$dir/target", parent, item) == .Done
+        assert !std.sys.Fs.exists("$dir/target")? && std.sys.Fs.read_text("$dir/keep/f")? == "1"
+    }
+}

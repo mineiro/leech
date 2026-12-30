@@ -2,12 +2,12 @@ namespace gui
 
 /// MemFs has no native directory descriptors. Keep its simulated rename
 /// behind the same identity checks and protected-list lock as production.
-layer MemoryMove: FolderMove needs { leech.Reaper, leech.Disk } {
+layer MemoryMove: leech.FolderMove needs { leech.Reaper, leech.Disk } {
     fn rename(from: str, to: str, _src: std.sys.FileId, _dst: std.sys.FileId, _item: std.sys.FileId) fails { std.sys.IoError } {
         if leech.Disk.exists(to)? { fail std.sys.io(.Exists, to) }
         leech.Reaper.rename(from, to)?
     }
-    fn remove(path: str, parent: std.sys.FileId, item: std.sys.FileId) -> Removal {
+    fn remove(path: str, parent: std.sys.FileId, item: std.sys.FileId) -> leech.Removal {
         if parent_id(path) != .Some(parent) || directory_id(path) != .Some(item) { return .Refused }
         leech.Reaper.remove_tree(path) catch { std.sys.IoError { .. } => return .Partial }
         .Done

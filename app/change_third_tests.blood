@@ -193,13 +193,13 @@ test "third 3 a vanished parent during the wait leaves no stale candidate or del
 
 /// The checked item disappears on the way back. Its old hidden name is
 /// no longer a recovery location, even if the original name is also busy.
-layer MovedDuringRollback: FolderMove needs { FolderMove, std.sys.Fs } {
+layer MovedDuringRollback: leech.FolderMove needs { leech.FolderMove, std.sys.Fs } {
     fn rename(from: str, to: str, src: std.sys.FileId, dst: std.sys.FileId, item: std.sys.FileId) fails { std.sys.IoError } {
         if from.ends_with(".leech-deleting") {
             std.sys.Fs.rename(from, "/w/away")?
             fail std.sys.io(.NotFound, from)
         }
-        FolderMove.rename(from, to, src, dst, item)?
+        leech.FolderMove.rename(from, to, src, dst, item)?
         std.sys.write_text("$to/new", "keep")?
     }
     ..

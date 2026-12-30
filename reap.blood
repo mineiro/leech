@@ -1,9 +1,9 @@
 namespace leech
 
-/// The only way leech changes files: it can move a folder, remove one, and write its
-/// Trash records and its log. Every use goes through `delete.blood`, which checks the
-/// folder again first. Like `disk.blood`, this file is the only other one that may use
-/// `std.sys.Fs`.
+/// The only way leech changes files, with `exact.blood` under it: it can move a folder,
+/// remove one, and write its Trash records and its log. Every use goes through
+/// `delete.blood`, which checks the folder again first. Like `disk.blood`, this file is the
+/// only other one that may use `std.sys.Fs`.
 pub shareable service Reaper default Reaper.Live {
     fn rename(from: str, to: str) fails { std.sys.IoError };
     /// Removes the tree at `path` through directory handles, unlinking links and never

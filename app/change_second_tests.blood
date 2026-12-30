@@ -88,13 +88,13 @@ test "second 2 an editor holding the protection lock excludes a destructive move
 
 /// A second editor cannot enter during the actual move. The long part
 /// (removing the isolated tree) must not keep that editor waiting.
-layer CheckMoveLock: FolderMove needs { FolderMove, std.sys.Fs } {
+layer CheckMoveLock: leech.FolderMove needs { leech.FolderMove, std.sys.Fs } {
     fn rename(from: str, to: str, src: std.sys.FileId, dst: std.sys.FileId, item: std.sys.FileId) fails { std.sys.IoError } {
         let lock = std.sys.Fs.try_lock_path("/h/.config/leech/protected")?
         let free = lock.is_some()
         unlock(move lock)
         assert !free
-        FolderMove.rename(from, to, src, dst, item)?
+        leech.FolderMove.rename(from, to, src, dst, item)?
     }
     ..
 }

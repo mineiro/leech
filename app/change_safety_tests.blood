@@ -444,8 +444,8 @@ test "choosing a root already inside the Trash cannot offer its children" {
 
 /// Stop at a read-only entry, optionally after a build reuses the name
 /// or after one successful unlink.
-layer LockedPart(rebuilt: bool, partial: bool): FolderMove needs { FolderMove, std.sys.Fs } {
-    fn remove(path: str, _parent: std.sys.FileId, _item: std.sys.FileId) -> Removal {
+layer LockedPart(rebuilt: bool, partial: bool): leech.FolderMove needs { leech.FolderMove, std.sys.Fs } {
+    fn remove(path: str, _parent: std.sys.FileId, _item: std.sys.FileId) -> leech.Removal {
         if rebuilt {
             assert (try std.sys.Fs.make_dir_all("/w/tool/target")).is_ok()
             assert (try std.sys.write_text("/w/tool/target/new", "fresh")).is_ok()

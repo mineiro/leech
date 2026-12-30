@@ -6,8 +6,6 @@ namespace gui
 /// Thread-safe: posts to the main queue without touching AppKit on the worker.
 shareable extern service ChangeWake {
     priv fn wake_change() = "leech_gui_wake_change";
-    priv fn move_folder(from: [u8], to: [u8], src_dev: u64, src_ino: u64, dst_dev: u64, dst_ino: u64, dev: u64, ino: u64) -> i32 = "leech_gui_move_folder";
-    priv fn remove_folder(path: [u8], parent_dev: u64, parent_ino: u64, dev: u64, ino: u64) -> i32 = "leech_gui_remove_folder";
 }
 
 pub extern service Native {

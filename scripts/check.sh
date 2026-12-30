@@ -7,6 +7,7 @@ blood pkg fetch
 blood check
 blood test
 blood lint
+native/exact_test.sh
 app/native/picker_test.sh
 if ! git diff --quiet -- package.lock; then
     echo "package.lock changed. commit it." >&2

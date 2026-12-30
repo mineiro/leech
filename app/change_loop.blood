@@ -204,7 +204,7 @@ fn change_effects(mut c: Change, mut s: Scanner, sh: ui.Window, mut held: Option
     }
 }
 
-fn run_change(o: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui.WindowHost, Native, ChangeWake, leech.Disk, leech.Reaper, std.tasks.Tasks } {
+fn run_change(o: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui.WindowHost, Native, ChangeWake, leech.FolderMove, leech.Disk, leech.Reaper, std.tasks.Tasks } {
     let jobs = std.sync.Channel.new<ChangeJob>(1)
     defer std.sync.Channel.release(move jobs)
     let done = std.sync.Channel.new<Reply>(1)

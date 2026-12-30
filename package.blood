@@ -5,7 +5,11 @@ Package {
     // No `.Process` or `.Net`. `.Fs` is for `Disk.Live`, which only reads. `.Scheduler` is
     // for reading folders and keeping the terminal live while deleting.
     caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio, .Tty]
-    // Blood's terminal cleanup, and Ctrl+Z to suspend this process.
-    ffi: Ffi { symbols: ["raise"] }
+    // Blood's terminal cleanup, Ctrl+Z to suspend this process, and moving or removing one
+    // exact folder.
+    ffi: Ffi {
+        symbols: ["raise", "leech_move_folder", "leech_remove_folder"]
+        common: Link { c_sources: ["native/exact.c"] }
+    }
     deps: [Dep { name: "motion", source: .Blood }]
 }

@@ -1,0 +1,32 @@
+namespace leech
+
+/// What `native/exact.c` does: it works on the folders it was told about, or on none.
+shareable extern service Exact {
+    priv fn move_folder(from: [u8], to: [u8], from_dev: u64, from_ino: u64, to_dev: u64, to_ino: u64, dev: u64, ino: u64) -> i32 = "leech_move_folder";
+    priv fn remove_folder(path: [u8], parent_dev: u64, parent_ino: u64, dev: u64, ino: u64) -> i32 = "leech_remove_folder";
+}
+
+/// How a removal ended. `Refused` means nothing in the folder was touched.
+@derive(Copy, Eq)
+pub enum Removal { Done, Refused, Partial }
+
+/// Moves and removals that can't be led astray by a path that changes meanwhile. The caller
+/// names the folders that hold it, and the folder itself, as it saw them.
+pub shareable service FolderMove default FolderMove.Live {
+    /// Moves `item` from `from`, in `src`, to `to`, in `dst`. Fails if anything is at `to`.
+    fn rename(from: str, to: str, src: std.sys.FileId, dst: std.sys.FileId, item: std.sys.FileId) fails { std.sys.IoError };
+    fn remove(path: str, parent: std.sys.FileId, item: std.sys.FileId) -> Removal;
+}
+
+pub layer FolderMove.Live: FolderMove needs { Exact } {
+    fn rename(from: str, to: str, src: std.sys.FileId, dst: std.sys.FileId, item: std.sys.FileId) fails { std.sys.IoError } {
+        let ok = Exact.move_folder(std.bytes.of_str(from).view_of(), std.bytes.of_str(to).view_of(),
+            src.dev, src.low, dst.dev, dst.low, item.dev, item.low)
+        if ok != 1 { fail std.sys.io(.Denied, to) }
+    }
+    fn remove(path: str, parent: std.sys.FileId, item: std.sys.FileId) -> Removal {
+        match Exact.remove_folder(std.bytes.of_str(path).view_of(), parent.dev, parent.low, item.dev, item.low) {
+            1 => .Done, -1 => .Partial, _ => .Refused,
+        }
+    }
+}
