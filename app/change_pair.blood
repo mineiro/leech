@@ -1,0 +1,30 @@
+/// What goes for good and what goes to the Trash. Counts determine whether
+/// either exists: even an empty folder has a destination.
+namespace gui
+
+@derive(Copy)
+struct Pair {
+    pick: bool = false,
+    delete: u64 = 0, permanent: u64 = 0,
+    trash: u64 = 0, recoverable: u64 = 0,
+    whole: u64 = 1,
+}
+
+fn dock_pair(c: Change, s: Totals) -> Pair {
+    if !c.quitting && !c.a.scanning && c.pane == 0 {
+        let (d, db, t, tb) = selection(c.a)
+        if d + t > 0 { return Pair { pick: true, delete: d, permanent: db, trash: t, recoverable: tb, whole: c.scanned_bytes } }
+    }
+    if s.wait + s.moving > 0 && showing(c) is .Some(j) {
+        return Pair {
+            delete: s.wait, permanent: s.waiting_bytes,
+            trash: s.trash + s.moving, recoverable: s.trash_bytes + s.moving_bytes,
+            whole: c.history[j].scanned_bytes,
+        }
+    }
+    Pair {}
+}
+
+fn clean_receipt(s: Totals) -> bool {
+    !s.warning && s.wait + s.moving + s.putting + s.left + s.partial + s.aside + s.unknown + s.missing + s.interrupted == 0
+}

@@ -1,0 +1,70 @@
+namespace gui
+
+/// Observe the engine's existing directory reads, including parallel ones.
+/// Never descend into a remainder to offer its contents as a fresh build.
+layer WatchRemainders(found: std.sync.Channel<str>): leech.Disk needs { leech.Disk } {
+    fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
+        if dir.ends_with(".leech-deleting") {
+            let _ = found.send(dir.clone())
+            return []
+        }
+        let entries = leech.Disk.list(dir)?
+        for e in entries {
+            if e.kind == .Dir && e.name.ends_with(".leech-deleting") {
+                let _ = found.send(std.path.join(dir, e.name))
+            }
+        }
+        entries
+    }
+    ..
+}
+
+/// Used for display and comparison only. A log path is escaped text and
+/// must never authorize a filesystem lookup, a restore or another deletion.
+fn aside_name(path: str) -> str {
+    std.path.join(std.path.parent(path) ?? "/", ".${last_part(path)}.leech-deleting")
+}
+
+fn record_remainder(mut c: Change, path: str) needs { leech.Disk } {
+    if c.remnants.contains(path) || directory_id(path).is_none() { return }
+    c.remnants.push(path.clone())
+    if c.flight is .Some(k) && aside_name(c.history[k.j].items[k.i].folder.finding.path) == path { return }
+    for b in c.history {
+        for x in b.items {
+            if (x.fate == .Aside || x.fate == .Partial) && aside_name(x.folder.finding.path) == path { return }
+        }
+    }
+    let shown = tilde(leech.escaped(path), c.home)
+    for entry in mut c.old {
+        for row in mut entry.rows {
+            if row.remainder == shown || row.remainder == leech.escaped(path) { return }
+            if row.action == "start" && row.how == "delete" && aside_name(row.path) == shown {
+                row.remainder = shown.clone()
+                return
+            }
+        }
+    }
+    if c.old.is_empty() || !c.old[c.old.len() - 1].at.is_empty() { c.old.push(LogEntry { at: "" }) }
+    let j = c.old.len() - 1
+    c.old[j].sums.interrupted += 1
+    c.old[j].rows.push(LogRow { path: shown.clone(), action: "found", how: "delete", mb: 0, remainder: shown })
+}
+
+fn interrupted_row(mut v: ui.View<Act>, p: Paint, r: LogRow) {
+    if r.action == "start" {
+        let op = match r.how { "delete" => "Deletion", "trash" => "Move to Trash", _ => "Put back" }
+        label(mut v, "op", "$op started. The log has no final result.", p.text, 13.0, 1)
+        recovery_location(mut v, p, "Original location", r.path)
+    }
+    if !r.remainder.is_empty() {
+        recovery_location(mut v, p, "Found during the scan", r.remainder)
+    } else if r.how == "delete" {
+        recovery_location(mut v, p, "Also check this hidden location", aside_name(r.path))
+    } else { label(mut v, "hint", "Check the Trash and the original location.", p.sub, 12.0, 0) }
+}
+
+fn recovery_location(mut v: ui.View<Act>, p: Paint, title: str, path: str) {
+    label(mut v, title, "$title:", p.sub, 12.0, 0)
+    let lines = wrapped_path(path, 38)
+    for i in 0..lines.len() { label(mut v, "$title$i", lines[i], p.amber, 12.0, 4) }
+}

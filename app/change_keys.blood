@@ -1,0 +1,185 @@
+namespace gui
+
+fn body_id() -> ui.Id { ui.key("window").child("frame").child("in").child("body") }
+fn split_id() -> ui.Id { body_id().child("page").child("split") }
+fn tree_id() -> ui.Id { split_id().child("tree") }
+fn search_id() -> ui.Id { tree_id().child("tools").child("search").child("q") }
+fn palette_id() -> ui.Id { ui.key("window").child("cover").child("sheet").child("top").child("q") }
+
+/// The host delivers letters as text, chords and named keys as keys. Leave
+/// editing shortcuts to the field, except for Undo while a deletion waits.
+fn shortcut(c: Change, e: ui.engine.HostEvent, typing: bool) -> Option<Act> {
+    if e.kind != ui.engine.EV_KEY && e.kind != ui.engine.EV_TEXT { return .None }
+    let k = if e.kind == ui.engine.EV_TEXT { e.b } else { e.a }
+    let m = ui.engine.mac_mods(e.mods)
+    let repeat = (e.mods & ui.engine.MOD_REPEAT) != 0
+    if m.cmd && k == 'z' && !m.shift && working(c) { return .Some(if repeat { .Ignore } else { .Undo }) }
+    if k == ui.engine.HOST_KEY_ESCAPE { return .Some(if typing && c.sheet == 0 { .ClearSearch } else { .Escape }) }
+    if c.sheet == 1 {
+        if k == ui.engine.HOST_KEY_ENTER {
+            return .Some(if repeat || c.shown_menu != c.menu_version { .Ignore } else { .Run(c.command_row) })
+        }
+        if k == ui.engine.HOST_KEY_UP { return .Some(.Navigate(-1)) }
+        if k == ui.engine.HOST_KEY_DOWN { return .Some(.Navigate(1)) }
+    }
+    if c.sheet != 0 { return .None }
+    if c.focus_pending { return .None }
+    if m.cmd {
+        if k == 'k' { return .Some(.Commands) }
+        if k == '/' { return .Some(.Help) }
+        if k == 'o' { return .Some(.Choose) }
+        if k == 'r' { return .Some(.Again) }
+        if k == 'f' { return .Some(.Find) }
+        if k >= '1' && k <= '3' { return .Some(.Tab((k - '1').to_u64())) }
+    }
+    if typing || m.ctrl || m.opt { return .None }
+    if m.cmd && k == ui.engine.HOST_KEY_BACKSPACE {
+        if repeat || m.shift || c.pane != 0 || c.a.scanning { return .Some(.Ignore) }
+        if c.a.latched() > 0 && c.shown_selection != .Some(c.revision) { return .Some(.Ignore) }
+        return .Some(.Direct)
+    }
+    if m.cmd && k == 'z' { return .Some(if m.shift { .Redo } else { .Undo }) }
+    if !m.cmd && k == '?' { return .Some(.Help) }
+    if !m.cmd && k == '/' { return .Some(.Find) }
+    if c.pane != 0 || c.a.welcome || c.a.scanning { return .None }
+    if k == 'a' || k == 'A' { return .Some(.All) }
+    if m.cmd { return .None }
+    if k == 's' { return .Some(.Sort) }
+    if k == 'r' { return .Some(.Again) }
+    if k == 'u' { return .Some(.Undo) }
+    if k == 'c' { return .Some(.Copy("")) }
+    if k >= '1' && k <= '3' { return .Some(.Offer((k - '0').to_u64())) }
+    if k == 'j' || k == ui.engine.HOST_KEY_DOWN { return .Some(.Navigate(1)) }
+    if k == 'k' || k == ui.engine.HOST_KEY_UP { return .Some(.Navigate(-1)) }
+    if k == ui.engine.HOST_KEY_HOME { return .Some(.Navigate(-c.rows.len().to_i32())) }
+    if k == ui.engine.HOST_KEY_END { return .Some(.Navigate(c.rows.len().to_i32())) }
+    if k == ui.engine.HOST_KEY_PAGE_UP { return .Some(.Navigate(-8)) }
+    if k == ui.engine.HOST_KEY_PAGE_DOWN { return .Some(.Navigate(8)) }
+    if k == ui.engine.HOST_KEY_SPACE || k == ui.engine.HOST_KEY_ENTER || k == ui.engine.HOST_KEY_LEFT || k == ui.engine.HOST_KEY_RIGHT {
+        if c.cursor == 0 || c.cursor > c.rows.len() || repeat || c.peek { return .Some(.Ignore) }
+        if !c.visible { return .Some(.Navigate(0)) }
+        let r = c.rows[c.cursor - 1]
+        if k == ui.engine.HOST_KEY_SPACE { return .Some(.Tick(row_key(c, c.cursor - 1))) }
+        if !r.head && (k == ui.engine.HOST_KEY_ENTER || (k == ui.engine.HOST_KEY_LEFT) == (c.a.picked == r.i + 1)) {
+            return .Some(.Inspect(row_key(c, c.cursor - 1)))
+        }
+        return .Some(.Ignore)
+    }
+    .None
+}
+
+fn navigate(mut c: Change, d: i32) {
+    if c.sheet == 1 {
+        c.menu_version += 1
+        let n = c.choices.len()
+        if n > 0 { c.command_row = ((c.command_row.to_i64() + n.to_i64() + d.to_i64()) % n.to_i64()).to_u64() }
+        return
+    }
+    if c.rows.is_empty() { return }
+    c.peek = false
+    let target = std.num.clamp(c.cursor.to_i64() + d.to_i64(), 1, c.rows.len().to_i64()).to_u64()
+    if target == c.cursor { c.reveal_row = true; return }
+    c.cursor = target
+    c.preview_only = false
+    c.reveal_row = true
+    c.armed = true
+    c.visible = false
+}
+
+/// A project, an uncertain row, or one scrolled out of sight gets a preview.
+/// Another chord alone cannot promote that preview to a deletion.
+fn direct_key(mut c: Change) {
+    if c.pane != 0 || c.sheet != 0 || c.a.scanning || c.a.welcome || c.preview_only || c.focus_pending { return }
+    c.direct = false
+    if c.a.latched() == 0 {
+        if !c.armed || c.cursor == 0 || c.cursor > c.rows.len() { return }
+        let k = c.cursor - 1
+        let r = c.rows[k]
+        if !r.head && !c.a.folders[r.i].refusal.is_empty() { notify(mut c, RESCAN_FIRST); return }
+        if r.head { tick_row(mut c, k) }
+        else { take_ticks(mut c, [r.i], true) }
+        if r.head || !c.visible || c.peek || category(c.a.folders[r.i]) == 3 {
+            c.reveal_row = true
+            c.preview_only = true
+            return
+        }
+        c.direct = true
+    }
+    c.effects.push(.Release(c.revision))
+}
+
+/// Tab and accessibility can focus a nested control, independently of
+/// the list cursor. On focus changes reveal its enclosing row, without
+/// fighting a subsequent manual scroll. Tall groups reveal just the control.
+fn reveal_focus(mut w: ui.Scene<Act>, id: ui.Id) {
+    let .Some(node) = w.slab.v.decl.find(id) else { return }
+    let .Some(control) = w.rect_of(id) else { return }
+    let .Some(plate) = w.rect_of(plate_id()) else { return }
+    let child = node.to_u64()
+    while child > 0 {
+        let parent = w.slab.v.decl.parent[child].to_u64()
+        if parent >= child { return }
+        if !(w.slab.v.decl.kind[parent] is .Scroll) { child = parent; continue }
+        let scroll = w.slab.v.decl.id[parent]
+        let .Some(view) = w.rect_of(scroll) else { return }
+        let .Some(row) = w.rect_of(w.slab.v.decl.id[child]) else { return }
+        let .Some(range) = w.scroll_range(view.x + view.w / 2.0, view.y + view.h / 2.0) else { return }
+        let bottom = std.f32.min(plate.y - 16.0, view.y + view.h)
+        let r = if row.h <= bottom - view.y { row } else { control }
+        let dy = if r.y < view.y { r.y - view.y } else { std.f32.max(0.0, r.y + r.h - bottom) }
+        if dy != 0.0 && w.eph.scroll_by(scroll, dy, range.most, w.now_ns) { w.invalidate() }
+        return
+    }
+}
+
+/// Setting a scroll position through the same spring book the wheel uses
+/// keeps keyboard and pointer navigation in agreement.
+fn scroll_change(mut c: Change, mut w: ui.Scene<Act>) {
+    let focus = if w.focus_visible() { w.focused() } else { ui.Id.none() }
+    if c.keyboard_focus != focus {
+        c.keyboard_focus = focus
+        if !focus.is_none() && !c.reveal_row && !c.reset_scroll && c.sheet == 0 { reveal_focus(mut w, focus) }
+    }
+    let list = tree_id().child("rows")
+    let diff = split_id().child("change").child("lines")
+    let before = w.scroll_of(list)
+    let top = if c.reset_scroll { 0.0 } else { before }
+    // The next declaration can differ from the last frame (notice, policy,
+    // resizing, switching back from the diff). Reserve the full floating area.
+    let extra: f32 = if policy_by_diff(c) { 0.0 } else { policy_height(c) }
+    let h = c.a.win_h - 171.0 - 8.0 - DOCK_CLEAR - extra - (if c.notice.is_empty() { 0.0 } else { 32.0 })
+    if c.reveal_row && c.cursor > 0 && c.cursor <= c.rows.len() {
+        let r = c.rows[c.cursor - 1]
+        top = std.f32.max(0.0, std.f32.min(r.y, std.f32.max(top, r.y + r.h - h)))
+    }
+    if top != before {
+        let _ = w.eph.scroll_by(list, top - w.eph.scroll_at(list, w.now_ns).x, 100000000.0, w.now_ns)
+        w.invalidate()
+    }
+    if c.reset_diff {
+        let _ = w.eph.scroll_by(diff, 0.0 - w.scroll_of(diff), 0.0, w.now_ns)
+        c.reset_diff = false
+    }
+    c.reset_scroll = false
+    c.reveal_row = false
+    if c.list_y != w.scroll_of(list) || c.diff_y != w.scroll_of(diff) { w.invalidate() }
+    c.list_y = w.scroll_of(list)
+    c.diff_y = w.scroll_of(diff)
+}
+
+fn row_visible(c: Change, w: ui.Scene<Act>) -> bool {
+    if c.cursor == 0 || c.cursor > c.rows.len() || c.peek || c.sheet != 0 || c.pane != 0 { return false }
+    let list = tree_id().child("rows")
+    let .Some(view) = w.rect_of(list) else { return false }
+    let .Some(row) = w.rect_of(list.child(row_key(c, c.cursor - 1))) else { return false }
+    let bottom = row.y + c.rows[c.cursor - 1].h
+    if row.y < view.y || bottom > view.y + view.h || w.scroll_of(list) != c.list_y { return false }
+    // Check both what was painted and the final control footprint. Either
+    // can be wider while the shell is moving. Don't use the requested width.
+    for id in [plate_id(), capsule_id()] {
+        let .Some(dock) = w.rect_of(id) else { return false }
+        if row.y < dock.y + dock.h && bottom > dock.y &&
+            row.x < dock.x + dock.w && row.x + row.w > dock.x { return false }
+    }
+    true
+}

@@ -13,6 +13,23 @@
 
 extern char **environ;
 
+void leech_gui_wake_change(void) {}
+void leech_gui_install_quit(void) {}
+int32_t leech_gui_explicit_quit(void) { return 0; }
+int32_t leech_gui_remove_folder(const uint8_t *path, size_t n, uint64_t pd, uint64_t pi,
+                                uint64_t dev, uint64_t ino) {
+    (void)path; (void)n; (void)pd; (void)pi; (void)dev; (void)ino;
+    return 0;
+}
+// The opt-in worker is macOS-only. Never fall back to a replacing rename.
+int32_t leech_gui_move_folder(const uint8_t *from, size_t n, const uint8_t *to, size_t m,
+                              uint64_t sd, uint64_t si, uint64_t dd, uint64_t di,
+                              uint64_t dev, uint64_t ino) {
+    (void)from; (void)n; (void)to; (void)m; (void)sd; (void)si;
+    (void)dd; (void)di; (void)dev; (void)ino;
+    return 0;
+}
+
 // share/leech beside the program's bin folder, or -1 if the program can't be found.
 int64_t leech_gui_resources(uint8_t *out, size_t cap) {
     char exe[4096];

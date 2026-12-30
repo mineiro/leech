@@ -22,6 +22,9 @@ pub struct Folder {
     pub evidence: str,
     pub level: leech.Level,
     pub latched: bool,
+    /// In The change a refused finding is inspectable until a new scan
+    /// replaces it. Keeping the reason here also survives a stopped scan.
+    pub refusal: str = "",
 }
 
 /// A project and its folders, largest first.

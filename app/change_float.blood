@@ -1,0 +1,281 @@
+/// The floating surface owns placement, motion and input. Its contents supply
+/// a state and their preferred width, and lay out at the destination immediately.
+namespace gui
+
+const DOCK_HEIGHT: f32 = 54.0
+const DOCK_RADIUS: f32 = 15.0
+const DOCK_INSET: f32 = 6.0 // inside the paper, which is inset another 8
+const DOCK_CLEAR: f32 = DOCK_HEIGHT + DOCK_INSET + 16.0
+const DOCK_DURATION: u64 = 250000000
+
+fn capsule_id() -> ui.Id { body_id().child("dock").child("clock").child("capsule") }
+fn plate_id() -> ui.Id { body_id().child("dock").child("clock").child("center").child("plate") }
+
+fn dock_tail(c: Change, mut v: ui.View<Act>) {
+    // This is content, not padding on the viewport: the wheel can still reach
+    // the last row, and the scrollbar and hit area run all the way to the edge.
+    v.spacer("tail", .Fill, .Fixed(if c.pane == 0 || working(c) { DOCK_CLEAR } else { 14.0 }))
+}
+
+fn policy_by_diff(c: Change) -> bool {
+    if c.pane == 1 { return c.older.is_none() && !c.history.is_empty() }
+    c.pane == 0 && (!single_pane(c) || c.peek)
+}
+
+fn policy_id(c: Change) -> ui.Id {
+    let host = if policy_by_diff(c) { split_id().child("change") } else { body_id().child("page") }
+    host.child("policy")
+}
+
+fn policy_height(c: Change) -> f32 {
+    if c.remaining > 0 { 50.0 } else if can_stop(c) { 30.0 } else { 0.0 }
+}
+
+fn policy(c: Change, mut v: ui.View<Act>) {
+    let height = policy_height(c)
+    if height == 0.0 { return }
+    let p = paint(c)
+    let quit = if c.quitting {
+        if c.remaining > 0 { "Undo also cancels Quit" } else { "Stop also cancels Quit" }
+    } else { "Quit (⌘Q) waits" }
+    v.col("policy", ui.Box { h: .Fixed(height), pad: ui.Insets { left: 18.0, right: 12.0 }, justify: .Center }) { mut v =>
+        if c.remaining > 0 {
+            v.row("round", ui.Box { h: .Fixed(25.0), align: .Center, gap: 10.0 }) { mut v =>
+                label(mut v, "undo", undo_words(c), p.text, 12.5, ui.FACE_TABULAR_MONO)
+                if can_stop(c) { small(mut v, p, "stop", "Stop", .StopDeleting) }
+            }
+        }
+        label(mut v, "quit", "$quit · Close cancels waiting folders", p.sub, 12.0, 0)
+    }
+}
+
+@derive(Eq, Copy)
+enum DockMode { None, Ready, Scan, Selection, SelectionUndo, SelectionStop, Countdown, Deleting, Quitting, Receipt }
+
+fn dock_mode(c: Change) -> DockMode {
+    if c.a.scanning { return .Scan }
+    if c.quitting { return .Quitting }
+    let pick = c.pane == 0 && c.a.latched() > 0
+    if c.remaining > 0 { return if pick { .SelectionUndo } else { .Countdown } }
+    if can_stop(c) { return if pick { .SelectionStop } else { .Deleting } }
+    if pick { return .Selection }
+    if showing(c).is_some() { .Receipt } else { .Ready }
+}
+
+/// One thing in the dock, placed from the dock's centre: the left button, the
+/// number and its words by their left edge, the buttons at the end by their
+/// right. `kind` says which button it is; a different one doesn't slide, and
+/// is `fresh` until the dock comes to rest.
+@derive(Copy)
+struct Spot { kind: u8 = 0, x: f32 = 0.0 }
+
+@derive(Copy)
+struct Lane { kind: u8 = 0, fresh: bool = false, from: f32 = 0.0, goal: f32 = 0.0, value: f32 = 0.0, push: f32 = 0.0, speed: f32 = 0.0 }
+
+/// Every part and both edges follow the same curve from the same instant, so
+/// the dock moves as one piece.
+struct DockMotion {
+    mode: DockMode = .None,
+    from_width: f32 = 0.0, goal: f32 = 0.0, width: f32 = 0.0,
+    velocity: f32 = 0.0, initial_velocity: f32 = 0.0,
+    lanes: [Lane; 5] = [Lane {}, Lane {}, Lane {}, Lane {}, Lane {}],
+    running: bool = false,
+    started: u64 = 0,
+}
+
+const DOCK_RATE: f32 = 36.0
+
+fn dock_limit(c: Change) -> f32 { c.width - (if single_pane(c) { 32.0 } else { 236.0 }) }
+
+/// The dock is as wide as what it says.
+fn dock_target(c: Change, needed: f32) -> f32 { std.f32.min(dock_limit(c), std.f32.ceil(needed)) }
+
+/// Keep the speed through a change of mind, but never coast past either end.
+fn carried(speed: f32, from: f32, goal: f32) -> f32 {
+    let bound = (goal - from) * DOCK_RATE
+    std.f32.clamp(speed, std.f32.min(bound, 0.0), std.f32.max(bound, 0.0))
+}
+
+fn DockMotion.commit(mut d: DockMotion, mode: DockMode, shown: f32, target: f32, spots: [Spot; 5], now: u64) {
+    d.mode = mode
+    let moved = d.goal != target || d.width != shown
+    for i in 0..5u64 {
+        if d.lanes[i].kind != spots[i].kind || d.lanes[i].goal != spots[i].x { moved = true }
+    }
+    if !moved { return }
+    d.started = now
+    d.from_width = shown
+    d.goal = target
+    d.width = shown
+    d.initial_velocity = carried(d.velocity, shown, target)
+    d.velocity = d.initial_velocity
+    d.running = shown != target
+    for i in 0..5u64 {
+        let l = d.lanes[i]
+        let x = spots[i].x
+        if l.kind == spots[i].kind && l.kind != 0 {
+            let push = carried(l.speed, l.value, x)
+            d.lanes[i] = Lane { kind: l.kind, fresh: l.fresh, from: l.value, goal: x, value: l.value, push, speed: push }
+            if l.value != x { d.running = true }
+        } else { d.lanes[i] = Lane { kind: spots[i].kind, fresh: true, from: x, goal: x, value: x } }
+    }
+    if !d.running { for i in 0..5u64 { d.lanes[i].fresh = false } }
+}
+
+/// Closed-form critically damped response, sampled in wall time. Retarget
+/// from what is displayed; a reversal never coasts past either endpoint.
+fn eased(from: f32, goal: f32, push: f32, t: f32) -> (f32, f32) {
+    let delta = from - goal
+    let drive = push + DOCK_RATE * delta
+    let decay = std.f32.exp(-DOCK_RATE * t)
+    (goal + (delta + drive * t) * decay, (push - DOCK_RATE * drive * t) * decay)
+}
+
+fn DockMotion.advance(mut d: DockMotion, now: u64, reduced: bool) -> bool {
+    if !d.running { return false }
+    let elapsed = std.num.max(now, d.started) - d.started
+    let done = reduced || elapsed >= DOCK_DURATION
+    let t = elapsed.to_f32() / 1.0e9
+    let (width, velocity) = if done { (d.goal, 0.0f32) } else { eased(d.from_width, d.goal, d.initial_velocity, t) }
+    d.width = width
+    d.velocity = velocity
+    for i in 0..5u64 {
+        let l = d.lanes[i]
+        let (value, speed) = if done { (l.goal, 0.0f32) } else { eased(l.from, l.goal, l.push, t) }
+        d.lanes[i].value = value
+        d.lanes[i].speed = speed
+        if done { d.lanes[i].fresh = false }
+    }
+    d.running = !done
+    true
+}
+
+/// Whether anything is drawn away from where it will rest.
+fn DockMotion.away(d: DockMotion, target: f32, spots: [Spot; 5]) -> bool {
+    if d.width == 0.0 { return false }
+    if d.width != target { return true }
+    for i in 0..5u64 {
+        if spots[i].kind != 0 && d.lanes[i].kind == spots[i].kind && std.f32.abs(d.lanes[i].value - spots[i].x) > 0.75 { return true }
+    }
+    false
+}
+
+/// Where part `i` is now, and whether it was there before this change.
+fn DockMotion.place(d: DockMotion, i: u64, spot: Spot) -> (f32, bool) {
+    if d.lanes[i].kind == spot.kind { (d.lanes[i].value, !d.lanes[i].fresh) } else { (spot.x, false) }
+}
+
+fn commit_dock(mut c: Change, w: ui.Scene<Act>) {
+    if w.rect_of(plate_id()) is .Some(plate) && w.rect_of(capsule_id()) is .Some(content) {
+        let cap = capsule_id()
+        let words = cap.child("words")
+        let mid = content.x + content.w / 2.0
+        let spots = [Spot {}, Spot {}, Spot {}, Spot {}, Spot {}]
+        if w.rect_of(cap.child("undo")) is .Some(r) { spots[0] = Spot { kind: 1, x: r.x - mid } }
+        else if w.rect_of(cap.child("stop")) is .Some(r) { spots[0] = Spot { kind: 2, x: r.x - mid } }
+        if w.rect_of(words.child("size")) is .Some(r) { spots[1] = Spot { kind: 1, x: r.x - mid } }
+        if w.rect_of(words.child("text")) is .Some(r) { spots[2] = Spot { kind: 1, x: r.x - mid } }
+        if w.rect_of(cap.child("see")) is .Some(r) { spots[3] = Spot { kind: 1, x: r.x + r.w - mid } }
+        if w.rect_of(cap.child("go${c.revision}")) is .Some(r) { spots[4] = Spot { kind: 1, x: r.x + r.w - mid } }
+        else if w.rect_of(cap.child("put")) is .Some(r) { spots[4] = Spot { kind: 2, x: r.x + r.w - mid } }
+        else if w.rect_of(cap.child("scan")) is .Some(r) { spots[4] = Spot { kind: 3, x: r.x + r.w - mid } }
+        c.dock.commit(dock_mode(c), plate.w, content.w, spots, c.now)
+    } else { c.dock = DockMotion {} }
+}
+
+/// A press belongs to what was under the pointer when it arrived. If the
+/// layout replaces that target without a mouse move, ignore a down during
+/// the transition, even if its up lands after the animation ends.
+@derive(Copy)
+struct DockPointer {
+    known: bool = false,
+    target: ui.Id = ui.Id.none(),
+    guard_until: u64 = 0,
+    blocked: bool = false,
+}
+
+fn pointed_action(c: Change, w: ui.Scene<Act>) -> ui.Id {
+    if c.sheet != 0 { return ui.Id.none() }
+    let cap = capsule_id()
+    for id in [cap.child("go${c.revision}"), cap.child("undo"), cap.child("put"), cap.child("see")] {
+        if w.rect_of(id) is .Some(r) && r.contains(c.pointer_x.to_f32() / 16.0, c.pointer_y.to_f32() / 16.0) { return id }
+    }
+    ui.Id.none()
+}
+
+fn track_dock(mut c: Change, w: ui.Scene<Act>, moved: bool) {
+    let target = pointed_action(c, w)
+    if moved || target.is_none() { c.dock_pointer.guard_until = 0 }
+    else if target != c.dock_pointer.target { c.dock_pointer.guard_until = c.now + DOCK_DURATION }
+    c.dock_pointer.target = target
+}
+
+/// The final hit target exists from frame one. Count down only once the
+/// label and the button have actually come through the reveal.
+fn undo_visible(w: ui.Scene<Act>) -> bool {
+    let .Some(undo) = w.rect_of(capsule_id().child("undo")) else { return false }
+    let .Some(plate) = w.rect_of(plate_id()) else { return false }
+    undo.x >= plate.x + 6.0 && undo.x + undo.w <= plate.x + plate.w - 6.0
+}
+
+/// Only the rounded surface intercepts the pointer. Leave wheel routing
+/// to the independent scroll lane, including over the action buttons.
+fn dock_shield(mut v: ui.View<Act>) {
+    v.rect("shield", ui.Box.fill())
+    v.on_input { move e =>
+        match e.kind { .Down { .. } | .Move | .Up { .. } => .Take, _ => .Pass }
+    }
+    v.decorative()
+}
+
+/// While the dock changes size, `Ink` draws its parts on their way inside the
+/// rounded clip, and `Targets` keeps the actual actions outside it, already at
+/// their final coordinates. At rest one declaration provides both.
+@derive(Copy)
+enum DockLayer { Ink(f32), Targets, Both }
+
+/// Fade a label in as a unit when its nearest edge clears the end cap.
+/// Use the shell's position so reversal and Reduce Motion need no other clock.
+fn DockLayer.reveal(layer: DockLayer, inset: f32) -> f32 {
+    if layer is .Ink(cut) { return std.f32.clamp((inset - cut - 5.0) / 10.0, 0.0, 1.0) }
+    1.0
+}
+
+/// A frame wider than any dock, centred on it, for parts on their way.
+const DOCK_STAGE: f32 = 2000.0
+
+fn on_stage(mut v: ui.View<Act>, key: str, x: f32, body: |mut ui.View<Act>| -> ()) {
+    v.row(key, ui.Box { w: .Fixed(DOCK_STAGE), h: .Fixed(DOCK_HEIGHT), align: .Center, pad: ui.Insets { left: DOCK_STAGE / 2.0 + x } }) { mut v => body(mut v) }
+}
+
+fn floating_dock(c: Change, mut v: ui.View<Act>, target: f32, left: f32, away: bool, content: |mut ui.View<Act>, DockLayer| -> ()) {
+    let width = if c.dock.width == 0.0 || c.a.reduced { target } else { std.f32.min(c.dock.width, dock_limit(c)) }
+    // While a round waits, the dock is its clock: the red is the time left.
+    let clock = left > 0.0
+    let light = c.a.tone.light
+    let shell = v.style(ui.Style {
+        bg: .Some(rgb(if clock { TIDE_SPENT } else if light { 0x1b1614 } else { 0x2a2320 })), radius: DOCK_RADIUS,
+        border: .Some(rgb(if clock { 0x6b2a30 } else if light { 0x3b3431 } else { 0x4e4542 })), border_w: 1.0,
+        shadow_dy: 3.0, shadow_blur: 13.0, shadow_alpha: if light { 0.30 } else { 0.60 },
+    })
+    let clip = v.style(ui.Style { radius: DOCK_RADIUS, clip_children: true })
+    v.col("dock", ui.Box { h: .Fill, justify: .End, align: .Center, pad: ui.Insets { bottom: DOCK_INSET } }) { mut v =>
+        v.stack("clock", ui.Box.fixed(target, DOCK_HEIGHT)) { mut v =>
+            v.col("center", ui.Box { align: .Center }) { mut v =>
+                v.stack("plate", ui.Box { w: .Fixed(width), h: .Fixed(DOCK_HEIGHT), style: shell }) { mut v =>
+                    v.stack("clip", ui.Box { h: .Fill, style: clip }) { mut v =>
+                        if clock { v.rect("tide", ui.Box { w: .Fixed(width * left), h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(TIDE)) }) }) }
+                        dock_shield(mut v)
+                        if away {
+                            v.col("reveal", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                                v.decorative()
+                                content(mut v, .Ink((target - width) / 2.0))
+                            }
+                        }
+                    }
+                }
+            }
+            content(mut v, if away { .Targets } else { .Both })
+        }
+    }
+}

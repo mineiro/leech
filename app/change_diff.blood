@@ -1,0 +1,266 @@
+/// Lines of the diff and the receipt use the same grid. What may hold work
+/// gets a warning in place of a promise to restore it.
+namespace gui
+
+enum Line {
+    Heading(str, u64, u64, u64),
+    Remove(u64),
+    Receipt(u64, u64),
+    Warn(str),
+    Location(str),
+    Add(str, bool),
+    Rule,
+}
+
+struct Hunk { warning: str, restore: str, ids: Vec<u64> }
+
+/// A partial removal can leave a hidden folder. Show the full location
+/// across fixed-height lines so that even a deep path is recoverable.
+fn wrapped_path(path: str, cap: u64) -> Vec<str> {
+    let parts: Vec<str> = []
+    let start = 0u64
+    while start < path.len() {
+        let end = path.floor_char_boundary(std.num.min(start + cap, path.len()))
+        if end < path.len() {
+            let cut = end
+            while cut > start && path.byte(cut - 1) != '/' { cut -= 1 }
+            if cut > start + 1 { end = cut }
+        }
+        parts.push(path[start..end].clone())
+        start = end
+    }
+    parts
+}
+
+fn receipt_lines(b: Batch, j: u64, waiting: bool) -> Vec<Line> {
+    let out: Vec<Line> = []
+    let s = totals(b)
+    if b.unsaved { out.push(.Warn("This clean-up won’t appear correctly in History.")) }
+    for (fate, title, mark) in [(Fate.Aside, "Moved aside", 0u64), (Fate.Unknown, "Location unknown", 0),
+        (Fate.Partial, "Partly deleted", 0), (Fate.Failed, "Left alone", 0),
+        (Fate.Gone, if waiting { "Waiting to delete for good" } else if s.wait > 0 { "Being deleted for good" } else { "Deleted for good" }, 1),
+        (Fate.Moving, "Moving to the Trash", 2), (Fate.Trash, "In the Trash", 2), (Fate.Missing, "No longer in the Trash", 0),
+        (Fate.Putting, "Putting back", 2), (Fate.Back, "Back where they were", 2), (Fate.Kept, "Not deleted", 0)] {
+        let hunks: Vec<Hunk> = []
+        let n: u64 = 0
+        let bytes: u64 = 0
+        for i in 0..b.items.len() {
+            let x = b.items[i]
+            if x.fate != fate && !(fate == .Gone && x.fate == .Waiting) { continue }
+            n += 1
+            bytes += x.folder.finding.bytes
+            let restore = if fate == .Gone { restore_cmd(x.folder) } else { "" }
+            let why = if fate == .Failed { x.detail.clone() } else { x.issue.clone() }
+            if restore.is_empty() { hunks.push(Hunk { restore, warning: why, ids: [i] }); continue }
+            for h in mut hunks {
+                if h.restore == restore { h.ids.push(i); break }
+            } else { hunks.push(Hunk { restore, warning: why, ids: [i] }) }
+        }
+        if n == 0 { continue }
+        out.push(.Heading(title.clone(), mark, n, bytes))
+        for h in hunks {
+            for i in h.ids { out.push(.Receipt(j, i)) }
+            if fate == .Aside || fate == .Unknown {
+                let original = b.items[h.ids[0]].folder.finding.path
+                out.push(.Warn(if fate == .Aside { "Couldn’t put it back. Find it here:" } else { "Last known original location:" }))
+                let path = if fate == .Aside { aside_name(original) } else { original.clone() }
+                for part in wrapped_path(leech.escaped(path), 36) { out.push(.Location(part.clone())) }
+            } else if fate == .Partial {
+                let detail = b.items[h.ids[0]].detail
+                let rest = tilde(detail[PARTIAL.len()..detail.len()].clone(), b.places.stores.home)
+                out.push(.Warn("Remaining files:"))
+                for part in wrapped_path(rest, 36) { out.push(.Location(part.clone())) }
+            }
+            if !h.warning.is_empty() { out.push(.Warn(h.warning.clone())) }
+            if !h.restore.is_empty() { out.push(.Add(h.restore.clone(), h.ids.len() > 1)) }
+            out.push(.Rule)
+        }
+    }
+    out
+}
+
+fn patch_lines(c: Change) -> Vec<Line> {
+    let out: Vec<Line> = []
+    for (g, title) in [(3u64, "Needs a look"), (1u64, "Deleted for good"), (2u64, "Moved to the Trash")] {
+        let n: u64 = 0
+        let bytes: u64 = 0
+        let hunks: Vec<Hunk> = []
+        for i in 0..c.a.folders.len() {
+            let f = c.a.folders[i]
+            if !f.latched || category(f) != g { continue }
+            let warning = caution(f)
+            let restore = if uncertain(f) { "" } else { restore_cmd(f) }
+            for h in mut hunks {
+                if h.warning == warning && h.restore == restore {
+                    h.ids.push(i)
+                    break
+                }
+            } else { hunks.push(Hunk { warning, restore, ids: [i] }) }
+            n += 1
+            bytes += f.finding.bytes
+        }
+        if n == 0 { continue }
+        out.push(.Heading(title.clone(), g, n, bytes))
+        for h in hunks {
+            for i in h.ids { out.push(.Remove(i)) }
+            if !h.warning.is_empty() { out.push(.Warn(h.warning.clone())) }
+            if !h.restore.is_empty() { out.push(.Add(h.restore.clone(), h.ids.len() > 1)) }
+            out.push(.Rule)
+        }
+    }
+    out
+}
+
+fn change_line(c: Change, mut v: ui.View<Act>, line: Line, i: u64) {
+    let p = paint(c)
+    let tight = c.width <= 1000.0
+    let gutter: f32 = if tight { 46.0 } else { 54.0 }
+    if line is .Rule { edge(mut v, "rule$i", p.hair); return }
+    if line is .Location(path) {
+        v.row_ix(i, ui.Box { h: .Fixed(19.0), pad: ui.Insets { left: gutter + (if tight { 16.0 } else { 18.0 }) } }) { mut v =>
+            label(mut v, "path", path, p.amber, 12.0, 4)
+        }
+        return
+    }
+    if line is .Heading(title, g, n, bytes) {
+        v.row_ix(i, ui.Box { h: .Fixed(38.0), gap: 7.0, align: .Center, pad: ui.Insets { left: 18.0, top: 8.0, right: 16.0 } }) { mut v =>
+            if g == 3 || g == 0 { icon(mut v, "warn", "exclamationmark.triangle", 11.0, p.amber) } else { square(mut v, p, g == 1, true) }
+            label(mut v, "title", title, p.text, 12.5, 1)
+            label(mut v, "sub", if g == 0 { "$n" } else { "$n · ${amount(bytes)}" }, p.mute, 12.0, 0)
+            if g == 3 && n > 1 {
+                v.spacer("g", .Fill, .Fixed(1.0))
+                label(mut v, "all", "Leave out all $n", p.link, 12.0, 1)
+                v.on_click(.LeaveRisky)
+            }
+        }
+        return
+    }
+    let (fill, color, sign, age) = match line {
+        .Remove(j) => {
+            let f = c.a.folders[j]
+            if frees_now(f) { (p.del, p.minus, "−", f.age.clone()) } else { (p.keep, p.sub, "−", f.age.clone()) }
+        },
+        .Receipt(j, k) => {
+            let x = c.history[j].items[k]
+            let a = x.folder.age.clone()
+            match x.fate {
+                .Waiting => (p.del, p.minus, "−", a),
+                .Gone => (p.paper, p.minus, "−", a),
+                .Trash => (p.paper, p.sub, "−", a),
+                .Back => (p.add, p.plus, "+", a),
+                _ => (p.paper, p.mute, "", a),
+            }
+        },
+        .Add(_, _) => (p.add, p.plus, "+", ""),
+        _ => (p.paper, p.amber, "!", ""),
+    }
+    let style = v.style(ui.Style { bg: .Some(rgb(fill)) })
+    let key = match line {
+        .Remove(j) => "omit:${c.revision}:${c.a.folders[j].finding.path}",
+        .Receipt(j, k) => "receipt:$j:$k:${c.history[j].items[k].folder.finding.path}",
+        _ => "line$i",
+    }
+    v.row(key, ui.Box { h: .Fixed(26.0), align: .Center, pad: ui.Insets { right: 12.0 }, style }) { mut v =>
+        if fill == p.keep || (fill == p.paper && color == p.sub) {
+            v.canvas_static("stripe", ui.Size { w: 3.0, h: 26.0 }) { mut g =>
+                for j in 0..7u64 {
+                    let y = j.to_f32() * 4.0
+                    g.line(at(0.0, y + 3.0), at(3.0, y), stroke(rgb(p.mute), 1.5))
+                }
+            }
+        } else {
+            v.rect("stripe", ui.Box { w: .Fixed(3.0), h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(if fill == p.paper && color != p.minus { p.paper } else { color })) }) })
+        }
+        v.col("gutter", ui.Box { w: .Fixed(gutter - 3.0), align: .End, pad: ui.Insets { right: if tight { 6.0 } else { 10.0 } } }) { mut v =>
+            label(mut v, "age", age, p.sub, 11.0, 4)
+        }
+        v.col("sign", ui.Box { w: .Fixed(if tight { 16.0 } else { 18.0 }), align: .Center }) { mut v => label(mut v, "s", sign, color, 12.0, 4) }
+        match line {
+            .Receipt(j, k) => {
+                let x = c.history[j].items[k]
+                let dim = x.fate == .Gone || x.fate == .Trash || x.fate == .Failed || x.fate == .Kept
+                let path = clip_left(short_name(x.folder, false), if tight { 20 } else { 38 })
+                v.stack("path", ui.Box {}) { mut v =>
+                    label(mut v, "name", path, if dim { p.mute } else { p.text }, 12.0, 4)
+                    if x.fate == .Gone || x.fate == .Trash {
+                        let len = v.measure_text(path, font(12.0, 4))
+                        v.canvas_static("strike", ui.Size { w: len, h: 15.0 }) { mut g => block(mut g, 0.0, 7.0, len, 1.0, rgb(p.mute)) }
+                    }
+                }
+                v.row("end", ui.Box { w: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                    let word = match x.fate { .Gone => "gone", .Failed => "left alone", .Kept => "stays", _ => "" }
+                    if !word.is_empty() { label(mut v, "word", word, p.sub, 12.0, 4) }
+                    if x.fate != .Partial && x.fate != .Aside && x.fate != .Unknown { label(mut v, "size", size_text(x.folder.mb), p.text, 12.0, 4) }
+                    if x.fate == .Trash {
+                        label(mut v, "put", "Put back", p.link, 12.5, 1)
+                        v.on_click(.Put(j, .Some(k)))
+                    }
+                }
+            },
+            .Remove(j) => {
+                let f = c.a.folders[j]
+                let width = if single_pane(c) { c.width - 16.0 } else { c.width - 204.0 - list_width(c) }
+                let cap = ((width - gutter - (if category(f) == 3 { 162.0 } else { 116.0 })) / 7.3).to_u64()
+                v.col("path", ui.Box {}) { mut v => label(mut v, "s", clip_left(short_name(f, false), cap), p.text, 12.0, 4) }
+                v.row("end", ui.Box { w: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                    if category(f) == 3 { label(mut v, "fate", if frees_now(f) { "for good" } else { "Trash" }, p.sub, 12.0, 4) }
+                    label(mut v, "size", size_text(f.mb), p.text, 12.0, 4)
+                    tool(mut v, p, "x", "xmark", "Leave out ${f.path}", .Omit(f.finding.path.clone()))
+                }
+            },
+            .Warn(w) => label(mut v, "why", w, p.amber, 12.0, 0),
+            .Add(cmd, many) => {
+                label(mut v, "cmd", cmd, p.text, 12.0, 4)
+                label(mut v, "back", if many { " brings them back" } else { " brings it back" }, p.sub, 12.0, 0)
+                if c.pane == 1 || c.a.latched() == 0 {
+                    v.spacer("g", .Fill, .Fixed(1.0))
+                    tool(mut v, p, "copy", "doc.on.doc", "Copy $cmd", .Copy(cmd.clone()))
+                }
+            },
+            _ => {},
+        }
+    }
+}
+
+fn diff_view(c: Change, mut v: ui.View<Act>) {
+    let p = paint(c)
+    let receipt: Option<u64> = if c.pane == 1 { .Some(c.selected) } else if !c.quitting && c.a.latched() > 0 { .None } else { showing(c) }
+    let waiting = c.remaining > 0 && receipt == showing(c)
+    v.col("change", ui.Box { h: .Fill }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed(46.0), gap: if c.pane == 1 { 6.0 } else { 0.0 }, pad: ui.Insets { left: 18.0, right: 12.0 }, align: .Center }) { mut v =>
+            if receipt is .Some(j) {
+                let s = totals(c.history[j])
+                label(mut v, "title", if waiting { "Waiting" } else if s.wait > 0 { "Deleting" } else { "What happened" }, p.text, 14.0, 2)
+                v.spacer("g", .Fill, .Fixed(1.0))
+                if c.pane == 1 {
+                    if s.trash > 0 { small(mut v, p, "put", "Put back ${s.trash}", .Put(j, .None)) }
+                    small(mut v, p, "log", "Show the log", .Reveal(c.history[j].places.log.clone()))
+                }
+            } else {
+                label(mut v, "title", "The change", p.text, 14.0, 2)
+                v.spacer("g", .Fill, .Fixed(1.0))
+                if selection(c.a).0 > 0 {
+                    small(mut v, p, "copy${c.revision}", "Copy permanent delete commands", .Copy(""))
+                }
+            }
+        }
+        if policy_by_diff(c) { policy(c, mut v) }
+        v.spacer("pad", .Fill, .Fixed(8.0))
+        let lines = if receipt is .Some(j) { receipt_lines(c.history[j], j, waiting) } else { patch_lines(c) }
+        v.scroll("lines", ui.Box { h: .Fill }) { mut v =>
+            let y = 0.0f32
+            let drawn = 0.0f32
+            for i in 0..lines.len() {
+                let h: f32 = match lines[i] { .Heading(_, _, _, _) => 38.0, .Location(_) => 19.0, .Rule => 1.0, _ => 26.0 }
+                if y + h >= c.diff_y - c.a.win_h && y < c.diff_y + c.a.win_h * 2.0 {
+                    if drawn == 0.0 && y > 0.0 { v.spacer("before", .Fill, .Fixed(y)) }
+                    change_line(c, mut v, lines[i], i)
+                    drawn = y + h
+                }
+                y += h
+            }
+            if y > drawn { v.spacer("after", .Fill, .Fixed(y - drawn)) }
+            dock_tail(c, mut v)
+        }
+    }
+}

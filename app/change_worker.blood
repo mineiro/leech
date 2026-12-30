@@ -1,0 +1,225 @@
+namespace gui
+
+/// The lock lives outside the clonable view model and survives through the
+/// worker join. The kernel releases it on a crash. Never unlink its sentinel.
+fn reserve(mut held: Option<std.sys.Fs.Lock>, home: str) -> bool needs { std.sys.Fs } {
+    if held is .Some(_) { return true }
+    if !home.starts_with("/") || home == "/" { return false }
+    let lock = std.sys.Fs.try_lock_path("$home/leech-cleanup") catch { std.sys.IoError { .. } => return false }
+    let .Some(taken) = move lock else { return false }
+    unlock(std.mem.replace(mut held, .Some(move taken)))
+    true
+}
+
+fn unlock(move held: Option<std.sys.Fs.Lock>) needs { std.sys.Fs } {
+    if move held is .Some(lock) { std.sys.Fs.Lock.release(move lock) }
+}
+
+fn start_release(mut c: Change, s: Scanner, mut held: Option<std.sys.Fs.Lock>) needs { std.sys.Clock, std.sys.Fs } {
+    if reserve(mut held, s.home) { queue_release(mut c, s) }
+    else { notify(mut c, "Can’t lock this clean-up. Check whether another copy of Leech is working.") }
+}
+
+struct ChangeJob {
+    places: leech.Places, folder: Folder, at: std.time.Timestamp,
+    restore: Option<str> = .None,
+    parent: Option<std.sys.FileId> = .None,
+}
+
+enum MoveResult { Reaped(leech.Outcome, Option<std.sys.FileId>), Restored(Option<str>), Missing }
+struct Reply { result: MoveResult, logged: bool = false, unsaved: bool = false }
+
+/// Also cover a chosen root *inside* the Trash or a link retargeted
+/// there between scanning and removal. Do not edit the user's list.
+fn protect_trash(mut places: leech.Places) needs { leech.Disk } {
+    let paths: Vec<str> = []
+    if !places.trash.dir.is_empty() { paths.push(places.trash.dir.clone()) }
+    for path in [places.root.clone(), places.derived.clone()] {
+        if !path.is_empty() && recovery_path(path) { paths.push(path.clone()) }
+    }
+    for g in leech.guards_of(paths).paths { places.guards.paths.push(g.clone()) }
+}
+
+const WRONG_PARENT: str = "the original parent folder was moved or replaced"
+
+/// Only confirmed absence or a different occupant retires a receipt.
+/// A permission or I/O error may clear before the next Put back.
+fn trash_missing(path: str, id: Option<std.sys.FileId>) -> bool needs { leech.Disk } fails { std.sys.IoError } {
+    let st = leech.Disk.lstat(path) catch {
+        err => {
+            if err.kind == .NotFound || err.kind == .NotDir { return true }
+            fail err
+        },
+    }
+    st.kind != .Dir || st.file_id() != id
+}
+
+/// Keep the protection read and all parent engine checks next to the actual
+/// operation. No queued job contains a decision to bypass a check.
+fn perform_move(move job: ChangeJob) -> Reply needs { std.sys.Clock, std.sys.Fs, leech.Disk, leech.Reaper, FolderMove, std.tasks.Tasks } {
+    let report = std.sync.Mutex.new(MoveReport {})
+    let result = checked_move(move job, report)
+    let saved = std.sync.Mutex.into_inner(move report)
+    if !saved.refusal.is_empty() { result = .Reaped(.Skipped(saved.refusal), .None) }
+    Reply { result, logged: saved.logged, unsaved: saved.pending }
+}
+
+fn checked_move(move job: ChangeJob, report: std.sync.Mutex<MoveReport>) -> MoveResult
+    needs { std.sys.Clock, std.sys.Fs, leech.Disk, leech.Reaper, FolderMove, std.tasks.Tasks } {
+    let f = job.folder
+    if job.restore is .Some(dest) {
+        let missing = trash_missing(dest, f.finding.id) catch {
+            std.sys.IoError { .. } => return .Restored(.Some("can’t check the Trash right now")),
+        }
+        if missing { return .Missing }
+        let .Some(parent) = job.parent else { return .Restored(.Some(WRONG_PARENT)) }
+        if parent_id(f.finding.path) != job.parent { return .Restored(.Some(WRONG_PARENT)) }
+        let result = provide { AtMove(job, parent, report) } { leech.put_back(job.places, f.finding, dest, std.sys.Clock.wall()) }
+        if result.is_some() {
+            if trash_missing(dest, f.finding.id) ?? false { return .Missing }
+            if parent_id(f.finding.path) != job.parent { return .Restored(.Some(WRONG_PARENT)) }
+        }
+        return .Restored(result)
+    }
+    if job.places.log.is_empty() { return .Reaped(.Skipped("there is nowhere to write the log"), .None) }
+    let .Some(parent) = parent_id(f.finding.path) else { return .Reaped(.Skipped(UNVERIFIED), .None) }
+    if recovery_path(f.finding.path) {
+        if !(leech.Disk.exists(f.finding.path) ?? true) { return .Reaped(.Skipped(UNVERIFIED), .None) }
+        return .Reaped(.Skipped("it may be in the Trash or awaiting recovery"), .None)
+    }
+    let .Ok(guards) = try leech.read_guards(job.places.guards.file, job.places.stores.home) else {
+        return .Reaped(.Skipped("the protected list could not be read"), .None)
+    }
+    job.places.guards = move guards
+    protect_trash(mut job.places)
+    let result = provide { AtMove(job, parent, report) } { leech.reap(job.places, f.finding, f.level, false, job.at) }
+    // A failed log-directory check can skip the final append entirely.
+    if result is .Skipped(_) && report.with({ mut r => r.pending }) { verify_remainder(job, parent, report) }
+    // The engine reports a refused rename as a move error. Give the live
+    // receipt the current protection status without changing its log.
+    if result is .Skipped(why) && why.starts_with("it could not be moved") {
+        if (try leech.read_guards(job.places.guards.file, job.places.stores.home)) is .Ok(latest) && leech.is_guarded(latest, f.finding.path) {
+            return .Reaped(.Skipped("it is now protected"), .None)
+        }
+    }
+    .Reaped(result, .Some(parent))
+}
+
+fn change_worker(jobs: std.sync.Channel<ChangeJob>, done: std.sync.Channel<Reply>)
+    needs { ChangeWake, std.sys.Clock, std.sys.Fs, leech.Disk, leech.Reaper, std.tasks.Tasks } {
+    loop {
+        let job = jobs.recv() catch { std.sync.ChannelClosed => return }
+        let answer = provide { PinnedMove } { perform_move(move job) }
+        if done.send(move answer).is_err() { return }
+        // AppKit waits on its own event queue, not the terminal poller.
+        ChangeWake.wake_change()
+    }
+}
+
+/// Receipts and History share these items. Only check destinations supplied
+/// by this session's successful moves. Never follow a path from a log.
+fn refresh_trash(mut c: Change) -> bool needs { leech.Disk } {
+    let changed = false
+    for b in mut c.history {
+        for x in mut b.items {
+            if x.fate != .Trash { continue }
+            if trash_missing(x.detail, x.folder.finding.id) ?? false {
+                x.fate = .Missing
+                x.issue = ""
+                changed = true
+            }
+        }
+    }
+    changed
+}
+
+/// At most one slot has left the UI. New Trash moves need not wait for
+/// the entire tail of an earlier expired batch.
+fn next_job(mut c: Change) -> Option<ChangeJob> {
+    if c.flight.is_some() { return .None }
+    if !c.immediate.is_empty() {
+        let slot = c.immediate[0]
+        c.immediate.retain { k => k != slot }
+        c.flight = .Some(slot)
+    } else if !c.deleting.is_empty() {
+        let j = c.deleting[0]
+        while c.history[j].next < c.history[j].items.len() {
+            let i = c.history[j].next
+            c.history[j].next += 1
+            if c.history[j].items[i].fate == .Waiting { c.flight = .Some(Slot { j, i }); break }
+        }
+    }
+    let .Some(k) = c.flight else { return .None }
+    let b = c.history[k.j]
+    let x = b.items[k.i]
+    .Some(ChangeJob {
+        places: b.places.clone(), folder: x.folder.clone(), at: b.at, parent: x.parent,
+        restore: if x.fate == .Putting { .Some(x.detail.clone()) } else { .None },
+    })
+}
+
+fn receive_change(mut c: Change, move reply: Reply) {
+    let .Some(k) = c.flight else { return }
+    c.flight = .None
+    if c.stopping {
+        c.stopping = false
+        notify(mut c, "Stopped. All untouched folders were kept.")
+    }
+    let j = k.j
+    let x = c.history[j].items[k.i].clone()
+    if reply.logged { c.history[j].logged = true }
+    if reply.unsaved { c.history[j].unsaved = true }
+    match reply.result {
+        .Restored(.None) => {
+            give_back(mut c, k, .Back, x.retick)
+            changed_list(mut c)
+        },
+        .Restored(.Some(why)) => {
+            // Keep the verified destination for Put back, but let the next
+            // Undo reach earlier work instead of retrying a blocked restore.
+            c.history[j].items[k.i].fate = .Trash
+            c.history[j].items[k.i].step = 0
+            c.history[j].items[k.i].issue = "Can’t put back: $why."
+            notify(mut c, "Can’t put back: $why.")
+        },
+        .Missing => {
+            c.history[j].items[k.i].fate = .Missing
+            notify(mut c, "Couldn’t put it back. This folder is no longer in the Trash.")
+        },
+        .Reaped(.Deleted, _) => c.history[j].items[k.i].fate = .Gone,
+        .Reaped(.Trashed(dest), parent) => {
+            c.history[j].items[k.i].parent = parent
+            c.history[j].items[k.i].fate = .Trash
+            c.history[j].items[k.i].detail = dest
+            if x.undo_move { queue_put(mut c, k, x.retick) }
+        },
+        .Reaped(.Skipped(why), _) => {
+            let fate = skip_fate(why)
+            c.history[j].items[k.i].fate = fate
+            c.history[j].items[k.i].detail = skip_words(why)
+            match fate {
+                .Partial => notify(mut c, "Partly deleted. See History for the remaining files."),
+                .Aside => notify(mut c, "Moved aside. See History for the folder’s location."),
+                .Unknown => notify(mut c, "Leech lost track of the folder. Check its original location."),
+                _ => {
+                    give_back(mut c, k, .Failed, false)
+                    changed_list(mut c)
+                    if x.undo_move {
+                        discard_cancelled(mut c, j)
+                        if j >= c.history.len() { return }
+                    }
+                },
+            }
+        },
+    }
+    c.a.disk_at = -10.0
+    let s = totals(c.history[j])
+    if s.wait == 0 && c.deleting.contains(j) {
+        c.deleting.retain { n => n != j }
+        if j + 1 == c.history.len() { c.receipt = .Some(j) }
+        if c.pane != 0 || c.a.scanning || c.a.latched() > 0 || working(c) {
+            notify(mut c, "${result_words(s).0} · ${summary_line(s)}")
+        }
+    }
+    if reply.unsaved { notify(mut c, "Leech couldn’t save the result. History will be incomplete.") }
+}

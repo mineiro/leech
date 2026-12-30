@@ -1,0 +1,464 @@
+/// The change. A tick edits the diff. Looking at a row never ticks it.
+namespace gui
+
+enum Act {
+    Tab(u64), Choose, Scan(str), Again, Search(str), Filter(u64), Sort,
+    Inspect(str), Tick(str), All, Offer(u64), Omit(str), LeaveRisky,
+    Reveal(str), Copy(str), CopyAll, Release(u64), Undo, Redo, Peek, Escape, Commands,
+    Put(u64, Option<u64>), Stop, StopDeleting, Protect(str), Receipt(u64),
+    Unprotect(str), Older(u64), ClearSearch, Find, Help, Query(str), Run(u64),
+    Jump(str), Navigate(i32), Direct, Add(u64), Ignore,
+}
+
+/// A row in reading order, including project headings. Keep positions so even
+/// a long list can be drawn a screenful at a time.
+@derive(Copy)
+struct Branch {
+    i: u64, head: bool, kid: bool, y: f32, h: f32,
+}
+
+struct ChangeGroup { name: str, folders: Vec<u64>, bytes: u64 = 0 }
+
+struct Change {
+    a: App,
+    width: f32 = 1120.0,
+    pane: u64 = 0,
+    rows: Vec<Branch> = [],
+    groups: Vec<ChangeGroup> = [],
+    /// A click may span a redraw. Invalidate its target even when an edit
+    /// replaces one tick with another of the same size and kind.
+    revision: u64 = 0,
+    shown_selection: Option<u64> = .None,
+    focus_pending: bool = false,
+    keyboard_focus: ui.Id = ui.Id.none(),
+    choices: Vec<Choice> = [], choice_revision: u64 = 0,
+    menu_version: u64 = 0, shown_menu: u64 = 0,
+    counts: Vec<u64> = [0, 0, 0, 0],
+    refused: Vec<u64> = [0, 0, 0, 0],
+    sizes: Vec<u64> = [0, 0, 0, 0],
+    top: u64 = 1,
+    /// Positions in the visible order, plus one.
+    cursor: u64 = 0, anchor: u64 = 0,
+    peek: bool = false,
+    list_y: f32 = 0.0, diff_y: f32 = 0.0,
+    past: Vec<Vec<u64>> = [], future: Vec<Vec<u64>> = [],
+    effects: Vec<Act> = [],
+    history: Vec<Batch> = [],
+    check_trash_at: u64 = 0,
+    /// Expired batches, oldest first. Only the newest unexpired one has Undo.
+    deleting: Vec<u64> = [],
+    immediate: Vec<Slot> = [],
+    flight: Option<Slot> = .None,
+    quitting: bool = false,
+    stopping: bool = false,
+    holding_stop: bool = false,
+    preview_only: bool = false,
+    receipt: Option<u64> = .None, selected: u64 = 0,
+    remaining: u64 = 0, last_frame: u64 = 0,
+    dock: DockMotion = DockMotion {},
+    dock_pointer: DockPointer = DockPointer {},
+    scan_label_at: u64 = 0,
+    /// Monotonic nanoseconds for key and pointer safeguards.
+    now: u64 = 0, last_click: u64 = 0,
+    pointer: bool = false, previous_button: u64 = 0,
+    pointer_x: i32 = 0, pointer_y: i32 = 0, last_x: i32 = 0, last_y: i32 = 0,
+    armed: bool = false, reveal_row: bool = false,
+    sheet: u64 = 0,
+    notice: str = "", until: u64 = 0,
+    scanned_bytes: u64 = 1,
+    resting: ui.ImageId = ui.ImageId.none(),
+    previous: Vec<Folder> = [], returned: Vec<Folder> = [],
+    kept: Vec<str> = [], guarded: Vec<str> = [], synced: Vec<str> = [],
+    unreadable: u64 = 0, retry: str = "",
+    same_root: bool = false,
+    old: Vec<LogEntry> = [], older: Option<u64> = .None,
+    remnants: Vec<str> = [],
+    home: str = "", log: str = "", guard_file: str = "",
+    log_error: bool = false,
+    added: Vec<str> = [], guard_text: str = "",
+    command_query: str = "", command_row: u64 = 0,
+    reset_scroll: bool = false, reset_diff: bool = false,
+    visible: bool = false, direct: bool = false,
+}
+
+fn amount(bytes: u64) -> str { size_text(bytes / 1000000 + (bytes % 1000000 + 500000) / 1000000) }
+
+fn selection(a: App) -> (u64, u64, u64, u64) {
+    let (d, db, t, tb) = (0u64, 0u64, 0u64, 0u64)
+    for f in a.folders {
+        if !f.latched { continue }
+        if frees_now(f) { d += 1; db += f.finding.bytes }
+        else { t += 1; tb += f.finding.bytes }
+    }
+    (d, db, t, tb)
+}
+
+fn measured(a: App) -> u64 {
+    let n = 0u64
+    for f in a.folders { n += f.finding.bytes }
+    n
+}
+
+fn category(f: Folder) -> u64 {
+    if uncertain(f) || f.days == 0 { return 3 }
+    if frees_now(f) { 1 } else { 2 }
+}
+
+/// A normally rebuildable folder can be downgraded by the engine for a
+/// packaged release or missing dependencies. The finding doesn't say which.
+fn uncertain(f: Folder) -> bool {
+    asks_twice_for(f) || f.finding.kind == leech.Kind.DotnetBin ||
+        (f.finding.risk == leech.Risk.Review && leech.risk(f.finding.kind) == leech.Risk.Safe)
+}
+
+fn caution(f: Folder) -> str {
+    if f.level == leech.Level.Precious {
+        return match f.finding.kind {
+            leech.Kind.DistBuild | leech.Kind.ZigOut => "May hold a release. Building won’t restore it",
+            leech.Kind.XcodeDerived | leech.Kind.XcodeProjectDerived => "Holds logs. Building won’t restore them",
+            _ => "May hold edits. Building won’t restore them",
+        }
+    }
+    if f.finding.kind == leech.Kind.DotnetBin { return "May hold other files. Building won’t restore them" }
+    if uncertain(f) { return "May hold a release or need a fresh download" }
+    if f.days == 0 { return "Changed today, so a build may still be using it" }
+    ""
+}
+
+fn short_warning(f: Folder) -> str {
+    if category(f) != 3 { return "" }
+    match f.finding.kind {
+        leech.Kind.DistBuild | leech.Kind.ZigOut => "may hold a release",
+        leech.Kind.XcodeDerived | leech.Kind.XcodeProjectDerived => "holds logs",
+        leech.Kind.DotnetBin => "may hold other files",
+        _ => if asks_twice_for(f) { "may hold your edits" } else if uncertain(f) { "check contents" } else { "changed today" },
+    }
+}
+
+fn brief(f: Folder) -> str {
+    if !f.refusal.is_empty() { return f.refusal.clone() }
+    let how = if frees_now(f) { "For good" } else { "Trash" }
+    let warning = short_warning(f)
+    let reason = if warning.is_empty() { restore_cmd(f).split(" and ")[0].replace("the project", "it") } else { warning }
+    "$how · $reason"
+}
+
+fn short_name(f: Folder, kid: bool) -> str {
+    let pre = if kid { "" } else { "${f.project}/" }
+    leech.escaped("$pre${inside(f)}${f.name}")
+}
+
+/// The root itself and a child can have the same basename. Give both
+/// their path in every view, including the receipt after one disappears.
+fn distinguish(mut folders: Vec<Folder>) {
+    let first: Map<str, str> = Map.new()
+    let repeated: Set<str> = Set.new()
+    for f in folders {
+        if first.lookup(f.project) is .Some(path) {
+            if path != f.head { let _ = repeated.insert(f.project.clone()) }
+        } else { first.insert(f.project.clone(), f.head.clone()) }
+    }
+    if repeated.len() > 0 {
+        for f in mut folders { if repeated.contains(f.project) { f.project = f.head.clone() } }
+    }
+}
+
+/// Keep the presentation key and the message bound to the same folder.
+/// A heading denotes the visible set of children in this list revision.
+fn row_key(c: Change, k: u64) -> str {
+    let r = c.rows[k]
+    if r.head { return "group:${c.revision}:${c.a.folders[c.groups[r.i].folders[0]].head}" }
+    "folder:${c.revision}:${c.a.folders[r.i].finding.path}"
+}
+
+fn row_for(c: Change, key: str) -> Option<u64> {
+    for k in 0..c.rows.len() { if row_key(c, k) == key { return .Some(k) } }
+    .None
+}
+
+fn folder_index(c: Change, path: str) -> Option<u64> {
+    for i in 0..c.a.folders.len() { if c.a.folders[i].finding.path == path { return .Some(i) } }
+    .None
+}
+
+/// Filter before grouping. One visible child takes its project's name.
+fn branches(mut c: Change) {
+    let query = c.a.search.trim().lower()
+    let groups: Vec<ChangeGroup> = []
+    let by_path: Map<str, u64> = Map.new()
+    c.counts = [0, 0, 0, 0]
+    c.refused = [0, 0, 0, 0]
+    c.sizes = [0, 0, 0, 0]
+    c.top = 1
+    for i in 0..c.a.folders.len() {
+        let f = c.a.folders[i]
+        c.top = std.num.max(c.top, f.finding.bytes)
+        if !query.is_empty() && !f.path.lower().contains(query) && !f.restore.lower().contains(query) && !f.evidence.lower().contains(query) { continue }
+        let g = category(f)
+        // Keep the row in the view where the user chose it, but never
+        // count a refusal toward an offer or its reclaimable bytes.
+        if f.refusal.is_empty() { c.counts[0] += 1; c.counts[g] += 1 }
+        else { c.refused[0] += 1; c.refused[g] += 1 }
+        if c.a.filter != 0 && c.a.filter != g { continue }
+        if f.refusal.is_empty() { c.sizes[0] += f.finding.bytes; c.sizes[g] += f.finding.bytes }
+        let p = by_path.get(f.head) ?? groups.len()
+        if p == groups.len() {
+            by_path.insert(f.head.clone(), p)
+            groups.push(ChangeGroup { name: f.project.clone(), folders: [] })
+        }
+        groups[p].folders.push(i)
+        groups[p].bytes += f.finding.bytes
+    }
+    if c.a.scanning {
+        groups.sort_by { x, y => x.name.cmp(y.name) }
+    } else if c.a.sort == 1 {
+        let days = [f.days for f in c.a.folders]
+        for p in mut groups { p.folders.sort_by { x, y => days[y].cmp(days[x]) } }
+        groups.sort_by { x, y => days[y.folders[0]].cmp(days[x.folders[0]]) }
+    } else { groups.sort_by { x, y => y.bytes.cmp(x.bytes) } }
+    let rows: Vec<Branch> = []
+    let y: f32 = 0.0
+    for j in 0..groups.len() {
+        let kid = groups[j].folders.len() > 1
+        if kid {
+            rows.push(Branch { i: j, head: true, kid: false, y, h: 32.0 })
+            y += 32.0
+        }
+        for i in groups[j].folders {
+            let h: f32 = if c.a.picked == i + 1 { 192.0 } else { 46.0 }
+            rows.push(Branch { i, head: false, kid, y, h })
+            y += h
+        }
+    }
+    c.groups = move groups
+    c.rows = move rows
+}
+
+fn reset_rows(mut c: Change) {
+    c.revision += 1
+    distinguish(mut c.a.folders)
+    c.armed = false
+    c.visible = false
+    c.direct = false
+    c.cursor = 0
+    c.anchor = 0
+    c.reveal_row = false
+    c.a.picked = 0
+    c.reset_scroll = true
+    branches(mut c)
+}
+
+/// Remember only the ticks that actually changed, so a mixed group undoes
+/// exactly. Index history ends whenever the underlying scan changes.
+fn flip_ticks(mut c: Change, ids: [u64]) {
+    c.revision += 1
+    c.armed = false
+    c.preview_only = false
+    c.direct = false
+    if c.a.latched() == 0 { c.reset_diff = true }
+    for i in ids { c.a.folders[i].latched = !c.a.folders[i].latched }
+    if c.a.latched() == 0 { c.peek = false }
+    if c.a.latched() > 0 { c.receipt = .None }
+}
+
+fn take_ticks(mut c: Change, ids: [u64], on: bool) {
+    let changed: Vec<u64> = []
+    for i in ids {
+        let f = c.a.folders[i]
+        if f.refusal.is_empty() && f.latched != on { changed.push(i) }
+    }
+    if changed.is_empty() { return }
+    flip_ticks(mut c, changed)
+    c.past.push(move changed)
+    c.future.clear()
+}
+
+fn tick_row(mut c: Change, k: u64) {
+    if k >= c.rows.len() { return }
+    let row = c.rows[k]
+    c.cursor = k + 1
+    if row.head {
+        let ids = c.groups[row.i].folders.clone()
+        toggle_group(mut c, ids)
+        return
+    }
+    if !c.a.folders[row.i].refusal.is_empty() { notify(mut c, RESCAN_FIRST); return }
+    let to = !c.a.folders[row.i].latched
+    let anchor = c.anchor
+    c.anchor = k + 1
+    if !c.a.shift || anchor == 0 { take_ticks(mut c, [row.i], to); return }
+    let ids: Vec<u64> = []
+    for j in std.num.min(k, anchor - 1)..=std.num.max(k, anchor - 1) {
+        let r = c.rows[j]
+        if r.head || (to && category(c.a.folders[r.i]) == 3) { continue }
+        ids.push(r.i)
+    }
+    if ids.is_empty() { notify(mut c, ONE_AT_A_TIME); return }
+    take_ticks(mut c, ids, to)
+}
+
+/// Only individual ticks can add a folder that needs a look. Clearing
+/// the group also clears any individual ticks within it.
+fn toggle_group(mut c: Change, ids: [u64]) {
+    let add: Vec<u64> = []
+    let any = false
+    let review = false
+    for i in ids {
+        let f = c.a.folders[i]
+        if !f.refusal.is_empty() { continue }
+        if f.latched { any = true }
+        else if category(f) != 3 { add.push(i) }
+        else { review = true }
+    }
+    if !add.is_empty() { take_ticks(mut c, add, true) }
+    else if any { take_ticks(mut c, ids, false) }
+    else if review { notify(mut c, ONE_AT_A_TIME) }
+    else if !ids.is_empty() { notify(mut c, RESCAN_FIRST) }
+}
+
+const ONE_AT_A_TIME: str = "Tick these one at a time"
+const RESCAN_FIRST: str = "Rescan to check again"
+
+fn take_group(mut c: Change, group: u64) {
+    if group == 3 {
+        c.a.filter = 3
+        reset_rows(mut c)
+        return
+    }
+    let ids: Vec<u64> = []
+    for row in c.rows {
+        if row.head { continue }
+        if group == 0 || group == category(c.a.folders[row.i]) { ids.push(row.i) }
+    }
+    if group == 0 { toggle_group(mut c, ids) }
+    else { take_ticks(mut c, ids, true) }
+}
+
+fn change_on(mut c: Change, move m: Act, move cmds: ui.Cmds<Act>) -> ui.Cmds<Act> {
+    if c.a.choosing { return move cmds }
+    if c.quitting && !(m is .Undo || m is .StopDeleting || m is .Stop || m is .Peek) { return move cmds }
+    if c.sheet != 0 && !(m is .Undo || m is .StopDeleting || m is .Escape || m is .Query(_) || m is .Run(_) || m is .Navigate(_)) { return move cmds }
+    if c.a.scanning && !(m is .Undo || m is .Stop || m is .StopDeleting || m is .Commands || m is .Help || m is .Escape || m is .Search(_) || m is .Filter(_) || m is .Sort || m is .Query(_) || m is .Run(_) || m is .Navigate(_)) { return move cmds }
+    // A second click at the old button's location must never activate its
+    // replacement. Repeated Undo is fine. Key chords have their own guard.
+    if c.pointer {
+        let button: u64 = match m { .Release(_) => 1, .Undo => 2, .Put(_, _) => 3, .Peek => 4, _ => 0 }
+        if button != 0 && c.dock_pointer.blocked { return move cmds }
+        let nearby = std.f32.abs(c.pointer_x.to_f32() - c.last_x.to_f32()) <= 128.0 && std.f32.abs(c.pointer_y.to_f32() - c.last_y.to_f32()) <= 128.0
+        if nearby && c.last_click != 0 && button != 0 && button != c.previous_button && c.now < c.last_click + 700000000 { return move cmds }
+        c.last_x = c.pointer_x
+        c.last_y = c.pointer_y
+        c.last_click = if m is .Run(_) { 0 } else { c.now }
+        c.previous_button = button
+    }
+    match m {
+        .Ignore => {},
+        .Tab(k) => {
+            c.pane = k
+            c.shown_selection = .None
+            c.peek = false
+            c.armed = false
+            c.reset_diff = true
+            if k == 1 && !c.history.is_empty() { c.selected = c.history.len() - 1; c.older = .None }
+            if k == 1 && c.history.is_empty() && !c.old.is_empty() { c.older = .Some(c.old.len() - 1) }
+        },
+        .Find => { c.pane = 0; c.peek = false; c.focus_pending = true; cmds.focus(search_id()) },
+        .ClearSearch => { c.a.search = ""; c.a.filter = 0; reset_rows(mut c); cmds.focus(ui.Id.none()) },
+        .Navigate(d) => navigate(mut c, d),
+        .Commands => {
+            c.sheet = 1
+            c.focus_pending = true
+            c.menu_version += 1
+            c.command_query = ""
+            c.command_row = 0
+            c.choice_revision = c.revision
+            c.choices = commands(c)
+            c.last_frame = 0
+            cmds.focus(palette_id())
+        },
+        .Help => { c.sheet = 2; c.last_frame = 0 },
+        .Query(text) => {
+            c.menu_version += 1
+            c.command_query = text.clone()
+            c.command_row = 0
+            c.choices = if c.choice_revision == c.revision { commands(c) } else { [] }
+        },
+        .Run(k) => {
+            if c.sheet == 1 && k < c.choices.len() {
+                c.sheet = 0
+                cmds.focus(ui.Id.none())
+                let choice = c.choices[k].action
+                if choice is .Release(rev) && c.shown_selection != .Some(rev) { return move cmds }
+                if c.choice_revision == c.revision { cmds.send(choice.clone()) }
+            }
+        },
+        .Jump(path) => if folder_index(c, path) is .Some(i) {
+            c.pane = 0
+            c.peek = false
+            c.a.search = ""
+            c.a.filter = 0
+            reset_rows(mut c)
+            for k in 0..c.rows.len() {
+                if !c.rows[k].head && c.rows[k].i == i { c.cursor = k + 1; c.a.picked = i + 1; c.reveal_row = true; break }
+            }
+            branches(mut c)
+        },
+        .Add(g) => { c.pane = 0; c.a.filter = 0; c.a.search = ""; reset_rows(mut c); take_group(mut c, g) },
+        .Direct => direct_key(mut c),
+        .Search(q) => { c.a.search = q.clone(); reset_rows(mut c) },
+        .Filter(k) => { c.a.filter = k; reset_rows(mut c) },
+        .Sort => { c.a.sort = 1 - c.a.sort; reset_rows(mut c) },
+        .Inspect(key) => if row_for(c, key) is .Some(k) {
+            if c.cursor != k + 1 || c.pointer { c.armed = true; c.preview_only = false }
+            c.visible = false
+            c.cursor = k + 1
+            let r = c.rows[k]
+            c.a.picked = if r.head || c.a.picked == r.i + 1 { 0 } else { r.i + 1 }
+            branches(mut c)
+            c.reveal_row = true
+        },
+        .Tick(key) => if row_for(c, key) is .Some(k) { tick_row(mut c, k) },
+        .All => if !c.a.scanning { take_group(mut c, 0) },
+        .Offer(k) => if !c.a.scanning && c.a.latched() == 0 { take_group(mut c, k) },
+        .Omit(path) => if folder_index(c, path) is .Some(i) { take_ticks(mut c, [i], false) },
+        .LeaveRisky => {
+            let ids: Vec<u64> = []
+            for i in 0..c.a.folders.len() { if category(c.a.folders[i]) == 3 { ids.push(i) } }
+            take_ticks(mut c, ids, false)
+        },
+        .Release(rev) => if rev == c.revision { c.effects.push(.Release(rev)) },
+        .Undo => if working(c) || c.past.is_empty() {
+            c.armed = false
+            // Restoring ticks can introduce a new first command. Don't let
+            // Return in a stale palette immediately release them again.
+            if c.sheet == 1 { c.sheet = 0; cmds.focus(ui.Id.none()) }
+            c.effects.push(.Undo)
+        } else if (try c.past.pop()) is .Ok(ids) { flip_ticks(mut c, ids); c.future.push(move ids) },
+        .Redo => if (try c.future.pop()) is .Ok(ids) { flip_ticks(mut c, ids); c.past.push(move ids) },
+        .Receipt(i) => if i < c.history.len() { c.selected = i; c.older = .None; c.reset_diff = true },
+        .Older(i) => if i < c.old.len() { c.older = .Some(i) },
+        .Peek => c.peek = !c.peek,
+        .Escape => if c.sheet != 0 { c.sheet = 0; cmds.focus(ui.Id.none()) } else if c.peek { c.peek = false } else {
+            c.receipt = .None
+            c.a.search = ""
+            reset_rows(mut c)
+        },
+        _ => c.effects.push(m.clone()),
+    }
+    move cmds
+}
+
+fn change_verb(d: u64, t: u64) -> str {
+    if d == 0 { return "Move $t to the Trash" }
+    if t == 0 { return "Delete $d" }
+    "Delete $d, trash $t"
+}
+
+/// Below this the two panes would truncate risk explanations.
+fn single_pane(c: Change) -> bool { c.width < 868.0 }
+
+fn list_width(c: Change) -> f32 {
+    if single_pane(c) { return c.width - 16.0 }
+    if c.width <= 1000.0 { return 300.0 }
+    std.f32.floor((c.width - 204.0) * 0.4)
+}
