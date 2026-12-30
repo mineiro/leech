@@ -383,7 +383,10 @@ fn measure_dir(mut s: Scan, dir: str, reading: Reading) {
             // Finder writes this one when someone only looks.
             if reading.entries[i].name != ".DS_Store" {
                 s.report.found[last].built = std.num.max(s.report.found[last].built, st.modified.ns)
-                mark(mut s.report.found[last], place, reading.entries[i].name, st.len, st.modified.ns, st.inode)
+                // An edit that keeps the size and the date still shows here. Not for files with
+                // more names, which change when a name elsewhere comes or goes.
+                let changed = if st.nlink == 1 { st.changed.ns } else { 0 }
+                mark(mut s.report.found[last], place, reading.entries[i].name, st.len, st.modified.ns ^ changed, st.inode)
             }
             if st.nlink > 1 && st.file_id().is_some() {
                 if !s.seen.insert("${st.dev}:${st.inode}:${st.inode_hi}") { continue }

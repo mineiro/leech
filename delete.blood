@@ -175,14 +175,27 @@ fn remove_for_good(places: Places, f: Finding, level: Level) -> Outcome needs { 
     if Disk.exists(aside) ?? true { return Outcome.Skipped("${printable(aside)} is in the way") }
     let moved = try { Reaper.rename(f.path, aside)?; true } catch { std.sys.IoError { .. } => false }
     if !moved { return Outcome.Skipped("it could not be moved aside to delete") }
-    let why: Option<str> = if !is_same(aside, f) { .Some("it changed while being moved") } else if level == Level.Cache { .None } else { why_changed(places, Finding { path: aside.clone(), ..f.clone() }) }
-    if why is .Some(w) {
+    if why_keep(places, f, level, dir, aside) is .Some(w) {
+        if !is_same(aside, f) { return Outcome.Skipped(w) }
         let back = try { Reaper.rename(aside, f.path)?; true } catch { std.sys.IoError { .. } => false }
         return Outcome.Skipped(if back { w } else { "$w, and it is now in ${printable(aside)}" })
     }
     let gone = try { Reaper.remove_tree(aside)?; true } catch { std.sys.IoError { .. } => false }
     if !gone { return Outcome.Skipped("only part of it was deleted; the rest is in ${printable(aside)}") }
     Outcome.Deleted
+}
+
+/// Why `f`, moved from `dir` to `aside`, must not be removed after all. Ends with whether it
+/// is still there: its project may have been moved while the rest was checked.
+fn why_keep(places: Places, f: Finding, level: Level, dir: str, aside: str) -> Option<str> needs { Disk, std.tasks.Tasks } {
+    if !is_same(aside, f) { return .Some("it changed while being moved") }
+    if level != Level.Cache {
+        if why_changed(places, Finding { path: aside.clone(), ..f.clone() }) is .Some(w) { return .Some(w) }
+        let repos: Vec<Repo> = []
+        if is_tracked(mut repos, dir, f.path) { return .Some("git may track files in it") }
+    }
+    if !is_same(aside, f) { return .Some("its project was moved meanwhile") }
+    .None
 }
 
 /// Moves `f` into `trash` under a free name, with a record of where it came from on Linux.

@@ -224,6 +224,45 @@ test "a file saved while the folder is being deleted keeps the folder" {
     }
 }
 
+/// Something else happens in the moment the folder is moved aside: `what` is renamed to `to`.
+layer Meanwhile(what: str, to: str): Reaper needs { std.sys.Fs } {
+    fn rename(from: str, dest: str) fails { std.sys.IoError } {
+        std.sys.Fs.rename(from, dest)?
+        if dest.ends_with(".leech-deleting") { std.sys.Fs.rename(what, to)? }
+    }
+    fn remove_tree(path: str) fails { std.sys.IoError } { std.sys.Fs.remove_tree(path)? }
+    fn make_dir_all(path: str) fails { std.sys.IoError } { std.sys.Fs.make_dir_all(path)? }
+    fn create_new(_path: str, _text: str) fails { std.sys.IoError } {}
+    fn append(_path: str, _text: str) fails { std.sys.IoError } {}
+    fn remove(path: str) fails { std.sys.IoError } { std.sys.Fs.remove(path)? }
+}
+
+test "a folder git starts to track while it is being deleted is kept" {
+    provide { std.sys.MemFs, Disk.Live, Meanwhile("/w/later", "/w/.git"), std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("/w/a/target/debug")?
+        std.sys.Fs.make_dir_all("/h/.cargo/registry")?
+        // A repo that can't be read counts as tracking everything.
+        std.sys.Fs.make_dir_all("/w/later/index")?
+        std.sys.write_text("/w/a/Cargo.toml", "")?
+        let places = at_w(cargo_home(), Trash { dir: "/h/.Trash", freedesktop: false }, "")
+        let f = found_at(places, "/w/a/target")
+        assert reap(places, f, Level.Rebuild, false, std.sys.Clock.wall()) is Outcome.Skipped("git may track files in it")
+        assert std.sys.Fs.exists("/w/a/target/debug")?
+    }
+}
+
+test "a project moved while its folder is being deleted loses nothing, and nor does what took its place" {
+    provide { std.sys.MemFs, Disk.Live, Meanwhile("/w/a", "/w/b"), std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("/w/a/target/debug")?
+        std.sys.Fs.make_dir_all("/h/.cargo/registry")?
+        std.sys.write_text("/w/a/Cargo.toml", "")?
+        let places = at_w(cargo_home(), Trash { dir: "/h/.Trash", freedesktop: false }, "")
+        let f = found_at(places, "/w/a/target")
+        assert reap(places, f, Level.Rebuild, false, std.sys.Clock.wall()) is Outcome.Skipped("it changed while being moved")
+        assert std.sys.Fs.exists("/w/b/.target.leech-deleting/debug")?
+    }
+}
+
 /// A folder in the build can't be read.
 layer Shut: Disk needs { std.sys.Fs } {
     fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
