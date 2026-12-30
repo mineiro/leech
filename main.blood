@@ -3,8 +3,7 @@ namespace leech
 /// The version of the command and the app, which release together.
 pub const VERSION: str = "0.1.19"
 
-/// Finds build folders you can rebuild, and prints the commands to delete them, or with
-/// `--delete` deletes them after asking.
+/// Finds build folders you can rebuild. Prints the commands to delete them, or deletes them.
 @derive(cli.Command)
 pub struct Cli {
     @cli.Command(positional: true, value_name: "ROOT", help: "folder to scan (default: the current one)")

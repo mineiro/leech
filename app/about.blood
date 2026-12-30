@@ -5,6 +5,7 @@ namespace gui
 
 pub fn about(a: Window, mut v: ui.View<leech.Act>) {
     let hue = a.tone
+    let p = paint(a)
     let k = if a.reduced { 1.0 } else { std.f32.clamp((a.t - a.about_at) / 0.22, 0.0, 1.0) }
     let ease = 1.0 - (1.0 - k) * (1.0 - k) * (1.0 - k)
     let scrim = (if hue.light { 0.18 } else { 0.4 }) * ease
@@ -32,8 +33,8 @@ pub fn about(a: Window, mut v: ui.View<leech.Act>) {
                 v.row("icons", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
                     for i in 0..a.icons.len() {
                         if a.icons[i].is_none() { continue }
-                        let tile = v.style(ui.Style { radius: 12.0, pad: ui.Insets.xy(2.0, 2.0), hover_bg: .Some(ink(hue, ACCENT_SOFT)),
-                            border: .Some(ink(hue, ACCENT)), border_w: if a.icon_index == i { 2.0 } else { 0.0 } })
+                        let tile = v.style(ui.Style { radius: 12.0, pad: ui.Insets.xy(2.0, 2.0), hover_bg: .Some(rgb(p.row)),
+                            border: .Some(rgb(p.link)), border_w: if a.icon_index == i { 2.0 } else { 0.0 } })
                         v.col("icon$i", ui.Box { w: .Fixed(50.0), h: .Fixed(50.0), align: .Center, justify: .Center, style: tile }) { mut v =>
                             v.on_click(.Extra(ICON + i))
                             v.image("i", ui.Size { w: 44.0, h: 44.0 }, a.icons[i])
@@ -42,21 +43,22 @@ pub fn about(a: Window, mut v: ui.View<leech.Act>) {
                 }
             }
             v.spacer("g2", .Fixed(1.0), .Fixed(14.0))
-            let centred = v.style(ui.Style { color: .Some(ink(hue, CREAM)), font: font(13.0, 0), text_align: .Some(.Center) })
-            v.text("what", "Finds the build folders you can rebuild, and gives you the space back.", centred)
+            // A wrapped text starts at the left on Linux, so each line is its own.
+            txt(hue, mut v, "what", "Finds the build folders you can rebuild,", CREAM, 13.0, 0)
+            txt(hue, mut v, "why", "and gives you the space back.", CREAM, 13.0, 0)
             v.spacer("g3", .Fixed(1.0), .Fixed(12.0))
             // The project's page, opened in the browser.
-            let link = v.style(ui.Style { radius: 6.0, pad: ui.Insets.xy(6.0, 2.0), hover_bg: .Some(ink(hue, ACCENT_SOFT)) })
+            let link = v.style(ui.Style { radius: 6.0, pad: ui.Insets.xy(6.0, 2.0), hover_bg: .Some(rgb(p.row)) })
             v.row("where", ui.Box { w: .Hug, style: link }) { mut v =>
                 v.on_click(.Extra(SITE))
-                txt(hue, mut v, "t", "github.com/mineiro/leech", ACCENT, 12.5, 0)
+                label(mut v, "t", "github.com/mineiro/leech", p.link, 12.5, 0)
             }
             v.spacer("g4", .Fixed(1.0), .Fixed(14.0))
-            let credit = v.style(ui.Style { color: .Some(ink(hue, MUTE)), font: font(11.5, 0), text_align: .Some(.Center) })
-            v.text("who", "© 2026 José Tiburcio Ribeiro Netto. MIT License.", credit)
-            v.text("with", "Written in Blood. Draws with wgpu-native. Their licences are in share/licenses/leech.", credit)
+            txt(hue, mut v, "who", "© 2026 José Tiburcio Ribeiro Netto. MIT License.", MUTE, 11.5, 0)
+            txt(hue, mut v, "with", "Written in Blood. Draws with wgpu-native.", MUTE, 11.5, 0)
+            txt(hue, mut v, "where-to", "Their licences are in share/licenses/leech.", MUTE, 11.5, 0)
             v.spacer("g5", .Fixed(1.0), .Fixed(18.0))
-            small(mut v, paint(a), "close", "Close", .Escape)
+            small(mut v, p, "close", "Close", .Escape)
         }
     }
 }

@@ -65,7 +65,8 @@ expect() {
     shift 2
     local got
     got=$(env "$@" PROGRESS="$t/$name" "$t/t")
-    read -r can began frames path <<< "$got"
+    IFS=' ' read -r -d '' can began frames path <<< "$got" || true
+    path=${path%$'\n'}
     local seen="$can $began $path"
     if [ "$seen" = "$want" ]; then
         echo "ok   $name"
@@ -81,6 +82,9 @@ expect "the loop goes on while it's up" "1 1 /tmp" PATH="$t/zen:$p" MODE=slow PI
 expect "cancelled" "1 1 -" PATH="$t/zen:$p" MODE=cancel
 expect "a relative path is refused" "1 1 -" PATH="$t/zen:$p" MODE=relative
 expect "an answer without a newline" "1 1 /tmp" PATH="$t/zen:$p" MODE=bare PICK=/tmp
+expect "a name with a newline in it" "1 1 /tmp/a
+b" PATH="$t/zen:$p" PICK="/tmp/a
+b"
 expect "kdialog when there's no zenity" "1 1 /var" PATH="$t/kde:$p" PICK=/var
 expect "zenity first when there are both" "1 1 /tmp" PATH="$t/both:$p" PICK=/tmp
 expect "empty PATH entries are passed over" "1 1 /tmp" PATH="::$t/zen" PICK=/tmp

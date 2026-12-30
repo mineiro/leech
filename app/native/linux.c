@@ -128,9 +128,11 @@ int64_t leech_gui_choose_poll(uint8_t *out, size_t cap) {
     // It has finished, or said more than any path: wait for it to go.
     int status = pclose(chooser);
     chooser = NULL;
-    size_t n = 0;
-    while (n < said_n && said[n] != '\n') n++;
-    if (status != 0 || n == 0 || n == sizeof said || said[0] != '/' || n > cap) return -1;
+    // Only the last newline is the picker's. A folder's name can hold others.
+    size_t n = said_n;
+    if (n == sizeof said) return -1;
+    if (n > 0 && said[n - 1] == '\n') n--;
+    if (status != 0 || n == 0 || said[0] != '/' || n > cap) return -1;
     memcpy(out, said, n);
     return (int64_t)n;
 }

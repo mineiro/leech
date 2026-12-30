@@ -15,9 +15,6 @@ pub const HAIRLINE_STRONG: u32 = 0x463c36
 pub const CREAM: u32 = 0xefe8e4
 pub const TEXT2: u32 = 0xbdb2a9
 pub const MUTE: u32 = 0xa09389
-/// The link and launcher icon choice in About.
-pub const ACCENT: u32 = 0x0a84ff
-pub const ACCENT_SOFT: u32 = 0x153656
 pub const BLOOD: u32 = 0xdc1f3a
 pub const AMBER: u32 = 0xd9a441
 
@@ -45,8 +42,6 @@ pub fn Tone.of(k: Tone, rgb: u32) -> u32 {
         0xefe8e4 => 0x1f1a17,
         0xbdb2a9 => 0x62574f,
         0xa09389 => 0x6f6359,
-        0x0a84ff => 0x007aff,
-        0x153656 => 0xd9ebff,
         // Text on blood stays white.
         0xffffff => 0xffffff,
         _ => flip_lightness(rgb),
