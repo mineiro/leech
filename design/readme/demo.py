@@ -15,12 +15,18 @@ MB = 1 << 20
 projects = {
     "atlas": (["Cargo.toml"], [("target", 3480, 12)]),
     "storefront": (["package.json"], [("node_modules", 1130, 3), (".next", 412, 3)]),
-    "pocket": (["Package.swift"], [(".build", 2210, 27)]),
+    "pocket": (["Package.swift"], [(".build", 590, 27)]),
     "telemetry": (["build.gradle.kts"], [("build", 864, 41), (".gradle", 208, 41)]),
     "notebook": (["pyproject.toml"], [(".venv", 638, 64)]),
     "field-notes": (["package.json", "astro.config.mjs"], [("node_modules", 377, 90), (".astro", 14, 90)]),
     "kiln": (["mix.exs"], [("_build", 296, 120)]),
 }
+
+# What the Rust, Gradle and Elixir builds rebuild from. Without it leech says to look first.
+for downloads in [".cargo/registry/cache/index", ".cargo/registry/src/index", ".gradle/caches/modules-2", "Code/kiln/deps/jason"]:
+    d = os.path.join(home, downloads)
+    os.makedirs(d, exist_ok=True)
+    open(os.path.join(d, "one"), "w").close()
 
 for name, (beside, builds) in projects.items():
     root = os.path.join(code, name)

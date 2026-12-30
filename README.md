@@ -11,14 +11,14 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/app-dark.png">
-  <img src="docs/app-light.png" alt="Leech's window: build folders listed by project, each saying where it goes, with four selected and a jar filling with the space they free">
+  <img src="docs/app-light.png" alt="Leech's window: build folders listed by project on the left, with four ticked. On the right, The change: two deleted for good, two moved to the Trash, and the command that brings each one back">
 </picture>
 
-leech looks through your projects for build folders and dependencies that can be made again, such as `target`, `node_modules` and `.build`, and shows how much space each takes and how long ago it changed. You choose what goes, review it, and it's deleted, or moved to the Trash when it would need a download to come back. It never touches a folder with files git tracks, one that syncs to other devices, or one you've protected.
+leech looks through your projects for build folders and dependencies that can be made again, such as `target`, `node_modules` and `.build`, and shows how much space each takes and how long ago it changed. You tick what goes and see how each one comes back. It's deleted, or moved to the Trash when it would need a download to come back, and you can undo either. It never touches a folder with files git tracks, one that syncs to other devices, or one you've protected.
 
-The app does it in a window. The command prints the commands to delete them, or with `--delete` deletes them itself, after asking, and `--tui` lets you pick them in the terminal:
+The app does it in a window, and `leech --tui` does the same in the terminal. On its own, the command prints the commands to delete them, or with `--delete` deletes them itself, after asking.
 
-![leech draining build folders in the terminal](docs/leech.gif)
+![leech in the terminal: every build folder a block as big as the space it takes, with red ones draining away while a countdown runs](docs/leech.gif)
 
 ## Install
 
@@ -93,16 +93,23 @@ blood build -o ~/.local/bin/leech
 
 ## The app
 
-Leech's window has the same scan and the same rules, with the folders listed by project, a review of everything before it goes, a jar filling with what it frees, and how much room your disk will have after.
+On the left are your build folders, by project. Tick the ones to let go of, or start from what Leech offers: what your computer rebuilds on its own, and what downloads again. Folders that may hold your work are marked **Needs a look**, and nothing ticks them but you.
 
-The first time, it asks which folder to clean: it offers the usual places for code that you have, such as `~/Code`, `~/Developer` or `~/Projects`, and your home folder, or lets you pick any other. On Linux the picker is zenity or kdialog, whichever is installed; without either, you type the path. After that it opens the folder you chose last, kept in `~/Library/Application Support/Leech` on a Mac and `~/.config/leech` on Linux. A folder given on the command line is scanned that once.
+On the right is **The change**, written like a diff: what is deleted for good, what goes to the Trash, and the command that brings each one back.
 
-- On a Mac it asks for Touch ID (or your password) every time it deletes, however you confirm. Trashed folders can be put back from the window, and each folder can be shown in the Finder.
-- On Linux, under Wayland, you confirm by pressing the button: what asks twice is held down for 1.2 seconds, with the pointer or with Space, and letting go cancels.
+One press lets go, and Leech doesn't ask if you're sure. Instead you can take it back:
+
+- What goes to the Trash moves at once. **Undo** or **Put back** returns it to where it was.
+- What is deleted for good waits 8 seconds first. **Undo** keeps it all. After that, **Stop** keeps what hasn't been deleted yet.
+- Closing the window keeps what is still waiting. Quitting with `⌘Q` (`Ctrl+Q` on Linux) finishes first, and Undo cancels that too.
+
+**History** shows every clean-up. What went to the Trash since you opened Leech can be put back from there; anything older, from the Trash itself. **Left alone** lists what Leech found and won't offer: folders git tracks, folders that sync to other devices, and those you protected with **Never offer this**.
+
+The first time, it offers a usual place for code that you have, such as `~/Code`, or lets you pick a folder. On Linux the picker is zenity or kdialog, whichever is installed. After that it opens the folder you chose last, kept in `~/Library/Application Support/Leech` on a Mac and `~/.config/leech` on Linux. A folder given on the command line is scanned that once.
 
 It's light or dark as the system is, and follows it when it changes: on Linux, as GNOME's colour scheme or `GTK_THEME` says, else dark. `--light`, `--dark` or `LEECH_THEME=light` choose one.
 
-`⌘A` (`Ctrl+A` on Linux) selects everything shown, `⌘⌫` reviews the selection, `⌘R` scans again and `⌘O` picks another folder. About Leech is in the app menu, or behind the ⓘ button on Linux.
+Everything works from the keyboard. `⌘K` (`Ctrl+K`) finds any action or folder, and `?` shows all the keys. About Leech is in the app menu, or in Commands on Linux.
 
 ### Choose an icon
 
@@ -110,8 +117,8 @@ It's light or dark as the system is, and follows it when it changes: on Linux, a
 
 Latch is the default. You can switch to Stopper, Bulb, Gauge or Classic, the original mascot.
 
-- **Mac:** Open **Leech → About Leech** and click an icon to preview it in the Dock, or use **Leech → Dock Icon**. Leech remembers your choice across launches. Finder keeps Latch. When a cleanup finishes without skipping any folders, Latch closes its eyes until you dismiss the results.
-- **Linux:** Open **ⓘ → About Leech** and click a launcher icon. Leech saves the choice in your personal `io.github.mineiro.leech.desktop` entry under `$XDG_DATA_HOME/applications` (usually `~/.local/share/applications`). Your desktop may take a moment to refresh.
+- **Mac:** Open **Leech → About Leech** and click an icon to preview it in the Dock, or use **Leech → Dock Icon**. Leech remembers your choice across launches. Finder keeps Latch.
+- **Linux:** Choose **About Leech** in Commands and click a launcher icon. Leech saves the choice in your personal `io.github.mineiro.leech.desktop` entry under `$XDG_DATA_HOME/applications` (usually `~/.local/share/applications`). Your desktop may take a moment to refresh.
 
 ## The command
 
@@ -123,43 +130,54 @@ leech --caches ~/Code # also list package caches
 leech --delete ~/Code # delete what it finds, after asking
 ```
 
+### In the terminal
+
+`leech --tui` has everything the window has. Each folder is a block as big as the space it takes: red ones are deleted for good, hollow ones go to the Trash. In kitty and Ghostty it draws them in full resolution, over SSH too. In tmux and other terminals it uses characters. The mouse works too.
+
 | Key | Does |
 |---|---|
-| `↑` `↓` `j` `k` | move |
-| `g` `G` | first, last |
-| `ctrl-d` `ctrl-u` | half a page |
-| `space` | latch or release a folder, then move down |
-| `v` | start a range; move, then `space` latches it. `shift` with an arrow works too |
-| `a` | latch everything shown, or release it |
-| `u` | undo a selection change or put folders back from the Trash |
-| `/` | filter; `enter` keeps it |
-| `esc` | end the range, then the filter |
-| `s` | sort by size or age |
-| `r` | rescan, after deleting or building |
-| `d` | delete the latched folders the filter shows, after asking |
+| arrows, `j` `k`, `g` `G` | move, first, last |
+| `space` | tick a folder, or untick it |
+| `t` | tick its whole project |
+| `v` | mark a range, then `space` ticks it |
+| `a` | tick everything shown, except what needs a look |
+| `1` `2` `3` | add what your computer rebuilds, add what downloads again, show what needs a look |
+| `tab` | by size, by age, or as a list with The change |
+| `enter` | look inside a folder; `f` shows it in the Finder |
+| `x` `X` | leave out one folder, or all that need a look |
+| `D` | let go of what's ticked |
+| `u` `U` | undo a clean-up or a tick, redo a tick |
+| `S` | stop |
+| `H` `L` `C` | History, Left alone, back to Clean up |
+| `p` `P` | put back one folder, or all of them |
+| `n` | never offer this folder, or offer it again |
+| `/` | search |
+| `s` `[` `]` | sort, and go through the filters |
 | `c` | copy the delete commands |
-| `?` | show the keys |
-| `q` | quit and print the delete commands for what is still latched |
+| `o` `r` | scan another folder, or the same one again |
+| `:` `?` | all commands, all keys |
+| `q` | quit |
 
-The filter matches words in each row, plus `safe`, `review` and `latched`. `!` excludes a word. To take every safe folder except `dist`, type `/safe !dist`, `enter`, `a`.
+Letting go works as in the window: the Trash at once, 8 seconds before anything is deleted for good. If you quit in those seconds, the rest of them count down in the shell, where `ctrl-c` keeps the folders. `ctrl-c`, a closed terminal or a lost connection deletes nothing that was waiting. What is still ticked when you quit is printed as commands.
 
-Folders hidden by the filter stay latched, and the filter line says how many there are.
+Search looks in names and paths, and takes `safe`, `review`, `ticked`, an age such as `>30d` and a size such as `<1gb`. `!` leaves a word out: `/safe !dist`, `enter`, `a` ticks every safe folder except `dist`.
 
-`leech --help` lists every option. `--still` turns off the animation, and `--xcode` and `--caches` work with `--tui` too.
+`--still` turns off the animation, `--light` and `--dark` are for terminals that don't say which they are, and `--cells` draws with characters only. `--xcode` and `--caches` work here too.
 
 ### Delete
 
-`leech --delete`, or `d` in the TUI, shows what it would delete, grouped by where each folder goes, and asks before deleting anything. In the TUI, latched folders hidden by the filter stay put.
+`leech --delete` shows what it would delete, grouped by where each folder goes, and asks before deleting anything.
 
 - Folders that rebuild from what is on your machine, and haven't changed in the last day, are deleted for good.
 - Folders that would need a download to come back, or changed in the last day, go to the Trash. That frees nothing until you empty it.
 - Package caches are deleted for good, and `dist`, `zig-out`, `.build`, `DerivedData` and Terraform's folders go to the Trash. Both ask a second time: type the number of folders.
 - Fifty folders or more ask a second time too, whatever they are.
-- Latching a package cache makes the folders that rebuild from it need a download, so they go to the Trash.
 
-`--permanent`, or `p` in the TUI's question, deletes for good what would go to the Trash, and always asks twice. A folder on another disk from the Trash can only be deleted for good. `--yes` asks nothing and deletes only the first kind, listing what it left alone. Without a terminal and without `--yes`, nothing is deleted.
+`--permanent` deletes for good what would go to the Trash, and always asks twice. A folder on another disk from the Trash can only be deleted for good. `--yes` asks nothing and deletes only the first kind, listing what it left alone. Without a terminal and without `--yes`, nothing is deleted. `leech --help` lists every option.
 
-Just before deleting each folder, `leech` checks it again: it must be the same folder it found, still look like the same build folder, and still not be protected, synced or tracked by git. A folder that is deleted for good must also not have changed since the scan, unless it is a package cache: nothing in it may have come, gone or changed. A repo cloned into it with files newer than its index counts as having work in it. Folders that fail are left alone and listed. What is already in the Trash is never offered. Folders are deleted through directory handles, never following links. Each one is first moved aside under a hidden name, so whatever replaces it meanwhile isn't touched.
+### What it checks
+
+This holds for the window, the terminal and `--delete`. When a package cache goes, the folders that rebuild from it need a download, so they go to the Trash. Just before deleting each folder, `leech` checks it again: it must be the same folder it found, still look like the same build folder, and still not be protected, synced or tracked by git. A folder that is deleted for good must also not have changed since the scan, unless it is a package cache: nothing in it may have come, gone or changed. A repo cloned into it with files newer than its index counts as having work in it. Folders that fail are left alone and listed. What is already in the Trash is never offered. Folders are deleted through directory handles, never following links. Each one is first moved aside under a hidden name, so whatever replaces it meanwhile isn't touched.
 
 Every deletion is written to `~/Library/Logs/leech/deletions.log` on a Mac, or `$XDG_STATE_HOME/leech/deletions.log` on Linux, before and after. If the log can't be written, nothing is deleted. On Linux the Trash is the freedesktop.org one in `$XDG_DATA_HOME/Trash`, which file managers can restore from.
 
@@ -173,7 +191,7 @@ List folders you never want offered in `~/.config/leech/protected`, one per line
 ~/Code/client-work
 ```
 
-This also covers everything inside them, and any folder that contains one. Start each path with `/` or `~/`; `*` is not supported. `leech` won't scan if it can't read the list, and warns about paths that don't exist. In the TUI, press `r` after editing it. Simulator runtimes can't be protected.
+This also covers everything inside them, and any folder that contains one. Start each path with `/` or `~/`; `*` is not supported. `leech` won't scan if it can't read the list, and warns about paths that don't exist. In the window or the terminal, scan again after editing it. Simulator runtimes can't be protected.
 
 ### Simulator runtimes
 
@@ -252,7 +270,7 @@ Only `CARGO_HOME` and `GRADLE_USER_HOME` are followed. Other caches you have mov
 
 - what it rebuilds from is missing: Cargo's, Gradle's, Maven's, NuGet's, Dart's, Cabal's or Stack's downloads, Mix's `deps`, or for JavaScript builds a `node_modules` in a folder above;
 - it holds a packaged app or installer (`.apk`, `.aab`, `.ipa`, `.dmg`, `.pkg` or `.nupkg`), which may be a release;
-- you latch the package cache it rebuilds from.
+- you delete the package cache it rebuilds from in the same go.
 
 .NET projects copy files of their own into `bin`, so it is always `review`. A folder found only by its `CACHEDIR.TAG` is too, since no manifest beside it says what it holds.
 
@@ -277,9 +295,10 @@ Age is the time since the newest file in the folder, or the folder itself, was m
 | `scan.blood` | the disk scan |
 | `ahead.blood` | reading folders on four threads |
 | `sim.blood` | simulator runtimes |
-| `tui.blood` | terminal loop |
-| `tui/` | state, layout, drawing and the leech |
-| `app/` | the app, a package of its own: window, review, About, and the system's Touch ID, Finder and folder picker (`app/native/`) |
+| `exact.blood` | moving or removing one exact folder, through handles (`native/exact.c`) |
+| `change/` | what the window and the terminal share: ticks, The change, undo, the 8 seconds, history |
+| `tui/` | the terminal version |
+| `app/` | the app, a package of its own: the window, About, and the system's Finder and folder picker (`app/native/`) |
 
 ## Develop
 
@@ -293,7 +312,7 @@ git config core.hooksPath .githooks
 | Script | Does |
 |---|---|
 | `scripts/check.sh` | checks, tests and lints the code; runs before each push |
-| `scripts/tty_test.py` | checks that the TUI puts the terminal back after `ctrl+z` or a kill: `tty_test.py ./leech` |
+| `scripts/tty_test.py` | tries the terminal version in a made-up home: undo, `ctrl-c`, and putting the terminal back: `tty_test.py ./leech` |
 | `scripts/audit.sh` | looks for secrets and workflow mistakes; runs before each push |
 | `scripts/package.sh` | builds a release archive in `build/`, such as `package.sh macos-arm64` |
 | `scripts/release.sh` | releases a version, optionally with a name: `scripts/release.sh 0.2.0 "Meet Latch"` |
