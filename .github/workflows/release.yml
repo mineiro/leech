@@ -56,9 +56,12 @@ jobs:
           fi
       - name: Read the release title and list the changes
         if: matrix.target == 'macos'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git tag --list "$GITHUB_REF_NAME" --format='%(if:equals=tag)%(objecttype)%(then)%(subject)%(end)' > build/title.txt
-          last=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || true)
+          # Since the last one that was published: a tag whose build failed never was.
+          last=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName --jq .tagName || true)
           if [ -n "$last" ]; then
             git log --reverse --invert-grep --grep='^Release ' --grep='^Publish .* to Nix' --format='- %s' "$last..HEAD" > build/notes.md
           else
