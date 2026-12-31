@@ -26,11 +26,7 @@ fn window_effects(mut c: Window, mut s: leech.Scanner, sh: ui.Window, mut held: 
             .Copy(text, message) => if sh.clipboard_write(text) { leech.notify(mut c.change, message) },
             .Extra(id) => if !std.os.macos() && c.change.sheet == 3 {
                 if id == SITE { open_site() }
-                else if id >= ICON && id - ICON < c.icons.len() {
-                    let i = id - ICON
-                    c.icon_error = !save_icon(launcher_dir(), resources(), i)
-                    if !c.icon_error { c.icon_index = i; c.mascot = c.icons[i] }
-                }
+                else { pick_icon(mut c, id) }
             },
         }
     }
@@ -105,19 +101,6 @@ fn quitting(c: Window, open: bool, count: u64) -> bool {
     !open || (c.change.quitting && !leech.working(c.change) && count < POLL_SIZE)
 }
 
-/// Resolve Latch directly in the bundle or source tree.
-fn portraits(mut c: Window, mut sh: ui.Window) needs { std.sys.Env, std.sys.Fs, Native, ui.WindowHost } {
-    for dir in [std.sys.Env.var("LEECH_ASSETS") ?? "", resources(), "assets/icons", "../assets/icons"] {
-        if dir.is_empty() { continue }
-        c.mascot = load_one(mut sh, "$dir/mascot.png")
-        if c.mascot.is_none() { c.mascot = load_one(mut sh, "$dir/linux/leech-mascot-256.png") }
-        if c.mascot.is_none() { continue }
-        if !std.os.macos() { load_icons(mut c, mut sh, dir) }
-        c.resting = load_one(mut sh, "$dir/leech-rest.png")
-        return
-    }
-}
-
 /// Match the native run loop: pending work still gets a retry and a running
 /// display link gets one final disarm. A quiet poll does not submit a frame.
 priv fn submit_change(mut sh: ui.Window, mut w: ui.Scene<leech.Act>, kind: ui.engine.FrameKind,
@@ -141,7 +124,9 @@ fn change_window(o: Options, jobs: std.sync.Sink<leech.ChangeJob>, done: std.syn
     let asked = if o.look.is_empty() { (std.sys.Env.var("LEECH_THEME") ?? "").lower() } else { o.look.clone() }
     follow_look(mut c, mut sh, asked)
     c.reduced = o.reduce || wants_less_motion()
-    portraits(mut c, mut sh)
+    find_portraits(mut c)
+    let live_dock = !shooting && std.os.macos()
+    let asleep = false
     if !shooting { add_about(); Native.install_quit() }
     let s = leech.Scanner.new(std.sys.Env.var("HOME") ?? "", leech.Reach { xcode: std.os.macos() })
     let root = if !o.root.is_empty() { o.root.clone() } else if o.welcome { "" } else { leech.remembered() }
@@ -174,6 +159,10 @@ fn change_window(o: Options, jobs: std.sync.Sink<leech.ChangeJob>, done: std.syn
             follow_look(mut c, mut sh, asked)
             if c.tone.light != light { w.invalidate() }
         }
+        // In headless pictures the requested appearance stands in for the desktop.
+        if shooting && (asked == "dark" || asked == "light") { c.icon_dark = !c.tone.light }
+        if live_dock { sync_dock(mut c, asleep) }
+        if refresh_portraits(mut c, mut sh, shooting) { w.invalidate() }
         if c.change.a.choosing {
             let (picked, path) = chosen()
             c.change.a.choosing = !picked
@@ -232,6 +221,13 @@ fn change_window(o: Options, jobs: std.sync.Sink<leech.ChangeJob>, done: std.syn
         let submitted = submit_change(mut sh, mut w, kind, animating, starting, mut linked)
         let presented = std.sys.Clock.now()
         if submitted > 0 { presented_change(mut c, w) }
+        if live_dock && submitted > 0 {
+            let rest = rest_icon(c.change)
+            if rest != asleep {
+                asleep = rest
+                sync_dock(mut c, asleep)
+            }
+        }
         if starting {
             if submitted > 0 && undo_visible(w) {
                 leech.advance_clock(mut c.change, presented)

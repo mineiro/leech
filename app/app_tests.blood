@@ -50,17 +50,114 @@ test "launcher icon choices persist and preserve other desktop settings" {
         assert dir == "/data/applications"
         let file = launcher_path(dir)
         std.sys.Fs.make_dir_all("/share/applications")?
-        let original = "[Desktop Entry]\nIcon=io.github.mineiro.leech\nExec=leech-app %f\n"
+        let action = "[Desktop Action Show]\nIcon=io.github.mineiro.leech\nExec=leech-app %f\n"
+        let original = "[Desktop Entry]\nIcon=io.github.mineiro.leech\nExec=leech-app %f\n$action"
         let installed = launcher_path("/share/applications")
         std.sys.write_text(installed, original)?
         for i in [1u64, 2, 3, 4, 0] {
-            assert save_icon(dir, "/share/leech", i)
-            assert std.sys.Fs.read_text(installed)? == original
-            assert (launcher_icon(std.sys.Fs.read_text(file)?) ?? 99) == i
+            for f in 0..finish_names().len() {
+                let choice = IconChoice { icon: i, finish: f }
+                for dark in [true, false] {
+                    assert save_icon(dir, "/share/leech", choice, dark, false)
+                    assert std.sys.Fs.read_text(installed)? == original
+                    let saved = std.sys.Fs.read_text(file)?
+                    let .Some(launcher) = launcher_icon(saved.split("\n")) else { assert false; return }
+                    assert launcher.choice == choice
+                    assert saved.starts_with("[Desktop Entry]\n${icon_line(resolved(choice, dark))}\n")
+                    assert saved.ends_with("Exec=leech-app %f\n$action")
+                }
+            }
         }
-        assert std.sys.Fs.read_text(file)? == original
-        std.sys.write_text(file, "[Desktop Entry]\nIcon=custom\n")?
-        assert !save_icon(dir, "/share/leech", 1)
-        assert std.sys.Fs.read_text(file)? == "[Desktop Entry]\nIcon=custom\n"
+        for bad in ["Icon=custom", "Icon=io.github.mineiro.leech\nX-Leech-Finish=other", "Icon=custom\nIcon=io.github.mineiro.leech"] {
+            let custom = "[Desktop Entry]\n$bad\n$action"
+            std.sys.write_text(file, custom)?
+            assert !save_icon(dir, "/share/leech", IconChoice {}, false, false)
+            assert std.sys.Fs.read_text(file)? == custom
+        }
+    }
+}
+
+test "Automatic follows the desktop and leaves a manual finish alone" {
+    provide { std.sys.MemFs } {
+        let dir = "/home/me/.local/share/applications"
+        std.sys.Fs.make_dir_all(dir)?
+        let file = launcher_path(dir)
+        let old = "[Desktop Entry]\r\nIcon=io.github.mineiro.leech-stopper\r\nName=Leech"
+        std.sys.write_text(file, old)?
+        let auto = IconChoice { icon: 1 }
+        let .Some(saved) = launcher_icon(old.split("\n")) else { assert false; return }
+        assert saved.choice == auto
+        assert save_icon(dir, "/share/leech", auto, true, true)
+        assert std.sys.Fs.read_text(file)? == "[Desktop Entry]\r\nIcon=io.github.mineiro.leech-stopper-dark\r\nX-Leech-Finish=automatic\r\nName=Leech"
+        assert save_icon(dir, "/share/leech", auto, false, true)
+        assert std.sys.Fs.read_text(file)?.contains("Icon=io.github.mineiro.leech-stopper\r\n")
+        assert save_icon(dir, "/share/leech", IconChoice { icon: 1, finish: 3 }, false, false)
+        assert !save_icon(dir, "/share/leech", auto, true, true)
+        assert std.sys.Fs.read_text(file)?.contains("Icon=io.github.mineiro.leech-stopper-blood\r\nX-Leech-Finish=blood")
+    }
+}
+
+test "Only a visible successful cleanup puts the mascot to sleep" {
+    provide { std.sys.MemFs, leech.Disk.Live, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        let (c, s) = trial_window()?
+        assert !rest_icon(c.change)
+        leech.take_ticks(mut c.change, [0], true)
+        leech.queue_release(mut c.change, s)
+        assert !rest_icon(c.change)
+        c.change.remaining = 0
+        c.change.immediate.clear()
+        c.change.history[0].items[0].fate = .Gone
+        assert rest_icon(c.change)
+        c.change.pane = 1
+        assert !rest_icon(c.change)
+        c.change.pane = 0
+        c.change.a.scanning = true
+        assert !rest_icon(c.change)
+        c.change.a.scanning = false
+        for fate in [leech.Fate.Partial, leech.Fate.Back, leech.Fate.Waiting] {
+            c.change.history[0].items[0].fate = fate
+            assert !rest_icon(c.change)
+        }
+        c.change.history[0].items[0].fate = .Trash
+        assert rest_icon(c.change)
+        c.change.receipt = .None
+        assert !rest_icon(c.change)
+    }
+}
+
+test "About fits the smallest window and sends each icon and finish separately" {
+    let c = Window { width: 600.0, win_h: 540.0, reduced: true }
+    c.change.sheet = 3
+    c.mascot = ui.ImageId { raw: 1 }
+    c.icons = Vec.filled(5, c.mascot)
+    let w = ui.Scene.open<leech.Act>(512, c.width, c.win_h)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(c, mut sh, ui.OutlineText {}, change_draw)
+    let about = ui.key("window").child("about-page").child("about")
+    let .Some(box) = w.rect_of(about) else { assert false; return }
+    assert box.y >= 0.0 && box.y + box.h <= c.win_h
+    let .Some(icons) = w.rect_of(about.child("icons")) else { assert false; return }
+    let .Some(heading) = w.rect_of(about.child("finish-label")) else { assert false; return }
+    let .Some(finishes) = w.rect_of(about.child("finishes")) else { assert false; return }
+    assert heading.y >= icons.y + icons.h + 8.0
+    assert finishes.y >= heading.y + heading.h + 4.0
+    for i in 0..5u64 {
+        for finish in [false, true] {
+            let id = if finish { about.child("finishes").child("finish$i") } else { about.child("icons").child("icon$i") }
+            let .Some(r) = w.rect_of(id) else { assert false; return }
+            assert r.x >= box.x && r.x + r.w <= box.x + box.w
+            let .Some(text) = w.rect_of(id.child("title")) else { assert false; return }
+            assert text.x >= r.x && text.x + text.w <= r.x + r.w
+            assert std.f32.abs(text.x + text.w / 2.0 - (r.x + r.w / 2.0)) <= 1.0
+            if !finish {
+                let .Some(pic) = w.rect_of(id.child("i")) else { assert false; return }
+                assert text.y >= pic.y + pic.h && text.y + text.h <= r.y + r.h
+            }
+            assert w.a11y.curr.find(id).is_some()
+            press_change(mut c, mut w, id)
+            let want = if finish { FINISH + i } else { ICON + i }
+            assert c.change.effects.len() == 1 && c.change.effects[0] is .Extra(k) && k == want
+            c.change.effects.clear()
+        }
     }
 }

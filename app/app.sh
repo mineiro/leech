@@ -20,10 +20,13 @@ if otool -L "$app/Contents/MacOS/Leech" | grep -E "^[[:space:]]" | grep -vE "^[[
     echo "the app still needs these from this Mac" >&2
     exit 1
 fi
-cp assets/icons/leech-mascot.icns "$app/Contents/Resources/Leech.icns"
-cp assets/icons/leech-rest.png "$app/Contents/Resources/"
-cp -R assets/icons/alternates "$app/Contents/Resources/"
-cp assets/icons/linux/leech-mascot-256.png "$app/Contents/Resources/mascot.png"
+res="$app/Contents/Resources"
+xcrun actool assets/icons/Leech.icon --compile "$res" --app-icon Leech --platform macosx \
+    --minimum-deployment-target 15.0 --output-partial-info-plist build/icons.plist
+test -s "$res/Assets.car"
+# The full Retina fallback includes the adjusted small sizes for macOS 15.
+cp assets/icons/leech-mascot.icns "$res/Leech.icns"
+cp -R assets/icons/dock assets/icons/portraits "$res/"
 cp LICENSE "$app/Contents/Resources/Licenses/Leech.txt"
 cat licenses/blood/* > "$app/Contents/Resources/Licenses/Blood.txt"
 version=$(sed -n 's/^ *version: "\(.*\)"$/\1/p' app/package.blood)
@@ -39,7 +42,6 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$version</string>
     <key>CFBundleVersion</key><string>$version</string>
-    <key>CFBundleIconFile</key><string>Leech</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>NSHumanReadableCopyright</key><string>© 2026 José Tiburcio Ribeiro Netto. MIT License.</string>
@@ -47,5 +49,9 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+/usr/libexec/PlistBuddy -c "Merge build/icons.plist" "$app/Contents/Info.plist"
+for key in CFBundleIconName CFBundleIconFile; do
+    test "$(plutil -extract "$key" raw "$app/Contents/Info.plist")" = Leech
+done
 codesign --force --sign - "$app"
 echo "built $app"

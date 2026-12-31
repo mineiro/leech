@@ -1,11 +1,28 @@
 namespace gui
 
-// On Linux the per-user desktop entry is also the saved preference.
+// Same order as LeechDock. Finish 0 is Automatic; only 1..4 name artwork.
 fn icon_names() -> Vec<str> { ["Latch", "Stopper", "Bulb", "Gauge", "Classic"] }
+fn finish_names() -> Vec<str> { ["automatic", "light", "dark", "blood", "rose"] }
+fn finish_labels() -> Vec<str> { ["Automatic", "Light", "Dark", "Blood · Cherry", "Rose"] }
 
-fn icon_line(i: u64) -> str {
-    let suffix = if i == 0 { "" } else { "-${icon_names()[i].lower()}" }
-    "\nIcon=io.github.mineiro.leech$suffix\n"
+@derive(Copy, Eq)
+struct IconChoice { icon: u64 = 0, finish: u64 = 0 }
+
+fn resolved(choice: IconChoice, dark: bool) -> IconChoice {
+    if choice.finish != 0 { return choice }
+    IconChoice { icon: choice.icon, finish: if dark { 2 } else { 1 } }
+}
+
+fn rest_icon(c: leech.ChangeState) -> bool {
+    if c.pane != 0 || c.a.scanning || leech.working(c) { return false }
+    let .Some(j) = c.receipt else { return false }
+    if c.a.latched() > 0 { return false }
+    let result = leech.totals(c.history[j])
+    result.trash + result.gone > 0 && leech.clean_receipt(result)
+}
+
+fn current_portrait(c: Window) -> ui.ImageId {
+    if !c.resting.is_none() && rest_icon(c.change) { c.resting } else { c.mascot }
 }
 
 fn launcher_dir() -> str needs { std.sys.Env } {
@@ -15,46 +32,148 @@ fn launcher_dir() -> str needs { std.sys.Env } {
     if home.starts_with("/") { "$home/.local/share/applications" } else { "" }
 }
 
-fn launcher_icon(text: str) -> Option<u64> {
+fn launcher_path(dir: str) -> str { "$dir/io.github.mineiro.leech.desktop" }
+
+// The original five desktop IDs are the light artwork.
+fn icon_line(tile: IconChoice) -> str {
+    let name = if tile.icon == 0 { "" } else { "-${icon_names()[tile.icon].lower()}" }
+    let suffix = if tile.finish == 1 { "" } else { "-${finish_names()[tile.finish]}" }
+    "Icon=io.github.mineiro.leech$name$suffix"
+}
+
+@derive(Copy)
+struct Launcher {
+    choice: IconChoice, icon_line: u64, finish_line: Option<u64>
+}
+
+// Restrict both keys to [Desktop Entry]. Desktop actions can have icons too.
+// Old entries with no finish key follow the desktop.
+fn launcher_icon(lines: Vec<str>) -> Option<Launcher> {
+    let main = false
+    let icon: Option<u64> = .None
+    let finish: Option<u64> = .None
+    for i in 0..lines.len() {
+        let line = lines[i].trim()
+        if line.starts_with("[") {
+            if main { break }
+            main = line == "[Desktop Entry]"
+        } else if main && line.starts_with("Icon=") {
+            if icon.is_some() { return .None }
+            icon = .Some(i)
+        } else if main && line.starts_with("X-Leech-Finish=") {
+            if finish.is_some() { return .None }
+            finish = .Some(i)
+        }
+    }
+    let .Some(row) = icon else { return .None }
+    let value = lines[row].trim()
+    let keys = finish_names()
+    let pref: u64 = 0
+    if finish is .Some(k) {
+        for f in 0..keys.len() {
+            if lines[k].trim() == "X-Leech-Finish=${keys[f]}" { pref = f; break }
+        }
+        if lines[k].trim() != "X-Leech-Finish=${keys[pref]}" { return .None }
+    }
     for i in 0..icon_names().len() {
-        if text.contains(icon_line(i)) { return .Some(i) }
+        for f in 1..keys.len() {
+            if value == icon_line(IconChoice { icon: i, finish: f }) {
+                return .Some(Launcher { choice: IconChoice { icon: i, finish: pref }, icon_line: row, finish_line: finish })
+            }
+        }
     }
     .None
 }
 
-fn launcher_path(dir: str) -> str { "$dir/io.github.mineiro.leech.desktop" }
-
-// Preserve other launcher settings. Never replace an unrecognised icon or write
-// to the system installation; use its entry as a template on first selection.
-fn save_icon(dir: str, installed: str, i: u64) -> bool needs { std.sys.Fs } {
-    if dir.is_empty() || installed.is_empty() || i >= icon_names().len() { return false }
+// A refresh is only allowed to change the resolved light/dark tile of an
+// Automatic choice. Respect a custom launcher or a change by another process.
+priv fn save_icon(dir: str, installed: str, choice: IconChoice, dark: bool, refresh: bool) -> bool needs { std.sys.Fs } {
+    if dir.is_empty() || installed.is_empty() || choice.icon >= icon_names().len() || choice.finish >= finish_names().len() { return false }
     let path = launcher_path(dir)
     let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => return false }
     let share = std.path.parent(installed) ?? ""
     if share.is_empty() { return false }
     let source = if exists { path.clone() } else { launcher_path("$share/applications") }
     let entry = std.sys.Fs.read_text(source) ?? ""
-    let .Some(old) = launcher_icon(entry) else { return false }
-    let updated = entry.replace(icon_line(old), icon_line(i))
+    let newline = if entry.contains("\r\n") { "\r\n" } else { "\n" }
+    let lines = entry.split(newline)
+    let .Some(old) = launcher_icon(lines) else { return false }
+    let icon = icon_line(resolved(choice, dark))
+    if refresh {
+        if choice.finish != 0 || old.choice != choice { return false }
+        if lines[old.icon_line] == icon { return true }
+    }
+    let key = "X-Leech-Finish=${finish_names()[choice.finish]}"
+    if old.finish_line is .Some(k) {
+        lines[k] = key
+        lines[old.icon_line] = icon
+    } else { lines[old.icon_line] = "$icon$newline$key" }
+    let updated = std.text.join(lines, newline)
+    if updated == entry { return true }
     std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => return false }
     std.sys.Fs.write_atomic(path, std.bytes.of_str(updated)) catch { std.sys.IoError { .. } => return false }
     true
 }
 
-fn load_icons(mut a: Window, mut sh: ui.Window, dir: str) needs { std.sys.Env, std.sys.Fs, ui.WindowHost } {
-    let names = icon_names()
-    let share = std.path.parent(dir) ?? ""
-    if share.is_empty() { return }
-    a.icons.push(a.mascot)
-    for i in 1..names.len() {
-        let path = "$share/icons/hicolor/512x512/apps/io.github.mineiro.leech-${names[i].lower()}.png"
-        a.icons.push(load_one(mut sh, path))
+fn pick_icon(mut c: Window, id: u64) needs { std.sys.Env, std.sys.Fs, Native } {
+    let next = c.choice
+    if id >= ICON && id < FINISH { next.icon = id - ICON }
+    else if id >= FINISH && id - FINISH < finish_names().len() { next.finish = id - FINISH }
+    else { return }
+    c.icon_error = !save_icon(launcher_dir(), resources(), next, c.icon_dark, false)
+    if !c.icon_error { c.choice = next }
+}
+
+fn find_portraits(mut c: Window) needs { std.sys.Env, std.sys.Fs, Native } {
+    for dir in [std.sys.Env.var("LEECH_ASSETS") ?? "", resources(), "assets/icons", "../assets/icons"] {
+        if !dir.is_empty() && (std.sys.Fs.exists("$dir/portraits/latch-light-awake.png") ?? false) {
+            c.portrait_dir = "$dir/portraits"
+            break
+        }
     }
-    let folder = launcher_dir()
-    if folder.is_empty() { return }
-    let i = launcher_icon(std.sys.Fs.read_text(launcher_path(folder)) ?? "") ?? 0
-    if !a.icons[i].is_none() {
-        a.icon_index = i
-        a.mascot = a.icons[i]
+    if std.os.macos() { return }
+    let dir = launcher_dir()
+    if dir.is_empty() { return }
+    let text = std.sys.Fs.read_text(launcher_path(dir)) ?? ""
+    if launcher_icon(text.split("\n")) is .Some(saved) { c.choice = saved.choice }
+}
+
+// Switch the window only when the resolved artwork changes. Keep one set of
+// previews on Linux and just the active pair on Mac (AppKit owns its picker).
+fn refresh_portraits(mut c: Window, mut sh: ui.Window, shooting: bool) -> bool
+    needs { std.sys.Env, std.sys.Fs, ui.WindowHost, Native } {
+    let tile = resolved(c.choice, c.icon_dark)
+    if c.shown_icon == .Some(tile) { return false }
+    let new_finish = (c.shown_icon ?? IconChoice {}).finish != tile.finish
+    c.shown_icon = .Some(tile)
+    if c.portrait_dir.is_empty() { return false }
+    let look = finish_names()[tile.finish].clone()
+    let names = icon_names()
+    let dir = c.portrait_dir.clone()
+    let stem = "$dir/${names[tile.icon].lower()}-$look"
+    if std.os.macos() {
+        sh.release_image(c.mascot)
+        c.mascot = load_one(mut sh, "$stem-awake.png")
+    } else {
+        if new_finish {
+            for id in c.icons { sh.release_image(id) }
+            c.icons.clear()
+            for name in names { c.icons.push(load_one(mut sh, "$dir/${name.lower()}-$look-awake.png")) }
+            if !shooting && c.choice.finish == 0 {
+                let _ = save_icon(launcher_dir(), resources(), c.choice, c.icon_dark, true)
+            }
+        }
+        c.mascot = c.icons[tile.icon]
+    }
+    sh.release_image(c.resting)
+    c.resting = load_one(mut sh, "$stem-resting.png")
+    true
+}
+
+// LeechDock reports the resolved pair, ordered by finish then character.
+fn sync_dock(mut c: Window, asleep: bool) needs { Native } {
+    let slot = Native.dock(if asleep { 1 } else { 0 }, if c.icon_dark { 1 } else { 0 })
+    if slot >= 0 && slot < 20 {
+        c.choice = IconChoice { icon: slot.to_u64() % 5, finish: 1 + slot.to_u64() / 5 }
     }
 }

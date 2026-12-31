@@ -1,0 +1,57 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "srgb:1.00000,0.94510,0.78431,1.00000",
+          "srgb:0.95686,0.80392,0.56863,1.00000"
+        ]
+      }
+    },
+    {
+      "value": {
+        "linear-gradient": [
+          "srgb:0.15686,0.16078,0.21961,1.00000",
+          "srgb:0.05098,0.06275,0.11373,1.00000"
+        ]
+      },
+      "appearance": "dark"
+    }
+  ],
+  "groups": [
+    {
+      "name": "Latch",
+      "layers": [
+        {
+          "name": "Folder and latch",
+          "glass": false,
+          "hidden": false,
+          "image-name-specializations": [
+            {
+              "value": "Latch-light.png"
+            },
+            {
+              "value": "Latch-dark.png",
+              "appearance": "dark"
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      },
+      "lighting": "combined",
+      "specular": false
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}

@@ -39,6 +39,7 @@ int64_t leech_gui_resources(uint8_t *out, size_t cap) {
 int32_t leech_gui_reduce_motion(void) { return 0; }
 // No menu bar: the window draws About Leech itself.
 void leech_gui_add_about(void) {}
+int32_t leech_gui_dock(int32_t resting, int32_t dark) { return -1; }
 
 // Give the desktop a folder or the project's URL as a single argument.
 static int desktop_open(char *path) {

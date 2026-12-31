@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/icons/linux/leech-mascot-256.png" width="128" height="128" alt="Latch, a frowning pink leech clipped to a blue folder">
+  <img src="assets/icons/portraits/latch-light-awake.png" width="128" height="128" alt="Latch, a frowning pink leech clipped to a blue folder">
 </p>
 
 <h1 align="center">leech</h1>
@@ -118,10 +118,10 @@ Everything works from the keyboard. `⌘K` (`Ctrl+K`) finds any action or folder
 
 ![Leech icons, left to right: Latch, Stopper, Bulb, Gauge and Classic](docs/icons.png)
 
-Latch is the default. You can switch to Stopper, Bulb, Gauge or Classic, the original mascot.
+Choose a character and a finish in **About Leech**. Leech starts with Latch and **Automatic**, which follows the desktop while Leech is open. Pick **Light**, **Dark**, **Blood · Cherry** or **Rose** to keep one finish. Your character rests while a successful cleanup result is on screen.
 
-- **Mac:** Open **Leech → About Leech** and click an icon to preview it in the Dock, or use **Leech → Dock Icon**. Leech remembers your choice across launches. Finder keeps Latch.
-- **Linux:** Choose **About Leech** in Commands and click a launcher icon. Leech saves the choice in your personal `io.github.mineiro.leech.desktop` entry under `$XDG_DATA_HOME/applications` (usually `~/.local/share/applications`). Your desktop may take a moment to refresh.
+- **Mac:** Use **Leech → About Leech** or **Leech → Dock Icon**. Leech remembers both choices for the running Dock icon and sidebar. Finder keeps Latch.
+- **Linux:** Choose **About Leech** in Commands. Leech saves the character and finish in your personal `io.github.mineiro.leech.desktop` entry under `$XDG_DATA_HOME/applications` (usually `~/.local/share/applications`). The launcher stays awake. Your desktop may take a moment to refresh.
 
 ## The command
 

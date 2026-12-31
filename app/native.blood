@@ -19,6 +19,7 @@ pub extern service Native {
     priv fn choose_begin() -> i32 = "leech_gui_choose_begin";
     priv fn choose_poll(mut out: [u8]) -> i64 = "leech_gui_choose_poll";
     priv fn add_about() = "leech_gui_add_about";
+    priv fn dock(resting: i32, dark: i32) -> i32 = "leech_gui_dock";
     priv fn open_site() = "leech_gui_open_site";
     priv fn disk_free_mb(path: [u8]) -> i64 = "leech_gui_disk_free_mb";
 }

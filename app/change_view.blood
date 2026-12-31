@@ -133,8 +133,7 @@ fn side_change(c: Window, mut v: ui.View<leech.Act>) {
         v.spacer("gap", .Fill, .Fixed(4.0))
         edge(mut v, "hair", p.hair)
         v.row("foot", ui.Box { gap: 10.0, align: .Center, pad: ui.Insets { top: 10.0, left: 10.0 } }) { mut v =>
-            let asleep = c.change.pane == 0 && !leech.working(c.change) && c.change.a.latched() == 0 && c.change.receipt is .Some(j) && leech.clean_receipt(leech.totals(c.change.history[j]))
-            let portrait = if asleep && !c.resting.is_none() { c.resting } else { c.mascot }
+            let portrait = current_portrait(c)
             if !portrait.is_none() { v.image("latch", ui.Size { w: 38.0, h: 38.0 }, portrait) }
             v.col("app", ui.Box { gap: 2.0 }) { mut v =>
                 label(mut v, "t", "Leech", p.sub, 12.0, 2)

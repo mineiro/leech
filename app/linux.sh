@@ -9,18 +9,9 @@ dir=build/leech-app-linux-$arch
 rm -rf "$dir" "$dir.tar.gz"
 mkdir -p "$dir/bin" "$dir/share/leech" "$dir/share/applications" "$dir/share/licenses/leech"
 (cd app && blood build --release -o "../$dir/bin/leech-app")
-cp assets/icons/leech-rest.png "$dir/share/leech/"
-cp assets/icons/linux/leech-mascot-256.png "$dir/share/leech/mascot.png"
-mkdir -p "$dir/share/icons/hicolor/512x512/apps"
-for name in stopper bulb gauge classic; do
-    cp "assets/icons/linux/leech-$name-512.png" "$dir/share/icons/hicolor/512x512/apps/io.github.mineiro.leech-$name.png"
-done
-for n in 16 32 48 64 128 256 512; do
-    icon=assets/icons/linux/leech-mascot-$n.png
-    [ -f "$icon" ] || continue
-    mkdir -p "$dir/share/icons/hicolor/${n}x$n/apps"
-    cp "$icon" "$dir/share/icons/hicolor/${n}x$n/apps/io.github.mineiro.leech.png"
-done
+cp -R assets/icons/portraits "$dir/share/leech/"
+mkdir -p "$dir/share/icons"
+cp -R assets/icons/hicolor "$dir/share/icons/"
 cat > "$dir/share/applications/io.github.mineiro.leech.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application

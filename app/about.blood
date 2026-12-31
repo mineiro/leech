@@ -10,34 +10,60 @@ pub fn about(a: Window, mut v: ui.View<leech.Act>) {
     let ease = 1.0 - (1.0 - k) * (1.0 - k) * (1.0 - k)
     let scrim = (if hue.light { 0.18 } else { 0.4 }) * ease
     let dim = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x000000, scrim)) })
-    v.col("about-page", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.xy(40.0, 40.0), style: dim }) { mut v =>
+    v.col("about-page", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.xy(24.0, 8.0), style: dim }) { mut v =>
         let frame = v.style(ui.Style {
             overlay: true, blocks_input: true, radius: 22.0, bg: .Some(ink(hue, CHROME)),
             border: .Some(ink(hue, HAIRLINE_STRONG)), border_w: 1.0,
             shadow_blur: 50.0, shadow_dy: 20.0, shadow_alpha: if hue.light { 0.35 } else { 0.6 },
-            opacity: ease, scale: 0.97 + 0.03 * ease, pad: ui.Insets { top: 28.0, left: 32.0, right: 32.0, bottom: 22.0 },
+            opacity: ease, scale: 0.97 + 0.03 * ease, pad: ui.Insets { top: 18.0, left: 24.0, right: 24.0, bottom: 18.0 },
         })
-        v.col("about", ui.Box { w: .Fixed(380.0), h: .Hug, gap: 0.0, align: .Center, style: frame }) { mut v =>
+        v.col("about", ui.Box { w: .Fixed(426.0), h: .Hug, gap: 0.0, align: .Center, style: frame }) { mut v =>
+            v.describe_dialog()
             if !a.mascot.is_none() {
+                let size = if a.win_h < 600.0 { 76.0f32 } else { 88.0f32 }
                 let pic = v.style(ui.Style { radius: 22.0, clip_children: true })
-                v.col("pic", ui.Box { w: .Fixed(112.0), h: .Fixed(112.0), style: pic }) { mut v => v.image("i", ui.Size { w: 112.0, h: 112.0 }, a.mascot) }
-                v.spacer("g0", .Fixed(1.0), .Fixed(14.0))
+                v.col("pic", ui.Box { w: .Fixed(size), h: .Fixed(size), style: pic }) { mut v => v.image("i", ui.Size { w: size, h: size }, current_portrait(a)) }
+                v.spacer("g0", .Fixed(1.0), .Fixed(6.0))
             }
             txt(hue, mut v, "name", "Leech", CREAM, 22.0, 2)
             v.spacer("g1", .Fixed(1.0), .Fixed(2.0))
             txt(hue, mut v, "version", "Version ${leech.VERSION}", TEXT2, 12.5, 0)
             if a.icons.len() > 1 {
                 v.spacer("ig", .Fixed(1.0), .Fixed(10.0))
-                let label = if a.icon_error { "Couldn't save the launcher icon" } else { "Launcher icon: ${icon_names()[a.icon_index]}" }
-                txt(hue, mut v, "label", label, TEXT2, 12.0, 1)
-                v.row("icons", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
+                let names = icon_names()
+                let caption = if a.icon_error { "Couldn't save the launcher icon" } else { "Launcher icon" }
+                txt(hue, mut v, "label", caption, TEXT2, 12.0, 1)
+                v.spacer("ig2", .Fixed(1.0), .Fixed(5.0))
+                v.row("icons", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
                     for i in 0..a.icons.len() {
                         if a.icons[i].is_none() { continue }
-                        let tile = v.style(ui.Style { radius: 12.0, pad: ui.Insets.xy(2.0, 2.0), hover_bg: .Some(rgb(p.row)),
-                            border: .Some(rgb(p.link)), border_w: if a.icon_index == i { 2.0 } else { 0.0 } })
-                        v.col("icon$i", ui.Box { w: .Fixed(50.0), h: .Fixed(50.0), align: .Center, justify: .Center, style: tile }) { mut v =>
+                        let active = a.choice.icon == i
+                        let tile = v.style(ui.Style { radius: 10.0, hover_bg: .Some(rgb(p.over)),
+                            bg: if active { .Some(rgb(p.row)) } else { .None },
+                            border: .Some(rgb(p.link)), border_w: if active { 1.5 } else { 0.0 } })
+                        v.col("icon$i", ui.Box { w: .Fixed(68.0), h: .Fixed(66.0), align: .Center, justify: .Center, style: tile }) { mut v =>
                             v.on_click(.Extra(ICON + i))
+                            let selected = if active { ", selected" } else { "" }
+                            v.describe_click_label("Launcher icon: ${names[i]}$selected")
                             v.image("i", ui.Size { w: 44.0, h: 44.0 }, a.icons[i])
+                            label(mut v, "title", names[i], if active { p.link } else { p.text }, 11.5, 1)
+                        }
+                    }
+                }
+                v.spacer("fg", .Fixed(1.0), .Fixed(12.0))
+                txt(hue, mut v, "finish-label", "Finish", TEXT2, 12.0, 1)
+                v.spacer("fg2", .Fixed(1.0), .Fixed(5.0))
+                let labels = finish_labels()
+                v.row("finishes", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                    for i in 0..labels.len() {
+                        let active = a.choice.finish == i
+                        let style = v.style(ui.Style { radius: 6.0, bg: .Some(rgb(if active { p.row } else { p.button })),
+                            hover_bg: .Some(rgb(p.over)), border: .Some(rgb(if active { p.link } else { p.edge })), border_w: 1.0 })
+                        v.row("finish$i", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style }) { mut v =>
+                            v.on_click(.Extra(FINISH + i))
+                            let selected = if active { ", selected" } else { "" }
+                            v.describe_click_label("Finish: ${labels[i]}$selected")
+                            label(mut v, "title", labels[i], if active { p.link } else { p.text }, 12.0, 1)
                         }
                     }
                 }

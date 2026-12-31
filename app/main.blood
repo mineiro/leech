@@ -83,15 +83,12 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdi
     provide { ui.WindowHost, Native, WindowWake, WakeWindow, leech.FolderMove.Live, leech.Programs.Live, leech.Disk.Live, leech.Reaper.Live, std.tasks.PoolTasks } { run() }
 }
 
-fn light_now(asked: str) -> bool needs { Native } {
-    if asked == "light" { return true }
-    if asked == "dark" { return false }
-    !(system_dark() ?? true)
-}
-
 /// Follows the system into light or dark, the window's frame and material too.
 fn follow_look(mut a: Window, mut sh: ui.Window, asked: str) needs { Native, ui.WindowHost } {
-    let light = light_now(asked)
+    let dark = system_dark()
+    // A window override doesn't change the desktop or the launcher's appearance.
+    a.icon_dark = dark ?? false
+    let light = match asked { "light" => true, "dark" => false, _ => !(dark ?? true) }
     if light == a.tone.light { return }
     a.tone = Tone { light }
     let _ = sh.set_theme(if light { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark })

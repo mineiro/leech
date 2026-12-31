@@ -85,6 +85,7 @@ fn window_key(action: leech.Act) -> str {
 const ABOUT: u64 = 0
 const SITE: u64 = 1
 const ICON: u64 = 2
+const FINISH: u64 = 7
 
 priv fn window_commands(_scanning: bool, _working: bool) -> Vec<leech.Choice> {
     if std.os.macos() { return [] }

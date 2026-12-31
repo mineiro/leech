@@ -20,7 +20,8 @@ for app in "$work/disk/Leech.app" "$work/zip/Leech.app"; do
     xcrun stapler validate -q "$app"
     said=$("$app/Contents/MacOS/Leech" --version)
     [ "$said" = "$version" ] || { echo "it says it is $said" >&2; exit 1; }
-    for picture in mascot.png leech-rest.png Leech.icns; do
+    [[ "$(plutil -extract CFBundleIconName raw "$app/Contents/Info.plist")" == Leech ]]
+    for picture in Leech.icns Assets.car portraits/latch-light-awake.png dock/bulb-rose-resting.png dock/16/gauge-blood-awake.png; do
         [ -f "$app/Contents/Resources/$picture" ] || { echo "missing $picture" >&2; exit 1; }
     done
 done
