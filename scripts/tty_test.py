@@ -66,6 +66,8 @@ def exercise(fd, child, action, target):
         os.write(fd, b"u")
         until(fd, b"Delete 1")
         os.write(fd, b"q")
+    elif action == "undo and quit at once":
+        os.write(fd, b"uq")
     elif action == "cancel":
         os.write(fd, b"\x03")
     else:
@@ -106,6 +108,9 @@ def check(binary, action):
                 child.wait(timeout=20)
                 assert modes(slave) == cooked
                 assert target.read_bytes() == b"binary" and not list(home.rglob("deletions.log"))
+            except TimeoutError as slow:
+                slow.add_note(f"while checking {action}, with the exit status {child.poll()}")
+                raise
             finally:
                 child.kill()
                 child.wait()
@@ -125,6 +130,6 @@ if __name__ == "__main__":
         sys.exit()
     subprocess.run([sys.executable, "-B", __file__, binary, "suspend"],
                    start_new_session=True, check=True)
-    for case in ("quit", "undo", "cancel", signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+    for case in ("quit", "undo", "undo and quit at once", "cancel", signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         check(binary, case)
     print("ok: PTY restoration, suspension, grace, Undo and cancellation")

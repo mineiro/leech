@@ -173,7 +173,9 @@ fn stage(mut s: Desk, mut scan: Scanner, o: Cli, jobs: std.sync.Sink<ChangeJob>,
     let rev = 0u64
     let stale = true
     let next_scan = 0u64
-    while !s.cancel && !s.leave {
+    // What was asked for before leaving still happens: an Undo that arrives together with a
+    // quit must not leave the folder to be deleted.
+    while !s.cancel && !(s.leave && s.c.effects.is_empty()) {
         let now = h.now()
         s.c.now = now
         if s.wake > 0 && now >= s.wake {
@@ -205,6 +207,10 @@ fn stage(mut s: Desk, mut scan: Scanner, o: Cli, jobs: std.sync.Sink<ChangeJob>,
             }
             stale = true
             s.refresh = true
+        }
+        if s.leave {
+            if !clip.is_empty() { let _ = h.write(clip) }
+            break
         }
         if !s.c.holding_stop && done.try_recv() is .Ok(reply) {
             receive_change(mut s.c, move reply)
@@ -346,7 +352,7 @@ fn stage(mut s: Desk, mut scan: Scanner, o: Cli, jobs: std.sync.Sink<ChangeJob>,
                 if s.cancel { break }
             }
         }
-        if s.cancel || s.leave { break }
+        if s.cancel || s.leave { continue }
         if s.c.remaining > 0 && s.drawn && s.c.last_frame > 0 && s.c.effects.is_empty() {
             let before = s.c.remaining
             advance_clock(mut s.c, h.now())
