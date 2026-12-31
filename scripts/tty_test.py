@@ -100,9 +100,9 @@ def check(binary, action):
                     data = until(master, b"target")
                     assert b"LEECH" in data and b"\x1b[?1049h" in data
                     os.write(master, b"q")
-                assert b"\x1b[?25h" in until(master, b"\x1b[?1049l")
-                if action == "cancel":
-                    until(master, b"Cancelled the pending deletion")
+                # What it says after leaving can arrive in the same read.
+                last = until(master, b"Cancelled the pending deletion" if action == "cancel" else b"\x1b[?1049l")
+                assert b"\x1b[?25h" in last and b"\x1b[?1049l" in last
                 child.wait(timeout=20)
                 assert modes(slave) == cooked
                 assert target.read_bytes() == b"binary" and not list(home.rglob("deletions.log"))
