@@ -1,7 +1,7 @@
 namespace leech
 
 /// The version of the command and the app, which release together.
-pub const VERSION: str = "0.2.0"
+pub const VERSION: str = "0.2.1"
 
 /// Finds build folders you can rebuild. Prints the commands to delete them, or deletes them.
 @derive(cli.Command)

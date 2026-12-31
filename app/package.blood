@@ -1,7 +1,7 @@
 // A window over leech's scan, clean-up and history.
 Package {
     name: "leech-app"
-    version: "0.2.0"
+    version: "0.2.1"
     entry: "gui.main"
     // `.Fs` reads the app's pictures, and is what leech's `Disk.Live` and `Reaper.Live`
     // need. No `.Process` or `.Net`.
