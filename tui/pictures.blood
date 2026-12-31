@@ -1,0 +1,261 @@
+namespace leech
+
+/// How long to wait for the answers to our questions, and for a picture to be read. A slow line
+/// can take seconds over one picture.
+const ASKING: u64 = 1500000000
+const SENDING: u64 = 5000000000
+
+const TAKES: u32 = 3
+const SHARES: u32 = 4
+const PLACES: u32 = 5
+const EDITS: u32 = 6
+const PLAYS: u32 = 7
+
+@derive(Copy, Eq)
+enum Stage { Unasked, Asking, Ready, Off }
+
+struct Picture {
+    /// Fits in 24 bits, because a cell names its picture by its text colour.
+    id: u32 = 0,
+    stage: Stage = Stage.Unasked,
+    /// The terminal reads our shared memory, so a frame costs it about 90 bytes.
+    shared: bool = false,
+    /// It can change a picture in place, and play frames by itself. Without that, two pictures
+    /// take turns.
+    edits: bool = false,
+    /// One cell, in pixels.
+    cell_w: u64 = 10,
+    cell_h: u64 = 20,
+    /// What `rgba` shows, in the drawer's own numbers, so the same picture isn't drawn twice.
+    pose: Vec<f32> = [],
+    asked: u64 = 0,
+    /// How often the terminal has said who it is.
+    attrs: u64 = 0,
+    takes: bool = false,
+    places: bool = false,
+    edited: bool = false,
+    frames_ok: bool = false,
+    plays_ok: bool = false,
+    /// The picture the terminal has confirmed, 0 before the first. Only that one is safe to show.
+    front: u32 = 0,
+    /// Ours to remove when leaving.
+    sent_a: bool = false,
+    sent_b: bool = false,
+    /// When the picture still to be confirmed went out, 0 for none, and which one and which of
+    /// its frames that was.
+    flying: u64 = 0,
+    due_id: u32 = 0,
+    due_frame: u32 = 0,
+    /// A picture was wanted while the last was still on its way.
+    late: bool = false,
+    name: str = "",
+    seed: u64 = 0,
+    count: u64 = 0,
+    out: std.bytes.Bytes,
+}
+/// `seed` has to differ between programs that share a terminal: the time in nanoseconds does.
+fn Picture.new(seed: u64) -> Picture {
+    let h = std.hash.xxh64(b"picture", seed)
+    Picture { id: ((1 + h % 0x1ffffe) * 8).to_u32(), seed: h, out: std.bytes.Bytes.new() }
+}
+
+fn Picture.ready(p: Picture) -> bool { p.stage == Stage.Ready }
+
+/// Not asked yet, so it still may be.
+fn Picture.fresh(p: Picture) -> bool { p.stage == Stage.Unasked }
+
+/// Takes the size of a cell from a window of `cols` by `rows` cells and `w` by `h` pixels. Unknown
+/// is fine: the terminal scales the picture to its cells.
+fn Picture.measure(mut p: Picture, cols: u64, rows: u64, w: u64, h: u64) {
+    if cols == 0 || rows == 0 || w < cols * 4 || h < rows * 8 { return }
+    p.cell_w = std.num.min(w / cols, 40)
+    p.cell_h = std.num.min(h / rows, 80)
+}
+
+/// Whether an answer is still on its way, which would otherwise be typed into the shell.
+fn Picture.awaits(p: Picture) -> bool { p.flying > 0 || p.stage == Stage.Asking }
+
+/// When to stop waiting for an answer, 0 when none is due.
+fn Picture.deadline(p: Picture) -> u64 { if p.stage == Stage.Asking { p.asked + ASKING } else if p.flying > 0 { p.flying + SENDING } else { 0 } }
+
+/// The terminal said who it is, which every terminal does. The first time answers the terminal
+/// package and the second time us, after our other questions, so nothing more is coming.
+/// `known` is what its name and version vouch for: it shows pictures in cells, and edits them.
+/// Returns whether pictures may start.
+fn Picture.named(mut p: Picture, known: (bool, bool)) -> bool needs { JobSys } {
+    p.attrs += 1
+    if p.attrs < 2 || p.stage != Stage.Asking { return false }
+    p.unshare()
+    p.edits = p.edited && ((p.frames_ok && p.plays_ok) || known.1)
+    // Taking a picture is not enough: some terminals do and then print the cells as garbage.
+    p.stage = if p.takes && (p.places || known.0) { Stage.Ready } else { Stage.Off }
+    p.out.push_str("\u{1b}_Ga=d,d=I,i=${p.id + EDITS},q=2\u{1b}\\")
+    p.ready()
+}
+
+/// Asks what the terminal can do, by trying where that shows and in words where it doesn't.
+/// Nothing waits for the answers. `far` is a terminal on another machine, which has no use for
+/// our memory.
+fn Picture.ask(mut p: Picture, now: u64, far: bool) needs { JobSys } {
+    p.stage = Stage.Asking
+    p.asked = now
+    p.out.push_str("\u{1b}_Ga=q,i=${p.id + TAKES},s=1,v=1,f=24;AAAA\u{1b}\\")
+    if !far && p.share([0, 0, 0]) { p.out.push_str("\u{1b}_Ga=q,i=${p.id + SHARES},s=1,v=1,f=24,t=s;${coded(p.name)}\u{1b}\\") }
+    p.out.push_str("\u{1b}_Ga=q,i=${p.id + PLACES},e=T,U=1\u{1b}\\\u{1b}_Ga=q,i=${p.id + PLAYS},e=a,s=3\u{1b}\\")
+    p.out.push_str("\u{1b}_Ga=t,i=${p.id + EDITS},s=1,v=1,f=24,q=2;AAAA\u{1b}\\\u{1b}_Ga=f,i=${p.id + EDITS},r=1,s=1,v=1,f=24,X=1;AAAA\u{1b}\\\u{1b}_Ga=q,i=${p.id},e=f,r=1,X=1\u{1b}\\")
+    p.out.push_str("\u{1b}[c")
+}
+
+/// One answer: which picture and frame, whether it is a plain yes, and the keys it repeats.
+struct Heard { id: u32 = 0, frame: u32 = 0, ok: bool = false, keys: str = "" }
+
+fn answer_of(b: [u8]) -> Option<Heard> {
+    if !std.bytes.starts_with(b, b"\x1b_G") || !std.bytes.ends_with(b, b"\x1b\\") { return .None }
+    let body = b[3..b.len() - 2]
+    let cut = std.bytes.find_byte(body, 0, body.len(), ';')
+    if cut >= body.len() { return .None }
+    let keys = std.text.from_utf8_slice(body[0..cut]) catch { std.Malformed { .. } => return .None }
+    let r = Heard { ok: std.bytes.eq(body[cut + 1..body.len()], b"OK"), keys: ",$keys," }
+    for part in std.text.split(keys, ",") {
+        if part.len() < 3 { continue }
+        if !part.starts_with("i=") && !part.starts_with("r=") { continue }
+        let n = std.num.parse_u64(part[2..part.len()]) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
+        if n > 0xffffffff { return .None }
+        if part.starts_with("i=") { r.id = n.to_u32() }
+        if part.starts_with("r=") { r.frame = n.to_u32() }
+    }
+    if r.id == 0 { .None } else { .Some(r) }
+}
+
+/// Takes one of the terminal's answers. Returns whether it changes what to draw.
+fn Picture.hear(mut p: Picture, frame: [u8]) -> bool needs { JobSys } {
+    let .Some(r) = answer_of(frame) else { return false }
+    if r.id < p.id || r.id > p.id + PLAYS { return false }
+    let which = r.id - p.id
+    if p.stage == Stage.Asking {
+        if which == TAKES { p.takes = r.ok }
+        if which == SHARES { p.shared = r.ok }
+        // A plain yes to these says nothing. One that understood repeats the question.
+        if which == PLACES { p.places = r.ok && r.keys.contains(",e=T,") && r.keys.contains(",U=1,") }
+        if which == PLAYS { p.plays_ok = r.ok && r.keys.contains(",e=a,") && r.keys.contains(",s=3,") }
+        if which == EDITS { p.edited = r.ok }
+        if which == 0 { p.frames_ok = r.ok && r.keys.contains(",e=f,") && r.keys.contains(",X=1,") }
+        return false
+    }
+    if p.flying == 0 || r.id != p.due_id || (r.ok && r.frame != 0 && r.frame != p.due_frame) { return false }
+    if !r.ok {
+        // Its memory was full, or something cleared it. Use cells instead.
+        p.fail()
+        return true
+    }
+    p.flying = 0
+    p.unshare()
+    let was = p.late || p.front != p.due_id
+    p.front = p.due_id
+    p.late = false
+    was
+}
+
+/// Gives up on pictures for good, and leaves nothing behind.
+fn Picture.fail(mut p: Picture) needs { JobSys } {
+    p.end()
+    p.stage = Stage.Off
+}
+
+/// Whether an answer is overdue. Then there are no more pictures.
+fn Picture.lost(mut p: Picture, now: u64) -> bool needs { JobSys } {
+    let due = p.deadline()
+    if due == 0 || now < due { return false }
+    p.fail()
+    true
+}
+
+/// At most one unconfirmed transfer, so a slow or hidden window is never buried.
+fn Picture.free(p: Picture) -> bool { p.ready() && p.flying == 0 }
+
+fn Picture.expect(mut p: Picture, id: u32, frame: u32, now: u64) {
+    p.due_id = id
+    p.due_frame = frame
+    p.flying = now
+}
+
+fn Picture.push(mut p: Picture, head: str, data: [u8]) needs { JobSys } {
+    if p.shared && p.share(data) {
+        p.out.push_str("\u{1b}_G$head,f=32,t=s;${coded(p.name)}\u{1b}\\")
+        return
+    }
+    let packed = std.compress.deflate.deflate_zlib_level(data, 1u8)
+    let at: u64 = 0
+    while at < packed.len() {
+        // 3,072 bytes make the 4,096 letters a command may carry.
+        let end = std.num.min(at + 3072, packed.len())
+        let more: u64 = if end < packed.len() { 1 } else { 0 }
+        let again = if head.starts_with("a=f") { "a=f," } else { "" }
+        p.out.push_str(if at == 0 { "\u{1b}_G$head,f=32,o=z,m=$more;" } else { "\u{1b}_G${again}m=$more;" })
+        p.out.push_str(letters(packed.view_of()[at..end]))
+        p.out.push_str("\u{1b}\\")
+        at = end
+    }
+}
+
+/// Puts `data` in shared memory under a new name. The terminal removes it once read. Only on a
+/// Mac: a full `/dev/shm` on Linux kills whoever writes to it.
+fn Picture.map_image(mut p: Picture, n: u64) -> Option<u64> needs { JobSys } {
+    if std.os.target_os() != 1u8 { return .None }
+    p.unshare()
+    p.count += 1
+    // At most 31 letters. Opening fails if anyone already has the name.
+    let name = "/px-${std.hash.xxh64(b"name", p.seed ^ p.count) % 1000000000000000000}"
+    let path = std.bytes.of_str("$name\0")
+    let fd = JobSys.shm_open(path.view_of(), 0xa02, 0o600)
+    if fd < 0 { return .None }
+    p.name = move name
+    let at: u64 = if JobSys.ftruncate(fd, n.to_i64()) == 0 { JobSys.mmap(0, n, 3, 1, fd, 0) } else { std.u64.MAX }
+    let _ = JobSys.close(fd)
+    if at == std.u64.MAX {
+        p.unshare()
+        return .None
+    }
+    .Some(at)
+}
+
+fn Picture.share(mut p: Picture, data: [u8]) -> bool needs { JobSys } {
+    let n = data.len()
+    let .Some(at) = p.map_image(n) else { return false }
+    let _ = JobSys.memcpy(at, data)
+    let _ = JobSys.munmap(at, n)
+    true
+}
+
+/// Takes back memory the terminal is done with, or never read.
+fn Picture.unshare(mut p: Picture) needs { JobSys } {
+    if p.name.is_empty() { return }
+    let _ = JobSys.shm_unlink(std.bytes.of_str("${p.name}\0").view_of())
+    p.name = ""
+}
+
+/// Takes the moving pictures out of the terminal's memory.
+fn Picture.clear(mut p: Picture) {
+    if p.sent_a { p.out.push_str("\u{1b}_Ga=d,d=I,i=${p.id},q=2\u{1b}\\") }
+    if p.sent_b { p.out.push_str("\u{1b}_Ga=d,d=I,i=${p.id + 1},q=2\u{1b}\\") }
+    p.sent_a = false
+    p.sent_b = false
+    p.front = 0
+    p.pose = []
+    p.late = false
+    p.flying = 0
+}
+
+/// Removes what it used, here and in the terminal.
+fn Picture.end(mut p: Picture) needs { JobSys } {
+    p.clear()
+    p.unshare()
+}
+
+fn coded(s: str) -> str { letters(std.bytes.of_str(s).view_of()) }
+
+fn letters(data: [u8]) -> str {
+    let out: Vec<u8> = Vec.filled(std.enc.base64_encoded_len(data.len(), .Standard), 0)
+    let n = std.enc.base64_encode_into(data, .Standard, mut out)
+    std.text.from_utf8_slice(out.view_of()[0..n]) ?? ""
+}

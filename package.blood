@@ -2,14 +2,26 @@ Package {
     name: "leech"
     version: "0.1.19"
     entry: "leech.main"
-    // No `.Process` or `.Net`. `.Fs` is for `Disk.Live`, which only reads. `.Scheduler` is
-    // for reading folders and keeping the terminal live while deleting.
+    // Clock, environment and terminal I/O; the scheduler runs scans and the
+    // file worker. Fs covers the engine, log, lock and protected list. No
+    // Process or Net: the explicit reveal below is the only desktop launch.
     caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio, .Tty]
-    // Blood's terminal cleanup, Ctrl+Z to suspend this process, and moving or removing one
-    // exact folder.
     ffi: Ffi {
-        symbols: ["raise", "leech_move_folder", "leech_remove_folder"]
-        common: Link { c_sources: ["native/exact.c"] }
+        symbols: [
+            // Exact moves and removals, shared with the window.
+            "leech_move_folder", "leech_remove_folder",
+            // Refuse pipes and suspend for Ctrl+Z. terminal owns raw mode and cleanup.
+            "isatty", "raise",
+            // Local picture transfers (compressed inline data elsewhere).
+            "shm_open", "shm_unlink", "ftruncate", "mmap", "munmap", "memcpy", "close",
+            // Read-only child sizes, Reduce Motion and explicit folder reveal.
+            "field_request", "field_next", "field_join", "field_reduced", "leech_reveal"
+        ]
+        common: Link { c_sources: ["native/exact.c", "tui/inside.c", "tui/desktop.c"] }
+        macos: Link { frameworks: ["CoreFoundation"] }
     }
-    deps: [Dep { name: "motion", source: .Blood }]
+    deps: [
+        Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
 }

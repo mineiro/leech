@@ -1,0 +1,397 @@
+namespace leech
+
+fn terminal_state() -> ChangeState {
+    ChangeState { filter_words: true,
+        command_key: .Some(terminal_key), extra_commands: .Some(terminal_choices) }
+}
+
+fn terminal_session(o: Cli, move hosts: Vec<Host>) -> u8
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, Disk, Reaper, JobSys,
+        FieldSys, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, FolderMove, ChangeWake } fails { cli.Usage } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let reach = Reach { xcode: o.xcode, caches: o.caches }
+    let places = find_places(o.root ?? "", reach)?
+    let scan = Scanner.new(home, reach)
+    scan.slice_ns = 3500000
+    scan.remember_choice = false
+    let c = terminal_state()
+    load_history(mut c, home)
+    c.a.starts = starting_places(home)
+    let pwd = std.sys.Env.var("PWD") ?? ""
+    if pwd.starts_with("/") && !c.a.starts.contains(pwd) { c.a.starts.push(pwd.clone()) }
+    begin_change(mut c, mut scan, move places, std.sys.Clock.wall().ns)
+    let desk = Desk { c, keys: bindings(), sims: hosts }
+    if o.sim.is_some() {
+        desk.c.now = std.sys.Clock.now()
+        notify(mut desk.c, "${desk.sims.len()} simulator runtimes · ${desk.key(.LeftAlone)} Left alone · ${desk.key(.Quit)} prints ticked commands")
+    }
+    // The scan is time-sliced. Inline tasks avoid idle pool timers; moves
+    // and child sizing have their own joinable threads.
+    provide { std.tasks.Tasks.Deterministic } { play(move desk, move scan, o) }
+}
+
+fn remote_shell() -> bool needs { std.sys.Env } {
+    std.sys.Env.var("SSH_CONNECTION").is_some() || std.sys.Env.var("SSH_CLIENT").is_some() || std.sys.Env.var("SSH_TTY").is_some()
+}
+
+fn reveal(mut c: ChangeState, path: str) needs { std.sys.Env, FieldSys } {
+    if !remote_shell() && FieldSys.show(std.bytes.of_str(path).view_of()) == 1 { return }
+    let why = if std.os.macos() { "Finder unavailable" } else { "Can’t show folder" }
+    notify(mut c, "$why · ${escaped(tilde(path, c.home))}")
+}
+
+extern service JobSys {
+    /// Stops this program the way a shell expects, for Ctrl+Z. The terminal package puts the
+    /// terminal back first and draws again on `fg`.
+    fn raise(sig: i32) -> i32 = "raise"
+    fn isatty(fd: i32) -> i32 = "isatty"
+    // Shared memory, for handing a picture to a terminal on this machine. Names end in a zero.
+    fn shm_open(@ptr name: [u8], flags: i32, ...mode: u32) -> i32 = "shm_open"
+    fn shm_unlink(@ptr name: [u8]) -> i32 = "shm_unlink"
+    fn ftruncate(fd: i32, size: i64) -> i32 = "ftruncate"
+    fn mmap(at: u64, size: u64, prot: i32, flags: i32, fd: i32, offset: i64) -> u64 = "mmap"
+    fn munmap(at: u64, size: u64) -> i32 = "munmap"
+    fn memcpy(to: u64, from: [u8]) -> u64 = "memcpy"
+    fn close(fd: i32) -> i32 = "close"
+}
+/// The earlier of two times, where 0 is never.
+fn sooner(a: u64, b: u64) -> u64 { if a == 0 { b } else if b == 0 { a } else { std.num.min(a, b) } }
+
+fn heard(u: terminal.Screen, span: std.bytes.Span) -> [u8] {
+    let a = span.off.to_u64()
+    let b = a + span.len.to_u64()
+    if b > u.rx.len() { b"" } else { u.rx.view_of()[a..b] }
+}
+
+fn shell_receipt(c: ChangeState, cancelled: bool) -> str {
+    let out = ""
+    if cancelled { out.push("Cancelled the pending deletion. The folders that were waiting are safe.\n") }
+    for b in c.history {
+        out.push("Leech: ${summary_line(totals(b))}\n")
+        for item in b.items {
+            if item.fate == .Failed || item.fate == .Partial || item.fate == .Aside || item.fate == .Unknown {
+                out.push("${escaped(item.folder.path)}: ${printable(item.detail)}\n")
+            }
+        }
+    }
+    let lines = removal_commands(c, true)
+    if lines.contains("") { out.push("Can’t print commands for a path with hidden characters.\n") }
+    else if !lines.is_empty() { out.push("# Still ticked. These commands delete for good, INCLUDING folders bound for the Trash.\n${std.text.join(lines, "\n")}\n") }
+    out
+}
+
+// The file worker lives for the whole session. Give it one parked thread;
+// the general task pool otherwise keeps waking after the last disk reply.
+linear struct Worker { inbox: std.sync.Channel<ChangeJob>, replies: std.sync.Sink<Reply> }
+fn run_worker(move w: Worker) needs { FolderMove, ChangeWake, std.sys.Clock, std.sys.Fs, Disk, Reaper, std.tasks.Tasks } {
+    change_worker(w.inbox,w.replies)
+    let Worker { inbox, replies } = move w
+    std.sync.Channel.release(move inbox)
+    std.sync.Sink.release(move replies)
+}
+fn play(move s: Desk, move scan: Scanner, o: Cli) -> u8
+    needs { std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Disk, Reaper, FolderMove, ChangeWake, JobSys, FieldSys, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
+    let inbox = std.sync.Channel.new<ChangeJob>(1)
+    let jobs = inbox.sink()
+    defer std.sync.Sink.release(move jobs)
+    let done = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move done)
+    let held: Option<std.sys.Fs.Lock> = .None
+    defer unlock(move held)
+    let w = Worker { inbox:move inbox, replies:done.sink() }
+    let spawn = provide { std.sys.Threads.Live } { std.sys.Thread.spawn(move w, std.sys.Thread.Options {}, run_worker) }
+    let worker = match move spawn {
+        .Ok(thread) => move thread,
+        .Err(err) => {
+            let std.sys.Thread.SpawnError { arg, error: _ } = move err
+            let Worker { inbox, replies } = move arg
+            std.sync.Channel.release(move inbox)
+            std.sync.Sink.release(move replies)
+            std.sys.Stdio.eprintln("Couldn’t start the clean-up worker.")
+            return 2
+        },
+    }
+    let result = stage(mut s, mut scan, o, jobs, done, mut held)
+    jobs.close()
+    std.sys.Thread.join(move worker)
+    result
+}
+
+// Queue the delete behind its upload. Until the terminal answers, it may
+// still need to open that shared image, even if the view has changed.
+fn hide_placement(mut pic: Picture) needs { JobSys } {
+    if pic.flying == 0 { pic.end(); return }
+    let sent = pic.flying
+    pic.clear()
+    pic.flying = sent
+}
+
+fn stage(mut s: Desk, mut scan: Scanner, o: Cli, jobs: std.sync.Sink<ChangeJob>, done: std.sync.Channel<Reply>, mut held: Option<std.sys.Fs.Lock>) -> u8
+    needs { std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Disk, Reaper, JobSys, FieldSys, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
+    let h = terminal.Host.open_options(terminal.HostOptions { mouse: true, kitty: true })
+    if !h.is_tty() || h.status() != 0 { let _ = h.close(); return 2 }
+    let size = h.size()
+    let u = terminal.Screen.from_caps(terminal.caps_from_env(), .Dark, size.ws_col, size.ws_row)
+    let dark: Option<bool> = if o.light { .Some(false) } else if o.dark { .Some(true) } else { .None }
+    let palette = colours(dark ?? true)
+    // Whether the terminal is light and its colour, once it has said so. `asked` is set when it
+    // has answered everything else, so a missing answer is an answer too.
+    let ground: Option<(bool, u32)> = .None
+    let asked = false
+    s.mono = std.sys.Env.var("NO_COLOR").is_some()
+    let deck = Deck.new(h.now(), 8, o.cells || u.caps.glyphs == .Ascii)
+    let away = false
+    let _ = h.write("\u{1b}[?1003h\u{1b}[?1004h")
+    deck.far = u.caps.remote || remote_shell()
+    deck.measure(size.ws_col.to_u64(), size.ws_row.to_u64(), size.ws_xpixel.to_u64(), size.ws_ypixel.to_u64())
+
+    let clip = ""
+    s.reduced = o.still || deck.far || FieldSys.reduced() == 1
+    let buf = Vec.filled<u8>(16384, 0)
+    let rev = 0u64
+    let stale = true
+    let next_scan = 0u64
+    while !s.cancel && !s.leave {
+        let now = h.now()
+        s.c.now = now
+        if s.wake > 0 && now >= s.wake {
+            s.wake = 0
+            if !away { stale = true }
+        }
+        if deck.expired(now) { stale = true }
+        // Esc arriving just before the deadline can still be waiting for
+        // the decoder to distinguish it from a mouse or terminal report.
+        if s.pending > 0 && now >= s.pending && u.esc_due == 0 {
+            commit_release(mut s)
+            stale = true
+        }
+        if !s.c.effects.is_empty() {
+            let stopping_scan = false
+            for action in s.c.effects { if action is .Stop && s.c.a.scanning { stopping_scan = true } }
+            for effect in change_effects(mut s.c, mut scan, mut held) {
+                match effect {
+                    .Reveal(path) => reveal(mut s.c, path),
+                    .Copy(text, message) => {
+                        clip = "\u{1b}]52;c;${coded(text)}\u{7}"
+                        notify(mut s.c, message)
+                    },
+                    _ => {},
+                }
+            }
+            if stopping_scan && s.c.a.folders.is_empty() && !s.c.a.scanning {
+                s.c.a.note = "Scan stopped · 0 folders shown"
+            }
+            stale = true
+            s.refresh = true
+        }
+        if !s.c.holding_stop && done.try_recv() is .Ok(reply) {
+            receive_change(mut s.c, move reply)
+            s.refresh = true
+            stale = true
+        }
+        if !working(s.c) && held.is_some() { unlock(std.mem.replace(mut held, .None)) }
+        if !s.c.holding_stop && now >= s.c.check_trash_at {
+            s.c.check_trash_at = now + 1000000000
+            if refresh_trash(mut s.c) { stale = true; s.refresh = true }
+        }
+        if s.c.a.scanning && now >= next_scan {
+            scan_change_some(mut s.c, mut scan, false)
+            // The single-line terminal progress label has room for the path.
+            if scan.scan is .Some(active) { s.c.a.scan_at = tilde(active.at, scan.home) }
+            next_scan = h.now() + 1
+            s.refresh = true
+            stale = true
+        }
+        if s.c.until > 0 && now >= s.c.until { s.c.until = 0; s.c.notice = ""; stale = true }
+        if stale && !away {
+            if s.refresh && !s.c.a.scanning && s.missing_guards != scan.places.guards.missing {
+                s.missing_guards = scan.places.guards.missing.clone()
+            }
+            reconcile(mut s)
+            s.rows = u.grid.rows
+            s.cols = u.grid.cols
+            s.drawn = s.cols >= 60 && s.rows >= 18
+            s.hits.clear()
+
+            terminal.clear(mut u.grid)
+            terminal.hide_cursor(mut u.grid)
+            if s.drawn {
+                screen_frame(mut s, mut u.grid, mut deck, palette, now)
+            } else {
+                for p in mut deck.slots { hide_placement(mut p) }
+                let _ = say(mut u.grid, 0, 0, s.cols, "Need 60 × 18 · q Quit", bold(palette.text))
+                s.c.last_frame = 0
+            }
+            let own = if ground is .Some(said) { said.0 == palette.dark } else { asked }
+            if own && !s.mono { own_page(mut u.grid, palette) }
+            rev += 1
+            u.dirty = true
+        }
+        if !away {
+            deck.ask(u, now)
+            if !deck.flush(mut h) { break }
+            if !clip.is_empty() { if !h.write(clip) { break }; clip = "" }
+            let n = u.present(rev)
+            if !h.show(mut u, n) { break }
+        }
+        let presented = h.now()
+        if stale && !away {
+            s.c.shown_menu = s.c.menu_version
+            if s.c.sheet != 1 && (s.drawn || s.pending == 0) {
+                s.c.shown_selection = .None
+                for t in s.hits { if t.op == .Release { s.c.shown_selection = .Some(s.c.revision) } }
+            }
+            if s.drawn && s.c.remaining > 0 && s.c.last_frame == 0 { advance_clock(mut s.c, presented) }
+            stale = false
+        }
+        // Wait only until something visible might change. Retain a short poll
+        // while a file is in flight; the worker is independent of the terminal.
+        let release = if u.esc_due > 0 { 0u64 } else { s.pending }
+        // Let notices expire on the next interaction
+        // and check live Trash destinations on input, without an idle poll.
+        let due = sooner(s.wake, sooner(deck.deadline(), release))
+
+        if s.c.a.scanning { due = sooner(due, next_scan) }
+
+        if s.c.remaining > 0 && s.c.last_frame > 0 { due = sooner(due, s.c.last_frame + 1 + (s.c.remaining - 1) % 1000000000) }
+        if !s.c.holding_stop && (!s.c.immediate.is_empty() || !s.c.deleting.is_empty() || s.c.flight.is_some()) {
+            due = sooner(due, if s.c.flight.is_some() { presented + 2500000 } else { presented + 1 })
+        }
+        let got = h.read(u.wait_deadline(due), mut buf.items.slice_mut(0, 16384))
+        if got < 0 { break }
+        u.keys_from_host(h)
+        let unseen = false
+        loop {
+            let ev = u.read_event(buf.view_of()[0..got.to_u64()])
+            if ev is .None { break }
+            s.c.now = h.now()
+            if ev is .Focus { gained } {
+                away = !gained
+                stale = true
+            }
+            if screen_event(mut s, ev) { stale = true }
+            if ev is .Background { light, rgb } {
+                if rgb is .Some(colour) {
+                    ground = .Some((light, colour))
+                    let dark = dark ?? !light
+                    palette = colours(dark, if dark == light { .None } else { .Some(colour) })
+                } else {
+                    // It changed between light and dark. Ask for the new colour.
+                    ground = .Some((light, colours(!light).page))
+                    if dark.is_none() { palette = colours(!light) }
+                    if !h.write("\u{1b}]11;?\u{1b}\\") { break }
+                }
+                stale = true
+            }
+            if ev is .DeviceAttrs && !asked { asked = true; stale = stale || ground.is_none() }
+            if deck.event(u, ev) { stale = true }
+            if ev is .Resize { .. } {
+                s.pressed = .None
+                s.c.holding_stop = false
+                unseen = true
+                stale = true
+            }
+            if ev is .Paste { span } {
+                s.repeat_until = 0
+                if s.pending > 0 { stale = true }
+                s.pending = 0
+                s.text_until = h.now() + KEY_GUARD
+                unseen = true
+                if s.edit != .Off { replace_text(mut s, s.caret, s.caret, std.text.from_utf8_lossy(heard(u, span))); stale = true }
+            }
+            if press_of(ev) is .Some(k) {
+                s.c.now = h.now()
+                if !s.c.holding_stop && !s.c.history.is_empty()
+                    && (s.c.now >= s.c.check_trash_at || k.key == Key.Char('p') || k.key == Key.Char('P') || k.key == Key.Char('u')) {
+                    s.c.check_trash_at = s.c.now+1000000000
+                    if refresh_trash(mut s.c) { s.refresh = true; stale = true }
+                }
+                if k.key == Key.Ctrl('z') {
+                    s.pending = 0
+                    s.c.last_frame = 0
+                    deck.end(mut h, mut u)
+                    let _ = h.write("\u{1b}[?1003l\u{1b}[?1004l")
+                    let _ = JobSys.raise(std.os.SIGTSTP)
+                    let _ = h.write("\u{1b}[?1003h\u{1b}[?1004h"); away = false
+                    terminal.invalidate(mut u.grid)
+                    stale = true
+                    unseen = true
+                    continue
+                }
+                let paused = s.c.holding_stop
+                if input(mut s, move Press { key: k.key, held: k.held, unseen }) || paused != s.c.holding_stop { stale = true }
+                unseen = true
+                if s.cancel { break }
+            }
+        }
+        if s.cancel || s.leave { break }
+        if s.c.remaining > 0 && s.drawn && s.c.last_frame > 0 && s.c.effects.is_empty() {
+            let before = s.c.remaining
+            advance_clock(mut s.c, h.now())
+            if (before + 999999999) / 1000000000 != (s.c.remaining + 999999999) / 1000000000 { stale = true }
+            if s.c.remaining == 0 { s.refresh = true; continue }
+        }
+        if !s.c.holding_stop && s.c.effects.is_empty() && next_job(mut s.c) is .Some(job) && jobs.send(move job).is_err() { break }
+    }
+    let _ = h.write("\u{1b}[?1003l\u{1b}[?1004l")
+    FieldSys.join()
+    if s.leave && s.c.remaining == 0 { deck.end(mut h, mut u) }
+    else {
+        if deck.probe.awaits() { deck.probe.fail() }
+        for p in mut deck.slots { p.end() }
+        let _ = deck.flush(mut h)
+    }
+    let _ = h.close()
+    let explicit = s.leave && !s.cancel
+    if explicit && s.c.remaining > 0 { explicit = shell_clock(mut s.c, jobs, done) }
+    let cancelled = s.c.remaining > 0
+    let status = finish_window(mut s.c, explicit, jobs, done)
+    if s.leave {
+        let text = shell_receipt(s.c, cancelled)
+        let commands = [runtime.command.clone() for runtime in s.sims if runtime.latched && !runtime.command.is_empty()]
+        if !commands.is_empty() { text.push("# Simulator commands delete for good.\n${std.text.join(commands, "\n")}\n") }
+
+        if !text.is_empty() && (try std.sys.Stdio.write_out(text)).is_err() { return 2 }
+    }
+    status
+}
+
+/// After leaving the alternate screen retain raw-mode signal handling until
+/// the same monotonic clock runs out. An EOF or a lost output cancels the tail.
+fn shell_clock(mut c: ChangeState, jobs: std.sync.Sink<ChangeJob>, done: std.sync.Channel<Reply>) -> bool
+    needs { terminal.HostSys, std.os.Libc, std.os.ExitCleanup, JobSys } {
+    let h = terminal.Host.open_options(terminal.HostOptions { inline: 1, mouse: false, kitty: false, probes: false })
+    defer { let _ = h.close() }
+    if !h.is_tty() || h.status() != 0 { return false }
+    c.sheet = 0
+    c.a.choosing = false
+    c.holding_stop = false
+    c.last_frame = 0
+    let buf = Vec.filled<u8>(1024, 0)
+    let shown = 0u64
+    while c.remaining > 0 {
+        let left = (c.remaining + 999999999) / 1000000000
+        if left != shown {
+            let t = totals(c.history[c.history.len() - 1])
+            if !h.write("\r\u{1b}[2KDeleting ${plural(t.wait, "folder", "folders")}, ${amount(t.waiting_bytes)}, in $left s · Ctrl+C keeps them") { return false }
+            shown = left
+        }
+        if c.last_frame == 0 { advance_clock(mut c, h.now()) }
+        if done.try_recv() is .Ok(reply) { receive_change(mut c, move reply) }
+        if next_job(mut c) is .Some(job) && jobs.send(move job).is_err() { return false }
+        let deadline = c.last_frame + 1 + (c.remaining - 1) % 1000000000
+        if c.flight.is_some() { deadline = std.num.min(deadline, h.now() + 2500000) }
+        let got = h.read(deadline, mut buf.items.slice_mut(0, 1024))
+        if got < 0 { return false }
+        for k in 0..got.to_u64() {
+            if buf[k] == 3 { let _ = h.write("\r\u{1b}[2K"); return false }
+            if buf[k] == 26 {
+                c.last_frame = 0
+                let _ = JobSys.raise(std.os.SIGTSTP)
+                shown = 0
+            }
+        }
+        advance_clock(mut c, h.now())
+    }
+    h.write("\r\u{1b}[2K")
+}

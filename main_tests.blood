@@ -16,6 +16,12 @@ test "bad input is refused, not scanned" {
     assert !refusal(["a", "b"]).is_empty()
     assert !refusal(["--sim"]).is_empty()
     assert refusal(["--still"]).contains("--tui")
+    for flag in ["--light", "--dark", "--cells"] {
+        assert refusal([flag.clone()]).contains("--tui")
+        assert refusal(["--tui", flag.clone()]).is_empty()
+    }
+    assert !refusal(["--tui", "--dark", "--light"]).is_empty()
+    assert !refusal(["--tui", "--delete"]).is_empty()
     assert refusal(["--tui", "--sim", "-"]).contains("keyboard")
     assert refusal(["."]) == ""
 }

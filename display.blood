@@ -1,0 +1,96 @@
+namespace leech
+
+/// False for control, direction and invisible characters, which could forge what the
+/// screen shows or what a pasted command does, or make two names look the same.
+/// Combining accents stay: a Mac may store `é` as `e` and one.
+fn is_plain(c: u32) -> bool {
+    if c < 0x20 || (c >= 0x7f && c < 0xa0) { return false }
+    if c < 0xad { return true }
+    !(c == 0xad || c == 0x34f || c == 0x61c || c == 0x115f || c == 0x1160 || c == 0x17b4 || c == 0x17b5
+        || (c >= 0x180b && c <= 0x180f)
+        || (c >= 0x200b && c <= 0x200f)
+        || (c >= 0x2028 && c <= 0x202e)
+        || (c >= 0x2060 && c <= 0x206f)
+        || c == 0x3164
+        || (c >= 0xfe00 && c <= 0xfe0f)
+        || c == 0xfeff || c == 0xffa0
+        || (c >= 0xfff9 && c <= 0xfffb)
+        || (c >= 0x1d173 && c <= 0x1d17a)
+        || (c >= 0xe0000 && c <= 0xe0fff))
+}
+
+pub fn printable(s: str) -> str {
+    let out = ""
+    for c in s.chars() {
+        std.text.push_scalar(mut out, if is_plain(c) { c } else { 63 })
+    }
+    out
+}
+
+/// `s` with each character that isn't plain written as `\u{1b}`, and `\` as `\\`, so
+/// what is shown can't be mistaken for another name and holds no shell wildcard.
+pub fn escaped(s: str) -> str {
+    let out = ""
+    for c in s.chars() {
+        if c == 92 {
+            out.push("\\\\")
+        } else if is_plain(c) {
+            std.text.push_scalar(mut out, c)
+        } else {
+            out.push("\\u{${hex(c.to_u64())}}")
+        }
+    }
+    out
+}
+
+fn hex(n: u64) -> str {
+    let digits = "0123456789abcdef"
+    let out = ""
+    let shift: u64 = 60
+    let started = false
+    loop {
+        let d = (n >> shift) & 15
+        if d != 0 || started || shift == 0 {
+            started = true
+            std.text.push_scalar(mut out, digits.byte(d).to_u32())
+        }
+        if shift == 0 { break }
+        shift -= 4
+    }
+    out
+}
+
+fn shell_quote(s: str) -> str {
+    let escaped = s.replace("'", "'\\''")
+    "'$escaped'"
+}
+
+/// `prefix` followed by the quoted target, or empty if the target is not plain text.
+pub fn rite(prefix: str, target: str) -> str {
+    if printable(target) != target { return "" }
+    "$prefix ${shell_quote(target)}"
+}
+
+/// Drops the 28-letter hash Xcode adds to a project's name.
+priv fn project_name(folder: str) -> str {
+    let n = folder.len()
+    if n < 30 || folder.byte(n - 29) != '-' { return folder.clone() }
+    for i in n - 28..n {
+        if folder.byte(i) < 'a' || folder.byte(i) > 'z' { return folder.clone() }
+    }
+    folder[0..n - 29].clone()
+}
+
+fn parts(bytes: u64) -> (str, str) {
+    if bytes >= 1000000000 {
+        return ("${bytes / 1000000000}.${bytes % 1000000000 / 100000000}", "GB")
+    }
+    if bytes >= 1000000 { return ("${bytes / 1000000}", "MB") }
+    if bytes >= 1000 { return ("${bytes / 1000}", "kB") }
+    ("$bytes", "B")
+}
+
+pub fn measure(bytes: u64) -> str {
+    let (number, unit) = parts(bytes)
+    "$number $unit"
+}

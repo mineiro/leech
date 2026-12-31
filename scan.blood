@@ -450,8 +450,3 @@ pub fn render(report: Report, now: i64) -> str {
     if shared { out.push("safe folders need the network too if you delete the package cache they rebuild from\n") }
     out
 }
-
-/// Whether `path` is one of the caches inside `source`.
-pub fn rebuilds_from(source: str, path: str) -> bool {
-    !source.is_empty() && path.starts_with("$source/")
-}

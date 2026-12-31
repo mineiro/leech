@@ -1,0 +1,258 @@
+namespace leech
+
+fn sample() -> Desk {
+    let now = 864000000000000i64
+    let c = terminal_state()
+    for (path, kind, bytes) in [("/h/one/target", Kind.CargoTarget, 4000000u64), ("/h/web/node_modules", Kind.NodeModules, 2000000), ("/h/web/dist", Kind.DistBuild, 1000000)] {
+        let f = Finding { path: path.clone(), kind, risk: risk(kind), bytes, built: 86400000000000, source: "" }
+        c.a.folders.push(folder_of(f, "/h", "/h", now))
+    }
+    reset_rows(mut c)
+    let s = Desk { c, keys: bindings(), drawn: true }
+    reconcile(mut s)
+    s
+}
+
+test "each binding has one owner and names every alias" {
+    let table = bindings()
+    for b in table {
+        assert !shortcut(table, b.op).is_empty()
+        for key in b.keys {
+            assert !key_name(key).is_empty()
+            assert lookup_key(table, key) == b.op
+        }
+    }
+    assert lookup_key(table, .Ctrl('u')) == .PgUp
+    assert lookup_key(table, .Cmd('k')) == .Menu
+    assert lookup_key(table, .Cmd(terminal.KEY_BACKSPACE)) == .Release
+    assert lookup_key(table, .Char('d')) != .Release
+}
+
+test "all excludes risk in every view, undo and redo use the same row ids" {
+    let s = sample()
+    send_action(mut s.c, .All)
+    assert s.c.a.latched() == 2 && !s.c.a.folders[2].latched
+    send_action(mut s.c, .Undo)
+    assert s.c.a.latched() == 0
+    send_action(mut s.c, .Redo)
+    assert marked(s.c, [0, 1]) == 2
+    send_action(mut s.c, .Filter(3))
+    send_action(mut s.c, .All)
+    assert !s.c.a.folders[2].latched
+    send_action(mut s.c, .Search("safe !dist"))
+    send_action(mut s.c, .Filter(0))
+    assert s.c.rows.len() == 1 && s.c.rows[0].i == 0
+}
+
+test "release requires the displayed revision, separate read and fresh key" {
+    let s = sample()
+    send_action(mut s.c, .Offer(1))
+    s.c.now = 1000000000
+    let _ = input(mut s, move Press { key: .Char('D'), held: false, unseen: false })
+    assert s.pending == 0
+    s.c.shown_selection = .Some(s.c.revision)
+    for (held, unseen) in [(true, false), (false, true)] {
+        s.c.now += 100000000
+        let _ = input(mut s, move Press { key: .Char('D'), held, unseen })
+        assert s.pending == 0
+    }
+    s.c.now += KEY_GUARD
+    let _ = input(mut s, move Press { key: .Char('D'), held: false, unseen: false })
+    assert s.pending == s.c.now + KEY_GUARD
+    let _ = input(mut s, move Press { key: .Char('j'), held: false, unseen: true })
+    assert s.pending == 0 && s.c.effects.is_empty()
+}
+
+test "unused letters block release, a drawn tick is quick and cancellation preserves it" {
+    for key in [Key.Char('z'), .Char('p'), .Char('f'), .Char('U'), .Char('S'), .Char('k')] {
+        let s = sample()
+        let _ = input(mut s, move plain(.Char(' ')))
+        s.c.shown_selection = .Some(s.c.revision)
+        let _ = input(mut s, move plain(key))
+        s.c.now += KEY_GUARD - 1
+        let _ = input(mut s, move plain(.Char('D')))
+        assert s.pending == 0
+    }
+    for key in [Key.Char('u'), .Esc, .Char('q'), .Char('D'), .Char('z')] {
+        let s = sample()
+        let _ = input(mut s, move plain(.Char(' ')))
+        s.c.shown_selection = .Some(s.c.revision)
+        s.c.now += 1000000
+        let _ = input(mut s, move plain(.Cmd(terminal.KEY_BACKSPACE)))
+        let _ = input(mut s, move plain(.Drag { col: 1, row: 2 }))
+        assert s.pending == s.c.now + KEY_GUARD
+        s.c.now += KEY_GUARD - 1
+        let _ = input(mut s, move plain(key))
+        assert s.pending == 0 && s.c.effects.is_empty() && s.c.a.latched() == 1
+        assert s.leave == (key == Key.Char('q'))
+    }
+}
+
+test "one click cannot cross revisions or controls" {
+    let s = sample()
+    s.hit(rect(3, 3, 5, 1), .Tick, 0)
+    let _ = input(mut s, move Press { key: .Click { col: 3, row: 3 }, held: false, unseen: false })
+    send_action(mut s.c, .Sort)
+    let _ = input(mut s, move Press { key: .Lift { col: 3, row: 3 }, held: false, unseen: true })
+    assert s.c.a.latched() == 0
+    s.hit(rect(3, 3, 5, 1), .Tick, 0)
+    let _ = input(mut s, move Press { key: .Click { col: 3, row: 3 }, held: false, unseen: false })
+    let _ = input(mut s, move Press { key: .Lift { col: 8, row: 3 }, held: false, unseen: true })
+    assert s.c.a.latched() == 0
+}
+
+test "a quick Space D split over two terminal reads is still typeahead" {
+    let s = sample()
+    s.c.now = 1000000000
+    let _ = input(mut s,move plain(.Char(' ')))
+    s.c.shown_selection = .Some(s.c.revision)
+    s.c.now += 20000000
+    let _ = input(mut s,move plain(.Char('D')))
+    assert s.pending == 0 && s.c.effects.is_empty()
+    s.c.now += KEY_GUARD
+    let _ = input(mut s,move plain(.Char('D')))
+    assert s.pending == s.c.now+KEY_GUARD
+}
+
+test "a release repeat past the guard can only undo the step it started" {
+    for step in [1u64,2] {
+        let s = sample()
+        s.c.now = 1000000000
+        take_ticks(mut s.c,[0],true)
+        s.c.shown_selection = .Some(s.c.revision)
+        let _ = input(mut s,move plain(.Char('D')))
+        assert s.repeat_round == 1 && s.repeat_step == 1
+        s.c.now += KEY_GUARD
+        commit_release(mut s)
+        assert !s.c.effects.is_empty()
+        s.c.effects.clear()
+        let places = Places { root:"",derived:"",xcode:false,stores:Stores { home:"",cargo:"",gradle:"" },caches:false,guards:Guards { file:"",paths:[],missing:[] } }
+        let x = Item { folder:s.c.a.folders[0].clone(),fate:.Waiting,step,root:"/h" }
+        s.c.history.push(Batch { items:[x],step,at:std.time.Timestamp { ns:1 },places })
+        s.c.remaining = GRACE
+        s.c.now += 100000000
+        let _ = input(mut s,move Press { key:.Char('D'),held:true,unseen:false })
+        if step == 1 { assert s.c.effects.len() == 1 && s.c.effects[0] is .Undo }
+        else { assert s.c.effects.is_empty() }
+    }
+}
+
+test "a paused clock never borrows time from a sheet" {
+    let s = sample()
+    s.c.remaining = GRACE
+    advance_clock(mut s.c, 1)
+    advance_clock(mut s.c, 1000000001)
+    assert s.c.remaining == 7000000000
+    send_action(mut s.c, .Help)
+    advance_clock(mut s.c, 99999999999)
+    send_action(mut s.c, .Escape)
+    advance_clock(mut s.c, 100000000000)
+    assert s.c.remaining == 7000000000
+}
+
+test "commands and keyboard share the destructive hint" {
+    let s = sample()
+    send_action(mut s.c, .Offer(1))
+    send_action(mut s.c, .Commands)
+    assert !(s.c.choices[0].action is .Release(_))
+    send_action(mut s.c, .Query("delete 1"))
+    assert s.c.choices[0].action is .Release(_)
+    assert s.c.choices[0].hint == s.key(.Release)
+    send_action(mut s.c, .Query("one/target"))
+    assert s.c.choices[0].action is .Jump(_)
+}
+
+test "terminal actions precede release unless the full verb matches" {
+    let s = sample()
+    take_ticks(mut s.c, [0, 1], true)
+    s.c.shown_selection = .Some(s.c.revision)
+    begin_edit(mut s, .Commands, "")
+    for q in ["", "d", "de", "DEL", "dele", "delet", "t", "tr", "tra", "tras", "lete 1", "1, trash", "1, tr"] {
+        replace_text(mut s, 0, s.input.len(), q)
+        let n = s.c.choices.len()
+        assert n > 1 && s.c.command_row == 0
+        assert !(s.c.choices[0].action is .Release(_))
+        assert s.c.choices[n - 1].action is .Release(_)
+        assert s.c.choices[n - 1].hint == "D"
+        if q.is_empty() {
+            assert s.c.choices[n - 2].action is .Extra(_)
+        }
+    }
+    for q in ["delete", "  DeLeTe 1  ", "Trash", "trash 1"] {
+        replace_text(mut s, 0, s.input.len(), q)
+        assert s.c.choices[0].action is .Release(_)
+    }
+    s.c.shown_menu = s.c.menu_version
+    reset_rows(mut s.c)
+    run_choice(mut s, 0, true)
+    assert s.pending == 0 && s.c.effects.is_empty()
+}
+
+test "refused rows keep the reason and stay out of every group until rescan" {
+    for why in ["it changed since the scan", "it is protected", "git may track files in it", "Part of it can't be deleted"] {
+        let s = sample()
+        s.c.a.folders[0].refusal = why.clone()
+        reset_rows(mut s.c)
+        reconcile(mut s)
+        assert s.refused == 1 && s.c.counts[1] == 0 && s.c.sizes[1] == 0
+        assert brief(s.c.a.folders[0]) == why
+        tick_at(mut s, 0)
+        assert s.c.a.latched() == 0 && s.c.notice == RESCAN_FIRST
+        s.range = 1
+        tick_at(mut s, 3)
+        assert !s.c.a.folders[0].latched && s.c.a.latched() == 1
+        send_action(mut s.c, .All)
+        send_action(mut s.c, .Offer(1))
+        assert s.c.a.latched() == 0
+        for act in commands(s.c) { assert !(act.action is .Add(1)) }
+    }
+}
+
+test "age and size compare known values strictly and ignore unfinished terms" {
+    let s = sample()
+    let f = s.c.a.folders[0].clone()
+    f.days = 91
+    f.finding.bytes = 1500000000
+    for q in ["safe !dist >30d >3mo <1y >1gb <2GB", ">3", "<", ">3m", ">1.49gb", "!<1gb"] {
+        assert matches_words(f, search_words(q))
+    }
+    for q in ["<2w", "<500mb", "<91d", ">91d", ">1.5gb", "<1500mb", ">999999999999999999999y", ">3x"] {
+        assert !matches_words(f, search_words(q))
+    }
+    f.finding.built = 0
+    assert !matches_words(f, search_words("<1y"))
+    f.finding.bytes = 0
+    assert !matches_words(f, search_words("<2gb"))
+    f.finding.bytes = 4300000
+    f.finding.blind = true
+    assert !matches_words(f, search_words("!>500mb"))
+}
+
+test "review folders require an individual tick across projects, ranges and All" {
+    let s = sample()
+    tick_at(mut s, 1)
+    assert s.c.a.folders[1].latched && !s.c.a.folders[2].latched
+    send_action(mut s.c, .Undo)
+    s.range = 1
+    tick_at(mut s, 3)
+    assert s.c.a.latched() == 2 && !s.c.a.folders[2].latched
+    send_action(mut s.c, .All)
+    assert s.c.a.latched() == 0
+    s.range = 4
+    tick_at(mut s, 3)
+    assert s.c.a.latched() == 0 && s.c.notice == ONE_AT_A_TIME
+    tick_at(mut s, 3)
+    assert s.c.a.folders[2].latched
+    send_action(mut s.c, .All)
+    send_action(mut s.c, .Commands)
+    assert !(s.c.choices[0].action is .Release(_))
+}
+
+test "editing a multibyte search preserves both sides of its cursor" {
+    let s = sample()
+    begin_edit(mut s, .Search, "é工z")
+    let _ = edit_key(mut s, .Left)
+    let _ = edit_key(mut s, .Back)
+    let _ = edit_key(mut s, .Char('x'))
+    assert s.input == "éxz" && s.caret == 3
+}

@@ -1,0 +1,189 @@
+namespace leech
+
+@derive(Copy, Eq, Show)
+enum Key {
+    Char(u32), Ctrl(u32), Up, Down, Left, Right, GrowUp, GrowDown, PageUp, PageDown, Home, End, Enter, Esc, Back, Delete, Tab, BackTab,
+    Click { col: u64, row: u64 }, Lift { col: u64, row: u64 }, Wheel { col: u64, row: u64, down: bool }, Drag { col: u64, row: u64 }, Cmd(u32), Other,
+}
+
+/// One key. `held` is a repeat of a key kept down. `unseen` means no frame was drawn since the
+/// key before it, so the person can't have seen what that one did.
+@derive(Copy)
+struct Press { key: Key, held: bool, unseen: bool }
+
+fn press_of(ev: terminal.Event) -> Option<Press> {
+    if ev is .Mouse { kind, button, col, row, .. } {
+        if kind == terminal.MOUSE_PRESS && button == 0 { return .Some(plain(Key.Click { col: col.to_u64(), row: row.to_u64() })) }
+        if kind == terminal.MOUSE_RELEASE && button == 0 { return .Some(plain(Key.Lift { col: col.to_u64(), row: row.to_u64() })) }
+        if kind == terminal.MOUSE_DRAG && button == 0 { return .Some(plain(Key.Drag { col: col.to_u64(), row: row.to_u64() })) }
+        if kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN { return .Some(plain(Key.Wheel { col: col.to_u64(), row: row.to_u64(), down: kind == terminal.MOUSE_SCROLL_DOWN })) }
+        return .None
+    }
+    if ev is .Key { code, mods, kind, .. } {
+        if kind == terminal.KEY_RELEASE { return .None }
+        let shift = (mods & terminal.MOD_SHIFT) != 0
+        let k: Key = if (mods & terminal.MOD_SUPER) != 0 { Key.Cmd(code) } else if (mods & terminal.MOD_ALT) != 0 { Key.Other } else if (mods & terminal.MOD_CTRL) != 0 {
+            Key.Ctrl(code)
+        } else if code == terminal.KEY_UP {
+            if shift { Key.GrowUp } else { Key.Up }
+        } else if code == terminal.KEY_DOWN {
+            if shift { Key.GrowDown } else { Key.Down }
+        } else if code == terminal.KEY_LEFT {
+            Key.Left
+        } else if code == terminal.KEY_RIGHT {
+            Key.Right
+        } else if code == terminal.KEY_PAGE_UP {
+            Key.PageUp
+        } else if code == terminal.KEY_PAGE_DOWN {
+            Key.PageDown
+        } else if code == terminal.KEY_HOME {
+            Key.Home
+        } else if code == terminal.KEY_END {
+            Key.End
+        } else if code == terminal.KEY_ENTER {
+            Key.Enter
+        } else if code == terminal.KEY_ESCAPE {
+            Key.Esc
+        } else if code == terminal.KEY_BACKSPACE {
+            Key.Back
+        } else if code == terminal.KEY_DELETE {
+            Key.Delete
+        } else if code == terminal.KEY_TAB {
+            if shift { Key.BackTab } else { Key.Tab }
+        } else if code >= 32 && code < 0xe000 {
+            Key.Char(if shift && code >= 'a' && code <= 'z' { code - 32 } else { code })
+        } else {
+            Key.Other
+        }
+        return .Some(Press { key: k, held: kind == terminal.KEY_REPEAT, unseen: false })
+    }
+    .None
+}
+
+fn plain(k: Key) -> Press { Press { key: k, held: false, unseen: false } }
+
+fn dispatch(mut s: Desk, op: Op, arg: u64, safe: bool) {
+    if s.c.sheet == 0 && s.edit == .Off && op != .Release && field_action(mut s, op, arg) { return }
+    operate(mut s, op, arg, safe)
+}
+
+/// A binding alone isn't evidence of intent: e.g. x on an unticked row,
+/// or k at the top. Compare only scalar state, even on a very large scan.
+@derive(Eq)
+struct KeyState {
+    revision: u64, pane: u64, cursor: u64, line: u64, hist: u64,
+    opened: bool, left: u64, range: u64, picked: u64, sheet: u64, edit: Editor,
+    help: u64, choice: u64, filter: u64, sort: u64, pending: u64,
+}
+
+fn key_state(s: Desk) -> KeyState {
+    KeyState { revision: s.c.revision, pane: s.c.pane, cursor: s.c.cursor, line: s.line,
+        hist: s.hist, opened: s.opened, left: s.left, range: s.range,
+        picked: s.c.a.picked, sheet: s.c.sheet, edit: s.edit, help: s.help, choice: s.choice,
+        filter: s.c.a.filter, sort: s.c.a.sort, pending: s.pending }
+}
+
+fn input(mut s: Desk, move p: Press) -> bool {
+    let key = p.key
+    if key is .Drag { .. } || key is .Wheel { .. } || key is .Lift { .. } || key is .Click { .. } {
+        if key is .Click { .. } { s.repeat_until = 0 }
+        return handle_press(mut s, move p)
+    }
+    // The first auto-repeat can arrive *after* the 300 ms guard. Undo only
+    // the step started by that press; never rewind an earlier round.
+    let release = lookup_key(s.keys,key) == .Release && s.edit == .Off && s.c.sheet == 0
+    let repeated = release && s.c.now < s.repeat_until
+    s.repeat_until = 0
+    if repeated && s.repeat_round > 0 && s.repeat_round == s.c.history.len()
+        && s.c.history[s.repeat_round-1].step == s.repeat_step
+        && undo_step(s.c.history[s.repeat_round-1],s.c.remaining > 0) == s.repeat_step {
+        send_action(mut s.c,.Undo)
+        s.text_until = s.c.now+KEY_GUARD
+        return true
+    }
+    let cancelled = s.pending != 0
+    s.pending = 0
+    if cancelled {
+        if key == Key.Char('u') || key == Key.Esc { return true }
+        if lookup_key(s.keys, key) == .Release { s.text_until = s.c.now + KEY_GUARD; return true }
+    }
+    let before = key_state(s)
+    // Typeahead may span reads, even if a fast frame slipped between them.
+    if release && key == Key.Char('D') && s.last_input > 0 && s.c.now < s.last_input+45000000 {
+        s.text_until = s.c.now+KEY_GUARD
+    }
+    s.last_input = s.c.now
+    let changed = handle_press(mut s, move p)
+    if release && s.pending != 0 {
+        s.repeat_until = s.c.now+1200000000
+        s.repeat_round = s.c.history.len()+(if s.c.remaining > 0 { 0u64 } else { 1u64 })
+        s.repeat_step = if s.c.remaining > 0 { s.c.history[s.repeat_round-1].step+1 } else { 1 }
+    }
+    if before.edit == .Off && key is .Char(ch) && ch != ' ' && before == key_state(s) {
+        // Some effects (Stop, Put back, Undo) are queued even when there is
+        // nothing to do. Only count one with a real target as a command.
+        let op = lookup_key(s.keys, key)
+        let effect = match op {
+            .Again => !s.c.effects.is_empty(),
+            .Copy => !s.c.effects.is_empty() && s.sum.0 > 0,
+            .Stop => s.c.remaining > 0 || can_stop(s.c) || s.c.a.scanning,
+            .Undo => working(s.c),
+            .Finder | .Protect => s.c.a.picked > 0 && !s.c.effects.is_empty(),
+            .Put | .PutAll => restore_target(s.c),
+            _ => false,
+        }
+        if !effect { s.text_until = s.c.now + KEY_GUARD }
+    }
+    changed || cancelled
+}
+
+fn restore_target(c: ChangeState) -> bool {
+    for action in c.effects {
+        if action is .Put(j, which) && j < c.history.len() {
+            let b = c.history[j]
+            if which is .Some(k) { return k < b.items.len() && b.items[k].fate == .Trash }
+            return totals(b).trash > 0
+        }
+    }
+    false
+}
+
+fn handle_press(mut s: Desk, move p: Press) -> bool {
+    let key = p.key
+    if key == Key.Ctrl('c') { s.cancel = true; return false }
+    if !s.drawn { if key == Key.Char('q') { s.leave = true }; return false }
+    if key is .Click { col, row } {
+        let cancelled = s.pending != 0
+        s.pending = 0
+        s.pressed = target(s, col, row)
+        if cancelled && s.pressed is .Some(t) && t.op == .Undo { s.pressed = .None; return true }
+        if s.pressed is .Some(t) && (t.op == .Undo || t.op == .Stop) { s.c.holding_stop = true; s.c.last_frame = 0; return true }
+        return cancelled
+    }
+    if key is .Lift { col, row } {
+        let down = s.pressed
+        s.pressed = .None
+        let resume = s.c.holding_stop
+        s.c.holding_stop = false
+        let .Some(t) = target(s, col, row) else { return resume }
+        if down != .Some(t) || t.revision != s.c.revision || t.menu != s.c.menu_version { return resume }
+        dispatch(mut s, t.op, t.arg, true)
+        if t.op == .Release || t.op == .Run { commit_release(mut s) }
+        return true
+    }
+    s.pressed = .None
+    s.c.holding_stop = false
+    if s.edit == .Off && s.c.sheet == 0 && field_key(mut s, move p) { return true }
+    if key is .Wheel { col, row, down } {
+        for _ in 0..3 { dispatch(mut s, if down { Op.Next } else { Op.Prev }, HERE, false) }
+        return true
+    }
+    let safe = !p.unseen && !p.held && s.c.now >= s.text_until
+    if s.edit != .Off && edit_key(mut s, key) { return true }
+    let op = lookup_key(s.keys, key)
+    if op == .None { return false }
+    if p.held && !motion_of(op) { return false }
+    if p.unseen && (op == .Open || op == .Protect || op == .Put || op == .PutAll || op == .Tick || op == .Project) { return false }
+    dispatch(mut s, op, HERE, safe)
+    true
+}

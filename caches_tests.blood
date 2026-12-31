@@ -1,5 +1,29 @@
 namespace leech
 
+test "cache dependencies have whole path components and may be nested" {
+    assert rebuilds_from("/h/.cargo", "/h/.cargo/registry")
+    assert rebuilds_from("/h/.cargo", "/h/.cargo/git/db")
+    assert !rebuilds_from("/h/.cargo", "/h/.cargo-old/git")
+    assert !rebuilds_from("/h/.cargo", "/h/.cargo")
+    assert !rebuilds_from("", "/h/.cargo/registry")
+}
+
+test "the command plans both orders before deleting either folder" {
+    let build = Finding { path: "/w/target", bytes: 21, built: DAY, kind: .CargoTarget, risk: .Safe, source: "/h/.cargo" }
+    let cache = Finding { path: "/h/.cargo/git/db", bytes: 13, built: DAY, kind: .PackageCache, risk: .Review, source: "" }
+    for first in [false, true] {
+        let items = if first { doom([cache.clone(), build.clone()], 3*DAY, false) } else { doom([build.clone(), cache.clone()], 3*DAY, false) }
+        assert split_bytes(items, false) == (13, 21)
+        for d in items {
+            if d.f.kind == Kind.PackageCache { assert d.level == .Cache }
+            else { assert d.level == .Download && d.f.risk == .Safe }
+        }
+    }
+    assert doom([build.clone()], 3*DAY, false)[0].level == .Rebuild
+    assert doom([cache.clone(), build.clone()], 3*DAY, true)[1].level == .Rebuild
+    assert doom([build.clone(), Finding { kind: .CargoTarget, ..cache.clone() }], 3*DAY, false)[0].level == .Rebuild
+}
+
 fn at_home(root: str, caches: bool) -> Places {
     let stores = Stores { home: "/h", cargo: "/h/.cargo", gradle: "/h/.gradle" }
     Places { root: root.clone(), derived: "", xcode: false, stores, caches, guards: unguarded() }

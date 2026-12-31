@@ -1,0 +1,93 @@
+namespace leech
+
+// On a dense page the cost of opening and acknowledging dozens of small
+// shared images dominates the drawing. Pack the stationary treemap in one
+// placement. Keep the large "smaller" block separate, and use individual
+// placements for motion, where each level needs its own narrow update.
+fn dense_page(s: Desk,deck: Deck,figures: [Figure]) -> u64 {
+    if !s.field.pixels || !deck.probe.edits || !deck.probe.shared || s.field.moving
+        || s.field.page_kind != 0 || s.field.view != 0 || s.c.a.picked > 0
+        || s.c.a.scanning || working(s.c) || s.field.tiles.len() < 24 { return 0 }
+    let n = s.field.tiles.len()
+    if s.field.tiles[n-1].role == .Rest { n -= 1 }
+    for k in 0..n { if figures[k].radius >= 0.0 || figures[k].cut > 0 { return 0 } }
+    n
+}
+fn bounds_of(a: Figure) -> Rect { rect(a.x,a.y,a.w,a.h) }
+fn cover_rect(a: Rect,b: Rect) -> Rect {
+    if a.w == 0 { return b }
+    let x = std.num.min(a.x,b.x)
+    let y = std.num.min(a.y,b.y)
+    rect(x,y,std.num.max(a.end(),b.end())-x,std.num.max(a.y+a.h,b.y+b.h)-y)
+}
+// Each new shared object is zero-filled, including the transparent gutters.
+// Write directly into it instead of allocating and then copying a second
+// multi-megabyte canvas on every page turn. A refused map uses Picture.push.
+fn page_pixels(mut pic: Picture,figures: [Figure],r: Rect,p: Paint) -> Pixels needs { JobSys } {
+    let size = 4*r.w*r.h
+    let mapped: Option<u64> = if pic.shared { pic.map_image(size) } else { .None }
+    let data = Vec.filled<u8>(if mapped.is_some() { 0 } else { size },0)
+    let line = std.bytes.Bytes.new()
+    for a in figures {
+        let x0 = std.num.max(a.x,r.x)
+        let y0 = std.num.max(a.y,r.y)
+        let x1 = std.num.min(a.x+a.w,r.end())
+        let y1 = std.num.min(a.y+a.h,r.y+r.h)
+        if x0 >= x1 || y0 >= y1 { continue }
+        let border = if a.selected { a.weight } else if a.new.rim != a.new.fill { a.edge } else { 0u64 }
+        for y in y0..y1 {
+            if y == y0 || y == a.y+border || y+border == a.y+a.h {
+                line.clear()
+                for x in x0..x1 { line.push_u32_be((paint_at(a,p,x-a.x,y-a.y)<<8)|255) }
+            }
+            let offset = 4*((y-r.y)*r.w+(x0-r.x))
+            if mapped is .Some(at) {
+                assert offset+line.len() <= size
+                let _ = JobSys.memcpy(at+offset,line.view_of())
+            } else { data.copy_from_slice(offset,line.view_of(),0,line.len()) }
+        }
+    }
+    if mapped is .Some(at) {
+        let _ = JobSys.munmap(at,size)
+        return .Mapped
+    }
+    .Buffer(move data)
+}
+fn paint_page(mut pic: Picture,figures: [Figure],p: Paint,now: u64) needs { JobSys } {
+    let full = rect(0,0,0,0)
+    let dirty = full
+    let pose: Vec<f32> = [p.text.to_f32()]
+    let replace = pic.front == 0 || pic.pose.len() != 1+8*figures.len() || pic.pose[0] != pose[0]
+    for a in figures {
+        let at = pose.len()
+        let box = bounds_of(a)
+        full = cover_rect(full,box)
+        pose.push(a.x.to_f32())
+        pose.push(a.y.to_f32())
+        pose.push(a.w.to_f32())
+        pose.push(a.h.to_f32())
+        pose.push(a.new.fill.to_f32())
+        pose.push(a.new.rim.to_f32())
+        pose.push(a.edge.to_f32())
+        pose.push(if a.selected { a.weight.to_f32() } else { 0.0 })
+        if replace { continue }
+        for i in at..at+8 {
+            if pic.pose[i] != pose[i] {
+                if i < at+4 { replace = true } else { dirty = cover_rect(dirty,box) }
+                break
+            }
+        }
+    }
+    if !replace && dirty.w == 0 { return }
+    if !pic.free() { pic.late = true; return }
+    let data = page_pixels(mut pic,figures,if replace { full } else { dirty },p)
+    if replace {
+        let a = Figure { x:full.x,y:full.y,w:full.w,h:full.h,..figures[0] }
+        send_image(mut pic,a,data,-1,now)
+    } else {
+        let head = "a=f,i=${pic.front},r=1,X=1,x=${dirty.x-full.x},y=${dirty.y-full.y},s=${dirty.w},v=${dirty.h}"
+        payload(mut pic,head,data)
+        pic.expect(pic.front,1,now)
+    }
+    pic.pose = move pose
+}

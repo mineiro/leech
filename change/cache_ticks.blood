@@ -1,0 +1,87 @@
+namespace leech
+
+/// A pending cache has left the list. Keep counting it until we know it
+/// stayed in place or was restored, even across rescans and changes of root.
+fn unavailable_caches(c: ChangeState) -> Vec<str> {
+    let paths = [f.finding.path.clone() for f in c.a.folders if f.latched && f.finding.kind == Kind.PackageCache]
+    for b in c.history {
+        for x in b.items {
+            if x.folder.finding.kind != Kind.PackageCache { continue }
+            match x.fate {
+                .Kept | .Failed | .Cancelled | .Back => {},
+                _ => paths.push(x.folder.finding.path.clone()),
+            }
+        }
+    }
+    paths
+}
+
+/// Called only at list or cache edits, never on navigation or a frame.
+fn weigh_builds(mut c: ChangeState) {
+    let caches = unavailable_caches(c)
+    for f in mut c.a.folders {
+        if f.finding.source.is_empty() { continue }
+        // An interrupted rescan or a restore can return a finding from
+        // yesterday. Its age is the one the user saw, not today's age.
+        f.level = planned_level(f.finding, level_at_age(f.finding, f.days == 0), caches)
+    }
+}
+
+fn clear_cache_notice(mut c: ChangeState) {
+    if !c.cache_notice { return }
+    c.cache_notice = false
+    c.notice = ""
+    c.until = 0
+}
+
+/// A previous release may still have builds queued for permanent deletion.
+/// Withdraw those jobs and show the ticks again for a fresh release. Never
+/// move anything on a tick, or recall a job already handed to the worker.
+fn recall_builds(mut c: ChangeState, paths: [str]) -> bool {
+    let recalled = false
+    for j in 0..c.history.len() {
+        let changed = false
+        for i in 0..c.history[j].items.len() {
+            let k = Slot { j, i }
+            let x = c.history[j].items[i]
+            if x.fate != .Waiting || c.flight == .Some(k) || !loses_downloads(x.folder.finding, paths) { continue }
+            let here = x.root == c.a.root_shown
+            give_back(mut c, k, if here { Fate.Cancelled } else { Fate.Kept }, here)
+            changed = true
+        }
+        if !changed { continue }
+        recalled = true
+        if totals(c.history[j]).wait == 0 {
+            c.deleting.retain { n => n != j }
+            if j + 1 == c.history.len() { c.remaining = 0; c.last_frame = 0 }
+        }
+        discard_cancelled(mut c, j)
+    }
+    recalled
+}
+
+fn cache_ticks(mut c: ChangeState, ids: [u64]) {
+    let changed = false
+    let added: Vec<str> = []
+    for i in ids {
+        let cache = c.a.folders[i]
+        if cache.finding.kind != Kind.PackageCache { continue }
+        changed = true
+        if cache.latched { added.push(cache.finding.path.clone()) }
+    }
+    if !changed { return }
+    clear_cache_notice(mut c)
+    let recalled = !added.is_empty() && working(c) && recall_builds(mut c, added)
+    weigh_builds(mut c)
+    // The edit already invalidated the release button. If the visible set
+    // can change, discard positional input too. Keep the tick indices stable.
+    if recalled || c.a.filter != 0 || !c.a.search.is_empty() { reset_rows(mut c) }
+    else { branches(mut c) }
+    if added.is_empty() { return }
+    let n = 0u64
+    for f in c.a.folders { if loses_downloads(f.finding, added) { n += 1 } }
+    if n == 0 { return }
+    notify(mut c, if n == 1 { "1 folder rebuilds from this. It goes to the Trash." }
+        else { "$n folders rebuild from this. They go to the Trash." })
+    c.cache_notice = true
+}

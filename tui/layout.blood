@@ -1,0 +1,285 @@
+namespace leech
+
+// Coordinates use columns and half rows, so that both axes have nearly
+// the same physical pitch. Only round shared edges, never individual sizes.
+@derive(Copy)
+struct Box2 { x: f32 = 0.0, y: f32 = 0.0, w: f32 = 0.0, h: f32 = 0.0 }
+fn box2(x: f32, y: f32, w: f32, h: f32) -> Box2 { Box2 { x, y, w, h } }
+fn Box2.right(b: Box2) -> f32 { b.x + b.w }
+fn Box2.base(b: Box2) -> f32 { b.y + b.h }
+fn Box2.near(b: Box2, a: Box2) -> f32 {
+    std.f32.max(std.f32.max(std.f32.abs(b.x-a.x), std.f32.abs(b.y-a.y)), std.f32.max(std.f32.abs(b.w-a.w), std.f32.abs(b.h-a.h)))
+}
+fn Box2.toward(b: Box2, a: Box2, e: f32) -> Box2 {
+    box2(b.x+(a.x-b.x)*e, b.y+(a.y-b.y)*e, b.w+(a.w-b.w)*e, b.h+(a.h-b.h)*e)
+}
+fn pos(v: f32) -> u64 { std.f32.max(0.0, v+0.5).to_u64() }
+fn Box2.cells(b: Box2) -> Rect {
+    let y = pos(b.y)/2
+    rect(pos(b.x), y, std.num.max(1u64, pos(b.right())-pos(b.x)), std.num.max(1u64, (pos(b.base())+1)/2-y))
+}
+fn area_of(s: Desk) -> Rect {
+    let y = if s.rows >= 24 { 7u64 } else { 5u64 }
+    rect(2, y, s.cols-4, s.rows-y-2)
+}
+fn plane(r: Rect) -> Box2 { box2(r.x.to_f32(), (2*r.y).to_f32(), r.w.to_f32(), (2*r.h).to_f32()) }
+
+// Squarify in linear time. Only the largest and smallest area in the
+// tentative strip can produce the worst aspect ratio.
+fn squarify(weights: [f32], space: Box2) -> Vec<Box2> {
+    let out: Vec<Box2> = []
+    let sum = 0.0f64
+    for w in weights { sum += w.to_f64() }
+    let r = space
+    while out.len() < weights.len() {
+        let first = out.len()
+        let edge = std.f32.max(0.0001, std.f32.min(r.w, r.h))
+        let scale = std.f32.max(0.000001, r.w*r.h/std.f32.max(sum.to_f32(), 0.000001))
+        let small = std.f32.MAX
+        let large = 0.0f32
+        let best = std.f32.MAX
+        let n = first
+        let strip = 0.0f32
+        while n < weights.len() {
+            let a = weights[n]*scale
+            small = std.f32.min(small,a)
+            large = std.f32.max(large,a)
+            let side = (strip+a)/edge
+            let aspect = std.f32.max(side*side/small, large/(side*side))
+            if n > first && aspect > best { break }
+            best = aspect
+            strip += a
+            n += 1
+        }
+        let side = if n == weights.len() { std.f32.max(r.w,r.h) } else { strip/edge }
+        let across = r.w >= r.h
+        let along = 0.0f32
+        for k in first..n {
+            let d = edge*weights[k]*scale/strip
+            out.push(if across { box2(r.x,r.y+along,side,d) } else { box2(r.x+along,r.y,d,side) })
+            along += d
+            sum -= weights[k].to_f64()
+        }
+        if across { r.x += side; r.w -= side } else { r.y += side; r.h -= side }
+    }
+    out
+}
+
+const SMALLER: u64 = 0xfffffffffffffffe
+@derive(Copy, Eq)
+enum Role { Folder, Rest, Departed, Round, Record, Alone, Child }
+struct Tile {
+    role: Role = .Folder, k: u64, path: str, group: str = "", label: str, bytes: u64,
+    days: u64 = 0, kind: u64 = 1, permanent: bool = false, on: bool = false, blocked: bool = false,
+    goal: Box2 = Box2 {}, at: Box2 = Box2 {}, turn: u64 = 0, level: f32 = 1.0,
+    from: Box2 = Box2 {}, start: u64 = 0, origin: Pt = Pt {}, waiting: bool = false,
+    selected: bool = false, bar: bool = false, primary: bool = true,
+}
+fn folder_tile(f: Folder, row: u64) -> Tile {
+    Tile { k: row, path: f.finding.path.clone(), group: f.head.clone(),
+        label: escaped(f.project), bytes: f.finding.bytes, days: f.days,
+        // A cache needs a look, even though taking it deletes for good.
+        kind: category(f), permanent: frees_now(f),
+        on: f.latched, blocked: !f.refusal.is_empty() }
+}
+struct Plot { ids: Vec<u64> = [], weight: f32 = 0.0 }
+fn mass(n: u64) -> f32 { std.f32.max(0.001, n.to_f32()/1000000.0) }
+fn treemap(mut blocks: Vec<Tile>, space: Box2) {
+    let total = 0.0f32
+    for b in blocks { if b.role != .Rest { total += mass(b.bytes) } }
+    let least = total*0.011
+    let groups: Vec<Plot> = []
+    let by_name: Map<str,u64> = Map.new()
+    let area: Vec<f32> = []
+    let scaled = 0.0f32
+    for k in 0..blocks.len() {
+        let b = blocks[k]
+        let j = if b.group.is_empty() { groups.len() } else { by_name.get(b.group) ?? groups.len() }
+        if j == groups.len() {
+            if !b.group.is_empty() { by_name.insert(b.group.clone(),j) }
+            groups.push(Plot {})
+        } else {
+            blocks[k].primary = false
+            blocks[k].label = escaped(last_part(blocks[k].path))
+        }
+        // The aggregate is a way into the next page. Never let it crowd
+        // the individual folders out of the field on a very large scan.
+        let a = if blocks[k].role == .Rest && scaled > 0.0 { std.f32.clamp(mass(blocks[k].bytes),scaled*0.05,scaled) }
+            else { std.f32.max(mass(blocks[k].bytes),least) }
+        scaled += a
+        area.push(a)
+        groups[j].weight += a
+        groups[j].ids.push(k)
+    }
+    groups.sort_by { a,b => if a.weight > b.weight { .Less } else if a.weight < b.weight { .Greater } else { .Equal } }
+    let r = space
+    r.w += 1.0
+    let outer = squarify([g.weight for g in groups], r)
+    for j in 0..groups.len() {
+        let ids = groups[j].ids
+        let inner = squarify([area[k] for k in ids], outer[j])
+        for i in 0..ids.len() {
+            let a = inner[i]
+            let x = std.f32.round(a.x)
+            let y = std.f32.round(a.y*0.5)*2.0
+            blocks[ids[i]].goal = box2(x,y,std.f32.max(1.0,std.f32.round(a.right())-x-1.0),
+                std.f32.max(1.0,std.f32.round(a.base()*0.5)*2.0-y-1.0))
+        }
+    }
+}
+
+@derive(Copy,Eq)
+struct Order { row: u64, bytes: u64, age: u64, ghost: bool = false, batch: u64 = HERE }
+
+fn timed_batch(c: ChangeState,j: u64) -> bool {
+    c.remaining > 0 && !c.history.is_empty() && j == c.history.len()-1
+}
+fn collect(mut s: Desk) {
+    // Core's tree groups the scan by project. Recover the discovery order
+    // from finding indices while retaining the filter and real row numbers.
+    if s.c.a.scanning {
+        let rows = Vec.filled<u64>(s.c.a.folders.len(),HERE)
+        for k in 0..s.c.rows.len() {
+            let r = s.c.rows[k]
+            if !r.head { rows[r.i] = k }
+        }
+        s.field.order = [Order { row:rows[i],bytes:s.c.a.folders[i].finding.bytes,age:s.c.a.folders[i].days }
+            for i in 0..rows.len() if rows[i] != HERE]
+        s.field.ordering = HERE
+        return
+    }
+    let order = Vec.with_capacity<Order>(s.visible)
+    for k in 0..s.c.rows.len() {
+        let r = s.c.rows[k]
+        if r.head { continue }
+        let f = s.c.a.folders[r.i]
+        order.push(Order { row: k, bytes: f.finding.bytes, age: f.days })
+    }
+    // The worker may be finishing an older round. Retain its slots until
+    // the replies arrive. No departed slot can be an action target.
+    if working(s.c) {
+        let words = search_words(s.c.a.search)
+        for j in 0..s.c.history.len() {
+            let active = timed_batch(s.c,j)
+            for k in 0..s.c.history[j].items.len() {
+                let x = s.c.history[j].items[k]
+                if x.fate != .Waiting && x.fate != .Moving && !(x.fate == .Trash && active) { continue }
+                if x.root != s.c.a.root_shown || (s.c.a.filter != 0 && category(x.folder) != s.c.a.filter) || !matches_words(x.folder,words) { continue }
+                order.push(Order { row:k,bytes:x.folder.finding.bytes,age:x.folder.days,ghost:true,batch:j })
+            }
+        }
+    }
+    // A tick changes the revision, but not the keys of the size/age sort.
+    // Compare the exact sort inputs, including ties and ghost slots. Folder
+    // identity, labels and actions are always read from the current rows.
+    let kind = s.c.a.sort+2*s.field.view
+    if s.field.view != 2 {
+        if kind == s.field.ordering && order == s.field.source { return }
+        s.field.source = order.clone()
+        s.field.ordering = kind
+    } else { s.field.ordering = HERE }
+    if s.c.a.sort == 1 { order.sort_by { a,b => b.age.cmp(a.age) } }
+    else { order.sort_by { a,b => b.bytes.cmp(a.bytes) } }
+    if s.field.view == 1 && s.c.a.sort != 1 { order.sort_by { a,b => b.age.cmp(a.age) } }
+    s.field.order = move order
+}
+
+// No targets while scanning. Show a page of completed findings in arrival
+// order. A new page fills progressively; a growing tail can't hide the work.
+fn arrivals(s: Desk,r: Rect) -> Vec<Tile> {
+    let cap = std.num.clamp(r.w*r.h/135,4u64,24u64)
+    let n = s.field.order.len()
+    let start = if n == 0 { 0u64 } else { (n-1)/cap*cap }
+    let blocks = [tile_from(s.c,s.field.order[k]) for k in start..n]
+    treemap(mut blocks,plane(r))
+    blocks
+}
+
+fn tile_from(c: ChangeState, item: Order) -> Tile {
+    if item.ghost {
+        let x = c.history[item.batch].items[item.row]
+        let t = folder_tile(x.folder,item.row)
+        t.on = true
+        t.role = .Departed
+        t.waiting = x.fate == .Waiting && timed_batch(c,item.batch)
+        if x.fate == .Waiting && !t.waiting { t.level = 0.0 }
+        t
+    } else { folder_tile(c.a.folders[c.rows[item.row].i],item.row) }
+}
+
+fn size_map(mut s: Desk, r: Rect) -> Vec<Tile> {
+    let cap = if s.field.view == 1 { r.w/2 } else { std.num.max(6u64, r.w*r.h/90) }
+    let n = s.field.order.len()
+    if s.field.deep >= n { s.field.deep = 0 }
+    if s.c.cursor > 0 && !s.field.more {
+        for k in 0..n {
+            let a = s.field.order[k]
+            if !a.ghost && a.row+1 == s.c.cursor {
+                if k < s.field.deep || (k >= s.field.deep+cap-1 && n > s.field.deep+cap) {
+                    s.field.deep = k/(cap-1)*(cap-1)
+                }
+                break
+            }
+        }
+    }
+    let start = s.field.deep
+    let stop = if n > start+cap { start+cap-1 } else { n }
+    let blocks = [tile_from(s.c,s.field.order[k]) for k in start..stop]
+    s.field.rest = stop
+    if stop < n {
+        let bytes = 0u64
+        let on = false
+        for k in stop..n {
+            let a = s.field.order[k]
+            bytes += a.bytes
+            if !a.ghost && s.c.a.folders[s.c.rows[a.row].i].latched { on = true }
+        }
+        blocks.push(Tile { role: .Rest, k: SMALLER, path: ":rest", label: "${n-stop} smaller", bytes, kind: 4, on })
+    }
+    if s.field.view == 1 { age_map(mut blocks,r) } else { treemap(mut blocks,plane(r)) }
+    blocks
+}
+
+fn chosen(s: Desk, b: Tile) -> bool {
+    if s.c.pane == 0 {
+        if s.field.more { return b.role == .Rest }
+        return b.role == .Folder && b.k < s.c.rows.len() && b.k+1 == s.c.cursor
+    }
+    if s.c.pane == 2 { return b.k == s.left }
+    b.k == (if s.opened { s.line } else { s.hist })
+}
+fn select_tile(mut s: Desk, k: u64) {
+    if s.c.pane == 2 { s.left = k; return }
+    if s.c.pane == 1 {
+        if s.opened { s.line = k } else { history_at(mut s,k) }
+        return
+    }
+    s.field.more = k == SMALLER
+    if k >= s.c.rows.len() || s.c.rows[k].head { return }
+    s.c.cursor = k+1
+    if s.c.a.picked > 0 { s.c.a.picked = s.c.rows[k].i+1 }
+}
+fn current(s: Desk) -> u64 {
+    for k in 0..s.field.tiles.len() { if chosen(s,s.field.tiles[k]) { return k } }
+    HERE
+}
+fn spatial(s: Desk, dx: f32, dy: f32) -> u64 {
+    let j = current(s)
+    if j == HERE { return HERE }
+    let b = s.field.tiles[j].goal
+    let x = b.x+std.f32.min(b.w/2.0,6.0)
+    let y = b.y+std.f32.min(b.h/2.0,4.0)
+    let best = std.f32.MAX
+    let found = HERE
+    for t in s.field.tiles {
+        if t.role == .Departed || chosen(s,t) { continue }
+        let a = t.goal
+        let gap = if dx > 0.0 { a.x-b.right() } else if dx < 0.0 { b.x-a.right() }
+            else if dy > 0.0 { a.y-b.base() } else { b.y-a.base() }
+        if gap < -0.9 { continue }
+        let off = if dx == 0.0 { std.f32.max(a.x-x,x-a.right()) } else { std.f32.max(a.y-y,y-a.base()) }
+        let d = gap+std.f32.max(0.0,off)*3.0
+        if d < best { best = d; found = t.k }
+    }
+    found
+}

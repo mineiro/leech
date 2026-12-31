@@ -1,0 +1,310 @@
+namespace leech
+
+@derive(Copy)
+struct Paint {
+    bg: u32 = 0x141414, text: u32 = 0xf0f0f0, mute: u32 = 0x969696, edge: u32 = 0x4a4a4a,
+    solid: u32 = 0x3e3e3e, empty: u32 = 0x1d1d1d, name: u32 = 0xcdcdcd,
+    red: u32 = 0xac2a3d, wine: u32 = 0x381a20, soft: u32 = 0xff7a8c, on_red: u32 = 0xffecee,
+    dim_red: u32 = 0xffdee2, on_solid: u32 = 0xababab, amber: u32 = 0xe9aa50, green: u32 = 0x85bf79,
+}
+/// Words in `c`, moved towards `text` until they read at 4.5:1 on each of `grounds`.
+fn readable(c: u32,grounds: [u32],text: u32) -> u32 {
+    for k in 0..=20u64 {
+        let out = mixed(c,text,k.to_f32()/20.0)
+        let fine = true
+        for g in grounds { if ui.tokens.contrast_ratio(out,g) < 4.5 { fine = false } }
+        if fine { return out }
+    }
+    text
+}
+/// Every quiet colour is the terminal's own page with some of the lettering in it, so the
+/// blocks look cut from the same paper whatever that is. Only what is taken is red.
+fn paints(i: Ink) -> Paint {
+    let bg = i.page
+    let text = inked(bg,i.dark)
+    let empty = mixed(bg,text,0.045)
+    let solid = mixed(bg,text,if i.dark { 0.19 } else { 0.16 })
+    // Both the pale lettering and black at a moving edge clear 4.5:1 on red.
+    let red: u32 = if i.dark { 0xac2a3d } else { 0xd8354b }
+    let wine = mixed(bg,red,if i.dark { 0.24 } else { 0.12 })
+    Paint { bg,text,empty,solid,red,wine,edge:mixed(bg,text,0.245),
+        name:readable(mixed(bg,text,0.84),[bg,empty,solid],text),
+        mute:readable(mixed(bg,text,0.6),[bg,empty],text),
+        on_solid:readable(mixed(bg,text,0.7),[solid],text),
+        soft:readable(if i.dark { 0xff7a8c } else { 0xb81c34 },[bg,wine],text),
+        amber:readable(if i.dark { 0xe9aa50 } else { 0x9e5c06 },[bg,empty],text),
+        green:readable(if i.dark { 0x85bf79 } else { 0x38702c },[bg],text),
+        on_red:if i.dark { 0xffecee } else { 0xffffff },dim_red:if i.dark { 0xffdee2 } else { 0xfffcfc } }
+}
+fn rgb(n: u32) -> terminal.Color { terminal.hex_color(n) }
+fn digit(ch: u32) -> str {
+    match ch {
+        '0' => "01110110111101111011110111101101110",
+        '1' => "01100111000110001100011000110011110",
+        '2' => "11110000110001101110110001100011111",
+        '3' => "11110000110001101110000110001111110",
+        '4' => "11011110111101111111000110001100011",
+        '5' => "11111110001100011110000110001111110",
+        '6' => "01110110001100011110110111101101110",
+        '7' => "11111000110001100110001100110001100",
+        '8' => "01110110111101101110110111101101110",
+        '9' => "01110110111101101111000110001101110",
+        _ => "00000000001111",
+    }
+}
+fn large(mut g: terminal.Grid,y: u64,number: str,p: Paint,mono: bool) -> u64 {
+    let x = 2u64
+    for ch in number.chars() {
+        let shape = digit(ch)
+        let w = shape.len()/7
+        for j in 0..4 {
+            for i in 0..w {
+                let top = shape.byte(2*j*w+i) == 49
+                let low = j < 3 && shape.byte((2*j+1)*w+i) == 49
+                if top || low {
+                    let mark: u32 = if top && low { '█' } else if top { '▀' } else { '▄' }
+                    terminal.put_char(mut g,x+i,y+j,std.text.Char(mark),ink(if mono { terminal.Color.Default } else { rgb(p.text) }))
+                }
+            }
+        }
+        x += w+1
+    }
+    x+1
+}
+/// The large number is always space, never a count.
+fn big_amount(bytes: u64) -> (str,str) {
+    let mb = bytes/1000000
+    let gb = mb >= 1000 || mb == 0
+    let unit = if mb >= 1000000000 { "PB" } else if mb >= 1000000 { "TB" } else if gb { "GB" } else { "MB" }
+    let scale = if unit == "PB" { 1000000000u64 } else if unit == "TB" { 1000000u64 } else { 1000u64 }
+    let number = if gb && mb/scale < 1000 { "${mb/scale}.${(mb%scale)/(scale/10)}" } else if gb { "${mb/scale}" } else { "$mb" }
+    (number,unit)
+}
+fn facts(mut s: Desk,mut g: terminal.Grid,x: u64,y: u64,end: u64,p: Paint) {
+    if s.field.more {
+        let _ = button(mut s,mut g,x,y,end,"${s.field.order.len()-s.field.rest} smaller folders. Enter opens them",ink(rgb(p.mute)),.Open,HERE)
+        return
+    }
+    if s.c.cursor == 0 || s.c.cursor > s.c.rows.len() { return }
+    let r = s.c.rows[s.c.cursor-1]
+    if r.head { return }
+    let f = s.c.a.folders[r.i]
+    let name = short_name(f,false)
+    let age = if f.days == 0 { "today" } else if f.days >= 60 { "${f.days/30} months" } else { plural(f.days,"day","days") }
+    let why = if !f.refusal.is_empty() { brief(f) } else if category(f) == 3 { short_warning(f) } else { restore_cmd(f) }
+    let need = std.text.str_width(why)
+    let cap = if end >= x+need+24 || (category(f) == 3 && end >= x+need+10) { end-need-2 }
+        else if category(f) == 3 { end-3 } else { end }
+    let after = std.num.min(cap,x+std.text.str_width(name))
+    path_text(mut g,x,y,after,name,ink(rgb(p.text)))
+    let detail = if !f.refusal.is_empty() || (f.days == 0 && why == "changed today") { why.clone() }
+        else if category(f) == 1 { "$age, $why brings it back" } else { "$age, $why" }
+    let fallback = if category(f) == 3 { "!" } else { age.clone() }
+    for label in [detail,"$age, $why",why.clone(),fallback] {
+        if after+2+std.text.str_width(label) <= end {
+            let _ = say(mut g,after+2,y,end,label,ink(rgb(if category(f) == 3 { p.amber } else { p.mute })))
+            break
+        }
+    }
+    s.hit(rect(x,y,end-x,1),.Open,HERE)
+}
+fn top_line(mut s: Desk,mut g: terminal.Grid,i: Ink) {
+    let p = s.field.paint
+    let t = if s.rows >= 24 { 1u64 } else { 0u64 }
+    let end = s.cols-2
+    let y = t+2
+    let pair = s.field.pair
+    let result = s.field.result
+    let trash = s.c.receipt.is_some() && !working(s.c) && !pair.pick && result.trash > 0 && result.gone == 0
+        && clean_receipt(result) && !s.field.inspecting && s.c.past.is_empty() && !s.c.a.scanning && s.c.a.picked == 0
+    let bytes = if pair.delete+pair.trash > 0 { pair.permanent+pair.recoverable }
+        else if trash { result.trash_bytes } else { s.field.scanned }
+    let (number,unit) = big_amount(bytes)
+    let empty = !s.c.a.scanning && s.c.rows.is_empty() && !working(s.c) && s.c.receipt.is_none() && !pair.pick
+    let x = if empty { 2u64 } else { large(mut g,t,number,p,s.mono) }
+    let _ = button(mut s,mut g,end-7,t,end," LEECH ",strong(rgb(p.bg),rgb(p.text)),.Menu,HERE)
+    let dim = ink(rgb(p.mute))
+    let hi = ink(rgb(p.text))
+    let mode = if empty || s.c.a.scanning { "" } else if s.c.a.sort == 1 && s.field.view != 1 { "Oldest first" }
+        else if s.field.view == 0 { "by size" } else if s.field.view == 1 { "by age" }
+        else if pair.pick { "· The change" } else { "as a list" }
+    let filter = match s.c.a.filter { 1 => " · Rebuilds", 2 => " · Downloads", 3 => " · Needs a look", _ => "" }
+    let root = escaped(place_name(s.c.a))
+    let shown = if !s.c.a.search.is_empty() && s.edit != .Search { "$root /${s.c.a.search}" } else { "$root $mode" }
+    let label = if s.c.pane == 0 { "$shown$filter" } else { pane_name(s.c.pane) }
+    let start = end-std.num.min(end-x,std.text.str_width(label))
+    if s.edit == .Search && s.c.remaining > 0 {
+        // The clock and Undo must stay visible while the search is edited.
+        field(mut s,mut g,i,rect(x,t+1,end-x,1),"/")
+    } else {
+        path_text(mut g,start,t+1,end,label,dim)
+        s.hit(rect(start,t+1,end-start,1),.Choose,HERE)
+    }
+    if empty {
+        if s.edit == .Search { field(mut s,mut g,i,rect(x,y+1,end-x,1),"/") }
+        return
+    }
+    let a = say(mut g,x,y,end,unit,bold(rgb(p.text)))+2
+    let remaining = (s.c.remaining+999999999)/1000000000
+    let wait = if s.c.sheet != 0 || s.c.a.choosing || s.c.holding_stop { "Paused" } else { "${remaining}s" }
+    if s.field.view == 2 && !s.c.a.scanning && s.visible > 0 && start > x+26 && s.edit == .Off {
+        let _ = button(mut s,mut g,x,t+1,start-1,"a All · ${s.marked} of ${s.visible} shown",dim,.All,HERE)
+    }
+    if s.c.a.scanning {
+        let _ = say(mut g,a,y,end,"Scanning · ${s.c.a.folders.len()} found",dim)
+    } else if pair.delete+pair.trash > 0 {
+        let both = pair.delete > 0 && pair.trash > 0
+        let tight = both && end-x < 49
+        // At 60 columns a three-digit total leaves only 24 cells after
+        // the unit. Reserve both amounts before spending space on verbs.
+        let short = tight && end-a < 32
+        if pair.delete > 0 {
+            let n = if both { "${amount(pair.permanent)} " } else { "" }
+            let word = if !pair.pick && remaining > 0 { "for good in $wait" } else { "for good" }
+            a = say(mut g,a,y,end,"●",ink(rgb(p.soft)))+if short { 0u64 } else { 1u64 }
+            let compact = n.replace(" GB","G").replace(" MB","M")
+            a = say(mut g,a,y,end,if short { compact.trim() } else if tight { "${compact}delete" } else { "$n$word" },hi)+2
+        }
+        if pair.trash > 0 {
+            let n = if both { "${amount(pair.recoverable)} " } else { "" }
+            let word = if pair.pick { "to the Trash" } else if both && result.moving == 0 { "in the Trash" }
+                else { "${result.trash} of ${pair.trash} in the Trash" }
+            a = say(mut g,a,y,end,"○",ink(rgb(p.soft)))+if short { 0u64 } else { 1u64 }
+            let compact = n.replace(" GB","G").replace(" MB","M")
+            let _ = say(mut g,a,y,end,if tight && a+compact.len()+5 > end { compact.trim() }
+                else if tight { "${compact}Trash" } else { "$n$word" },hi)
+        }
+    } else if trash {
+        a = say(mut g,a,y,end,"○",hi)+1
+        let _ = say(mut g,a,y,end,"in the Trash",hi)
+    } else {
+        let n = s.c.a.folders.len()
+        let text = if s.visible != n { "${s.visible} of $n shown" } else { "in ${plural(n,"folder","folders")}" }
+        let b = say(mut g,a,y,end,text,dim)
+        if !s.missing_guards.is_empty() || s.c.unreadable > 0 {
+            let note = if !s.missing_guards.is_empty() { "protected path missing" } else { "${s.c.unreadable} unreadable" }
+            let _ = button(mut s,mut g,b+2,y,end,"L $note",hi,.LeftAlone,HERE)
+        }
+    }
+    // Keep the whole notice visible at 60 columns and alongside an older clock.
+    if s.c.cache_notice && !s.c.notice.is_empty() {
+        let _ = say(mut g,2,area_of(s).y-1,end,s.c.notice,dim)
+    }
+    if remaining > 0 {
+        let until = if pair.pick || end-x < 49 { "Undo $wait" } else { undo_words(s.c) }
+        let label = if end-x < 38 { "u $wait" } else { "u $until" }
+        let warning = "Waiting to delete for good"
+        let separate = x+std.text.str_width(label)+2+warning.len() > end
+        let b = button(mut s,mut g,x,if separate { t } else { y+1 },end,label,bold(rgb(p.text)),.Undo,HERE)+2
+        let _ = say(mut g,if separate { x } else { b },y+1,end,warning,dim)
+    } else if trash && s.edit == .Off {
+        let _ = button(mut s,mut g,x,y+1,end,"u Undo · Put back ${plural(result.trash,"folder","folders")}",hi,.Undo,HERE)
+    } else if s.edit == .Search {
+        field(mut s,mut g,i,rect(x,y+1,end-x,1),"/")
+    } else if !s.c.cache_notice && !s.c.notice.is_empty() && !(s.c.a.folders.is_empty() && !s.c.a.note.is_empty() && s.c.notice.starts_with(s.c.a.note)) {
+        let _ = say(mut g,x,y+1,end,printable(s.c.notice),dim)
+    } else if (result.warning || result.left > 0) && !pair.pick && showing(s.c).is_some() && !s.field.inspecting {
+        let _ = button(mut s,mut g,x,y+1,end,"${receipt_warning(s)} · H History",hi,.History,HERE)
+    } else if s.c.a.scanning { path_text(mut g,x,y+1,end,escaped(s.c.a.scan_at),dim) }
+    else if s.c.pane == 0 && !pair.pick && showing(s.c).is_some()
+        && (working(s.c) || (!s.field.inspecting && s.c.a.picked == 0)) {
+        let (summary,detail) = if pair.delete > 0 {
+            ("Deleting ${result.gone+1} of ${result.gone+result.wait}", "${result.trash} in the Trash")
+        } else { result_words(result) }
+        let _ = button(mut s,mut g,x,y+1,end,if detail.is_empty() { summary.clone() } else { "$summary · $detail" },dim,.History,HERE)
+    } else if s.c.pane == 0 && s.c.sheet == 0 { facts(mut s,mut g,x,y+1,end,p) }
+}
+fn receipt_warning(s: Desk) -> str {
+    if showing(s.c) is .Some(j) && j < s.c.history.len() {
+        if s.c.history[j].unsaved { return "Leech couldn’t save the result." }
+        for v in s.c.history[j].items { if !v.issue.is_empty() { return printable(v.issue) } }
+        for v in s.c.history[j].items { if v.fate == .Failed { return "Left alone: ${printable(v.detail)}" } }
+        return result_words(s.field.result).0
+    }
+    "Check the receipt"
+}
+fn key_row(mut s: Desk,mut g: terminal.Grid,i: Ink) {
+    let p = s.field.paint
+    let options: Vec<(Op,str,str)> = []
+    let n = s.sum.0+s.sum.2
+    let mode = if s.field.view == 0 { "by age" } else if s.field.view == 1 { "list" } else { "by size" }
+    let current = current(s)
+    let ticking = current < s.field.tiles.len() && !s.field.tiles[current].blocked
+    let take = if s.range > 0 { "take range" } else if ticking && s.field.tiles[current].on { "put down" } else { "take" }
+    if s.edit == .Search && s.c.rows.is_empty() && n == 0 && !working(s.c) {
+        options.push((.Back,"esc","Clear search"))
+    } else if s.c.sheet != 0 || s.edit != .Off {
+        if s.c.sheet == 2 {
+            options.push((.PgUp,"PgUp","up"))
+            options.push((.PgDn,"PgDn","down"))
+        } else if s.edit != .Commands || !s.c.choices.is_empty() {
+            options.push((.Open,"enter",if s.edit == .Search { "keep" } else if s.edit == .Commands { "run" } else { "choose" }))
+        }
+        options.push((.Back,"esc","close"))
+    } else if s.c.pane == 1 {
+        if s.opened {
+            if s.line < s.lines.len() && s.lines[s.line] is .Receipt(j,k) && s.c.history[j].items[k].fate == .Trash {
+                options.push((.Put,"p","Put back"))
+            }
+            if s.c.older.is_none() && s.c.selected < s.c.history.len() && totals(s.c.history[s.c.selected]).trash > 0 {
+                options.push((.PutAll,"P","Put back all"))
+            }
+            options.push((.Side,"tab",if s.field.paper { "blocks" } else { "details" }))
+            options.push((.Back,"esc","back"))
+        } else if history_count(s.c) > 0 { options.push((.Open,"enter","Receipt")) }
+        options.push((.Clean,"C","Clean up"))
+    } else if s.c.pane == 2 {
+        if s.left < s.c.guarded.len() && s.c.added.contains(s.c.guarded[s.left]) { options.push((.Protect,"n","Offer again")) }
+        if s.left >= left_count(s.c) && s.left-left_count(s.c) < s.sims.len() { options.push((.Tick,"space","tick command")) }
+        options.push((.Clean,"C","Clean up"))
+    } else if s.c.a.scanning { options.push((.Stop,"S","Stop")) }
+    else if s.c.rows.is_empty() && n == 0 && !working(s.c) && s.c.receipt.is_none() {
+        if !s.c.a.folders.is_empty() { options.push((.Back,"esc","Clear search")) }
+        else if !s.c.a.note.is_empty() || s.c.unreadable > 0 { options.push((.Again,"r","Try again")) }
+        else { options.push((.Choose,"o","Choose another folder")) }
+    }
+    else if s.c.a.picked > 0 {
+        if s.cols >= 100 && s.field.order.len() > 1 { options.push((.Next,"←↑↓→","next folder")) }
+        if ticking { options.push((.Tick,"space",take.clone())) }
+        options.push((.Finder,"f",reveal_title(s.cols < 80)))
+        options.push((.Protect,"n",if s.cols < 80 { "protect" } else { "Never offer this" }))
+        options.push((.Back,"esc","back"))
+    } else {
+        if s.c.remaining > 0 || (n == 0 && s.c.past.is_empty() && s.c.receipt.is_some()
+            && s.field.result.trash > 0 && clean_receipt(s.field.result)) {
+            options.push((.Undo,"u","Undo"))
+        }
+        if s.c.remaining > 0 || can_stop(s.c) { options.push((.Stop,"S","Stop")) }
+        if n > 0 { options.push((.Release,"D",change_verb(s.sum.0,s.sum.2))) }
+        if n == 0 && !working(s.c) && s.c.receipt.is_some() { options.push((.History,"H","History")) }
+        if s.field.more { options.push((.Open,"enter","open")) }
+        if ticking { options.push((.Tick,"space",take.clone())) }
+        if n == 0 && !working(s.c) {
+            let narrow = s.cols < 80
+            if s.c.counts[1] > 0 && (s.c.a.filter == 0 || s.c.a.filter == 1) { options.push((.Builds,"1",if narrow { "builds" } else { "rebuilds" })) }
+            if s.c.counts[2] > 0 && (s.c.a.filter == 0 || s.c.a.filter == 2) { options.push((.Downloads,"2",if narrow { "download" } else { "downloads" })) }
+            if s.c.counts[3] > 0 && s.c.a.filter != 3 { options.push((.Risk,"3",if narrow { "review" } else { "needs a look" })) }
+        }
+        if s.field.view == 2 && n > 0 {
+            if ticking && s.field.tiles[current].on { options.push((.Omit,"x","leave out")) }
+            if s.sum.0 > 0 { options.push((.Copy,"c","copy permanent")) }
+        }
+        if s.c.a.filter != 0 || !s.c.a.search.is_empty() || s.field.deep > 0 { options.push((.Back,"esc","back")) }
+        options.push((.Side,"tab",mode))
+        options.push((.Search,"/","find"))
+        options.push((.Keys,"?","all keys"))
+    }
+    let x = 2u64
+    let count = 0u64
+    for (op,key,label) in options {
+        if count == 7 { break }
+        let end = x+std.text.str_width(key)+1+std.text.str_width(label)
+        if end > s.cols-2 { continue }
+        let pressed = op == .Release && s.pending != 0
+        let a = say(mut g,x,s.rows-1,end,key,if pressed { strong(rgb(p.bg),rgb(p.text)) } else { bold(rgb(p.text)) })
+        let _ = say(mut g,a,s.rows-1,end," $label",if pressed { strong(rgb(p.bg),rgb(p.text)) } else { ink(rgb(p.mute)) })
+        s.hit(rect(x,s.rows-1,end-x,1),op,HERE)
+        x = end+(if s.cols < 80 { 2u64 } else { 3u64 })
+        count += 1
+    }
+}

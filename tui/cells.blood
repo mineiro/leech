@@ -1,0 +1,139 @@
+namespace leech
+
+fn centred(r: Rect, cap: u64) -> Rect {
+    let width = std.num.min(cap, r.w)
+    rect(r.x + (r.w - width) / 2, r.y, width, r.h)
+}
+
+/// Text controls sit on the terminal's own background.
+@derive(Copy)
+struct Ink {
+    dark: bool,
+    text: terminal.Color = .Default,
+    mute: terminal.Color,
+    back: terminal.Color,
+    wash: terminal.Color,
+    /// What the terminal said its own background is, or the nearest guess.
+    page: u32 = 0x141414,
+}
+
+fn ink(fg: terminal.Color) -> terminal.Style { terminal.style_fg(fg) }
+fn bold(fg: terminal.Color) -> terminal.Style { terminal.style_full(fg, .Default, terminal.ATTR_BOLD) }
+fn on(fg: terminal.Color, bg: terminal.Color) -> terminal.Style { terminal.style_fg_bg(fg, bg) }
+
+/// Writes `s` from `x`, cut at `end`, and returns the column after it.
+fn say(mut g: terminal.Grid, x: u64, y: u64, end: u64, s: str, st: terminal.Style) -> u64 {
+    if x >= end || y >= g.rows { return x }
+    let w = std.text.str_width(s)
+    let _ = terminal.put_str_fit(mut g, x, y, end - x, s, st, ui.tokens.Cut.Right)
+    std.num.min(x + w, end)
+}
+
+/// Writes `s` so that it ends at `end`.
+fn say_right(mut g: terminal.Grid, end: u64, y: u64, s: str, st: terminal.Style) {
+    let w = std.text.str_width(s)
+    if w <= end { let _ = say(mut g, end - w, y, end, s, st) }
+}
+
+/// Paints `n` cells of background.
+fn wash(mut g: terminal.Grid, x: u64, y: u64, n: u64, bg: terminal.Color) {
+    if y < g.rows { terminal.fill_rect(mut g, terminal.rect(x, y, n, 1), std.text.Char(32), on(.Default, bg)) }
+}
+
+/// The page is the terminal's own paper. Only controls, focus and diff strips
+/// have a background; do not apply our colours to the user's entire terminal.
+/// `page` is that paper's colour, once the terminal has said it.
+fn colours(dark: bool, page: Option<u32> = .None) -> Ink {
+    Ink {
+        dark, page: page ?? (if dark { 0x141414u32 } else { 0xfaf9f7u32 }),
+        wash: terminal.hex_color(if page is .Some(own) { mixed(own, inked(own, dark), 0.09) } else if dark { 0x302c29 } else { 0xf0ede9 }),
+        mute: terminal.hex_color(if dark { 0xb6ada5 } else { 0x625b55 }),
+        back: terminal.hex_color(if dark { 0x96dca2 } else { 0x226537 }),
+    }
+}
+
+/// `t` of the way from `a` to `b`.
+fn mixed(a: u32, b: u32, t: f32) -> u32 {
+    let out = 0u32
+    for k in [0u32, 8, 16] {
+        let x = ((a >> k) & 255).to_f32()
+        out |= std.f32.round(x + (((b >> k) & 255).to_f32() - x) * t).to_u32() << k
+    }
+    out
+}
+
+/// The strongest lettering for a page: plain white or black only where the softer one is weak.
+fn inked(page: u32, dark: bool) -> u32 {
+    let soft: u32 = if dark { 0xf0f0f0 } else { 0x181616 }
+    if ui.tokens.contrast_ratio(soft, page) >= 7.0 { soft } else if dark { 0xffffff } else { 0 }
+}
+
+/// The page in our own colour, for a terminal that couldn't say what its background is, or one
+/// asked for the opposite look. Words that relied on the terminal's own colour get ours.
+fn own_page(mut g: terminal.Grid, i: Ink) {
+    let page = terminal.hex_color(i.page)
+    let text = terminal.hex_color(inked(i.page, i.dark))
+    for y in 0..g.rows {
+        for x in 0..g.cols {
+            let st = terminal.cell_style(g, x, y)
+            if st.bg != .Default && st.fg != .Default { continue }
+            g.next_b.set(y * g.cols + x, terminal.pack_cell_b(if st.fg == .Default { text } else { st.fg }, if st.bg == .Default { page } else { st.bg }))
+        }
+    }
+}
+
+fn strong(fg: terminal.Color, bg: terminal.Color) -> terminal.Style { terminal.style_full(fg, bg, terminal.ATTR_BOLD) }
+fn bright(i: Ink) -> terminal.Color { terminal.hex_color(if i.dark { 0xfff9f1 } else { 0x15110e }) }
+
+fn button(mut s: Desk, mut g: terminal.Grid, x: u64, y: u64, end: u64, text: str, st: terminal.Style, op: Op, arg: u64) -> u64 {
+    let after = say(mut g, x, y, end, text, st)
+    if after > x { s.hit(rect(x, y, after - x, 1), op, arg) }
+    after
+}
+
+fn hint(mut s: Desk, mut g: terminal.Grid, x: u64, y: u64, end: u64, op: Op, label: str, st: terminal.Style) -> u64 {
+    let key = s.key(op)
+    if x + std.text.str_width("$key $label") > end { return end }
+    let a = say(mut g, x, y, end, key, strong(if st.bg == .Default { terminal.Color.Default } else { st.fg }, st.bg))
+    let b = say(mut g, a, y, end, " $label", st)
+    s.hit(rect(x, y, b - x, 1), op, HERE)
+    b + 2
+}
+
+fn path_text(mut g: terminal.Grid, x: u64, y: u64, end: u64, text: str, st: terminal.Style) {
+    if x < end { let _ = terminal.put_str_fit(mut g, x, y, end - x, text, st, .Middle) }
+}
+
+fn field(mut s: Desk, mut g: terminal.Grid, i: Ink, r: Rect, label: str) {
+    wash(mut g, r.x, r.y, r.w, i.wash)
+    let x = say(mut g, r.x, r.y, r.end(), " $label  ", strong(bright(i), i.wash))
+    let end = r.end() - 12
+    if end <= x { return }
+    let start = s.caret
+    while start > 0 {
+        let prev = s.input.floor_char_boundary(start - 1)
+        if std.text.str_width(s.input[prev..s.caret]) >= end - x { break }
+        start = prev
+    }
+    let _ = say(mut g, x, r.y, end, s.input[start..s.input.len()], on(i.text, i.wash))
+    if s.edit == .Search && s.input.is_empty() {
+        let _ = say(mut g, x + 1, r.y, end, "safe !dist >30d <1gb", on(i.mute, i.wash))
+    }
+    let cell = x
+    let pos = start
+    while pos < s.input.len() && cell < end {
+        let next = pos + 1
+        while !s.input.is_char_boundary(next) { next += 1 }
+        let width = std.text.str_width(s.input[pos..next])
+        s.hit(rect(cell, r.y, width, 1), .Edit, pos)
+        cell += width
+        pos = next
+    }
+    if cell < end { s.hit(rect(cell, r.y, end - cell, 1), .Edit, s.input.len()) }
+    terminal.set_cursor(mut g, x + std.text.str_width(s.input[start..s.caret]), r.y, true)
+    let _ = hint(mut s, mut g, end + 1, r.y, r.end(), .Open, if s.edit == .Commands { "Run" } else { "Done" }, on(i.mute, i.wash))
+}
+fn centre_text(mut g: terminal.Grid, r: Rect, y: u64, text: str, st: terminal.Style) {
+    let width = std.num.min(r.w, std.text.str_width(text))
+    path_text(mut g, r.x + (r.w - width) / 2, y, r.end(), text, st)
+}

@@ -1,0 +1,128 @@
+namespace leech
+
+extern service FieldSys {
+    fn show(path: [u8]) -> i32 = "leech_reveal"
+    fn reduced() -> i32 = "field_reduced"
+    fn request(path: [u8], dev: u64, ino: u64) -> i32 = "field_request"
+    fn next(mut name: [u8], mut info: [u64]) -> i32 = "field_next"
+    fn join() = "field_join"
+}
+
+struct Contents {
+    path: str = "", state: i32 = 0, top: Vec<Tile> = [], small: u64 = 0,
+    count: u64 = 0, blocks: Vec<Tile> = [], w: u64 = 0, h: u64 = 0,
+}
+
+// Keep the largest children in size order as replies arrive. The tail is
+// counted, even when it has millions of files. Children are never targets.
+fn Contents.include(mut c: Contents, move name: str, bytes: u64) {
+    c.count += 1
+    if c.top.len() == 48 && bytes <= c.top[47].bytes { c.small += bytes; return }
+    c.top.push(Tile { role:.Child, label:escaped(name), path:"", k:HERE, bytes })
+    c.top.sort_by { a,b => b.bytes.cmp(a.bytes) }
+    if c.top.len() > 48 && (try c.top.pop()) is .Ok(b) { c.small += b.bytes }
+}
+fn Contents.arrange(mut c: Contents, r: Rect) {
+    c.w = r.w
+    c.h = r.h
+    let top = if r.h >= 15 { 6u64 } else { 5u64 }
+    let inner = box2((r.x+3).to_f32(),(2*(r.y+top)).to_f32(),(r.w-6).to_f32(),(2*(r.h-top)-2).to_f32())
+    let cap = std.num.clamp(r.w*(r.h-5)/95,4u64,48u64)
+    let n = if c.count > cap { cap-1 } else { c.count }
+    c.blocks = c.top.slice(0,n)
+    if n < c.count {
+        let other = c.small
+        for k in n..c.top.len() { other += c.top[k].bytes }
+        c.blocks.push(Tile { role:.Child, k:HERE, path:"", label:"${c.count-n} smaller", bytes:other })
+    }
+    treemap(mut c.blocks,inner)
+    for b in mut c.blocks { b.at = b.goal }
+}
+fn contents(mut s: Desk, now: u64) needs { FieldSys } {
+    let i = s.c.a.picked
+    if overlay(s) || s.c.pane != 0 || i == 0 || i > s.c.a.folders.len() || s.field.tiles.is_empty() || current(s) == HERE {
+        if !s.field.inside.path.is_empty() {
+            let _ = FieldSys.request([],0,0)
+            s.field.inside = Contents {}
+        }
+        return
+    }
+    let f = s.c.a.folders[i-1].finding
+    if s.field.inside.path != f.path {
+        s.field.inside = Contents { path:f.path.clone(),state:-1 }
+        if f.id is .Some(id) {
+            if FieldSys.request(std.bytes.of_str(f.path).view_of(),id.dev,id.low) == 1 { s.field.inside.state = 1 }
+        } else { let _ = FieldSys.request([],0,0) }
+    }
+    let before = s.field.inside.count
+    if s.field.inside.state == 1 {
+        let name = Vec.filled<u8>(1024,0)
+        let info = [0u64,0u64]
+        for _ in 0..256 {
+            let status = FieldSys.next(mut name.items.slice_mut(0,1024),mut info)
+            if status == 0 { break }
+            if status != 1 { s.field.inside.state = status; break }
+            s.field.inside.include(std.text.from_utf8_lossy(name.view_of()[0..info[0]]),info[1])
+        }
+        if s.field.inside.state == 1 { s.wake = sooner(s.wake,now+16666667) }
+    }
+    let r = area_of(s)
+    if before != s.field.inside.count || r.w != s.field.inside.w || r.h != s.field.inside.h {
+        s.field.inside.arrange(r)
+    }
+}
+fn enlarged(s: Desk) -> bool {
+    if s.c.a.picked == 0 { return false }
+    let k = current(s)
+    k != HERE && s.field.tiles[k].at.near(plane(area_of(s))) < 0.5
+}
+fn tint(a: u32,b: u32) -> u32 {
+    let out = 0u32
+    for k in [0u32,8,16] { out |= ((((a>>k)&255)*91+((b>>k)&255)*9)/100)<<k }
+    out
+}
+fn inside_text(mut s: Desk,mut g: terminal.Grid,p: Paint) {
+    let f = s.c.a.folders[s.c.a.picked-1]
+    let b = s.field.tiles[current(s)]
+    let style = style_of(p,b,b.on)
+    let x = 5u64
+    let y = area_of(s).y+1
+    let end = s.cols-10
+    let bg = if s.field.pixels { terminal.Color.Default } else { rgb(style.fill) }
+    path_text(mut g,x,y,end,escaped(tilde(f.finding.path,s.c.home)),strong(rgb(style.text),bg))
+    let fate = if frees_now(f) { "for good" } else { "to the Trash" }
+    let c = s.field.inside
+    let status = if c.state < 0 { " · Couldn’t read this folder" } else if c.state == 1 { " · Reading…" }
+        else if c.state == 3 { " · Some sizes unavailable" } else if c.count == 0 { " · No files or folders" } else { "" }
+    let changed = if f.days == 0 { "today" } else { "${f.age} ago" }
+    let _ = say(mut g,x,y+1,end,"${amount(b.bytes)}, goes $fate · Changed $changed",on(rgb(style.text),bg))
+    let stop = if s.cols < 80 && !status.is_empty() { x+19 } else { end }
+    let a = say(mut g,x,y+2,stop,"Found by ${f.evidence}",on(rgb(style.text),bg))
+    let _ = say(mut g,a,y+2,end,status,on(rgb(style.text),bg))
+    if area_of(s).h >= 15 {
+        let back = if !f.refusal.is_empty() { f.refusal.clone() } else if category(f) == 3 { caution(f) } else { f.restore.clone() }
+        let stop = if s.cols >= 100 { end-34 } else { end }
+        path_text(mut g,x,y+3,stop,back,on(rgb(style.text),bg))
+        if s.cols >= 100 && s.c.cursor > 0 && s.c.cursor <= s.c.rows.len() && s.c.rows[s.c.cursor-1].kid {
+            let count = 0u64
+            let size = 0u64
+            let taken = 0u64
+            for v in s.field.order {
+                if v.ghost { continue }
+                let other = s.c.a.folders[s.c.rows[v.row].i]
+                if other.head == f.head { count += 1; size += v.bytes; if other.latched { taken += 1 } }
+            }
+            let _ = button(mut s,mut g,stop+2,y+3,end,"t project · $taken of $count · ${amount(size)}",on(rgb(style.text),bg),.Project,HERE)
+        }
+    }
+    let back = if s.field.pixels { terminal.Color.Default } else { rgb(tint(style.fill,p.text)) }
+    for child in c.blocks {
+        let r = child.at.cells()
+        if child.at.h < 3.0 || r.w < 6 { continue }
+        path_text(mut g,r.x+2,r.y+1,r.end()-1,child.label,on(rgb(style.text),back))
+        let size = amount(child.bytes)
+        if child.at.h >= 6.0 && std.text.str_width(size)+3 <= r.w {
+            let _ = say(mut g,r.x+2,r.y+2,r.end(),size,on(rgb(style.text),back))
+        }
+    }
+}

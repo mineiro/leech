@@ -1,0 +1,140 @@
+namespace leech
+
+fn cache_trial() -> (ChangeState, Scanner) needs { std.sys.Clock, std.sys.Fs, Disk, std.tasks.Tasks } fails { std.sys.IoError } {
+    let (c, s) = trial_change()?
+    std.sys.write_text("/h/.cargo/registry/index", "cache")?
+    s.places.caches = true
+    let places = s.places.clone()
+    begin_change(mut c, mut s, move places, 3*DAY)
+    while c.a.scanning { scan_change_some(mut c, mut s, false) }
+    (c, s)
+}
+
+test "a cache changes existing ticks, offers, pictures and release revisions in either order" {
+    for first in [true, false] {
+        provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+            let (c, s) = cache_trial()?
+            let cache = folder_index(c, "/h/.cargo/registry") ?? HERE
+            let target = folder_index(c, "/w/tool/target") ?? HERE
+            assert c.a.folders[target].level == .Rebuild
+            if !first { take_ticks(mut c, [target], true) }
+            let before = c.revision
+            c.shown_selection = .Some(before)
+            take_ticks(mut c, [cache], true)
+            act(mut c, .Release(before))
+            assert c.effects.is_empty() && c.revision != before
+            assert c.notice.contains("1 folder rebuilds from this")
+            // The undated node_modules still needs individual review.
+            assert c.counts[1] == 0 && c.counts[2] == 1 && c.counts[3] == 2
+            assert c.a.folders[target].finding.risk == .Safe && category(c.a.folders[target]) == 2
+            assert !matches_words(c.a.folders[target], search_words("safe"))
+            if first { take_ticks(mut c, [target], true) }
+            assert selection(c.a) == (1, 5, 1, 6)
+            let trash = false
+            for line in patch_lines(c) { if line is .Heading(_, 2, 1, 6) { trash = true } }
+            assert trash
+            take_ticks(mut c, [cache], false)
+            assert c.notice.is_empty() && matches_words(c.a.folders[target], search_words("safe"))
+            assert selection(c.a) == (1, 6, 0, 0)
+            act(mut c, .Undo)
+            assert selection(c.a) == (1, 5, 1, 6)
+            let places = s.places.clone()
+            begin_change(mut c, mut s, move places, 3*DAY)
+            while c.a.scanning { scan_change_some(mut c, mut s, false) }
+            assert selection(c.a) == (1, 5, 1, 6)
+            release(mut c, s)
+            assert totals(c.history[0]).trash == 1 && c.remaining == GRACE
+            undo_batch(mut c)
+            assert !working(c) && selection(c.a) == (1, 6, 0, 0)
+            assert Disk.exists("/w/tool/target/app")? && Disk.exists("/h/.cargo/registry/index")?
+        }
+    }
+}
+
+test "ticking a cache withdraws an earlier permanent job until the new plan is released" {
+    for expired in [false, true] {
+        provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+            let (c, s) = cache_trial()?
+            take_ticks(mut c, [folder_index(c, "/w/tool/target") ?? HERE], true)
+            release(mut c, s)
+            if expired { expire(mut c) }
+            let cache = folder_index(c, "/h/.cargo/registry") ?? HERE
+            take_ticks(mut c, [cache], true)
+            assert c.history.is_empty() && !working(c) && next_job(mut c).is_none()
+            assert selection(c.a) == (1, 5, 1, 6) && Disk.exists("/w/tool/target/app")?
+            act(mut c, .Undo)
+            assert selection(c.a) == (1, 6, 0, 0) && !working(c)
+            act(mut c, .Redo)
+            release(mut c, s)
+            assert totals(c.history[0]).trash == 1 && totals(c.history[0]).wait == 1
+            undo_batch(mut c)
+            assert Disk.exists("/w/tool/target/app")?
+        }
+    }
+}
+
+test "an interrupted rescan cannot age a recent build into a permanent deletion" {
+    provide { std.sys.MemFs, Disk.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        let (c, s) = cache_trial()?
+        let young = s.places.clone()
+        begin_change(mut c, mut s, move young, DAY + 1)
+        while c.a.scanning { scan_change_some(mut c, mut s, false) }
+        let target = folder_index(c, "/w/tool/target") ?? HERE
+        take_ticks(mut c, [target], true)
+        assert selection(c.a) == (0, 0, 1, 6)
+        let later = s.places.clone()
+        begin_change(mut c, mut s, move later, 3*DAY)
+        scan_change_some(mut c, mut s, true)
+        assert selection(c.a) == (0, 0, 1, 6)
+    }
+}
+
+test "a waiting, in-flight, gone or partially removed cache still affects a later round" {
+    for fate in [Fate.Waiting, Fate.Gone, Fate.Partial, Fate.Failed] {
+        provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+            let (c, s) = cache_trial()?
+            let cache = folder_index(c, "/h/.cargo/registry") ?? HERE
+            take_ticks(mut c, [cache], true)
+            release(mut c, s)
+            let target = folder_index(c, "/w/tool/target") ?? HERE
+            assert c.a.folders[target].level == .Download
+            if fate != .Waiting {
+                expire(mut c)
+                let .Some(job) = next_job(mut c) else { assert false; return }
+                assert job.folder.level == .Cache && c.a.folders[target].level == .Download
+                if fate == .Gone { receive_change(mut c, perform(move job)) }
+                else {
+                    let why = if fate == .Partial { "${PARTIAL}/h/rest" } else { "it is protected" }
+                    receive_change(mut c, Reply { result: .Reaped(.Skipped(why), .None) })
+                }
+                assert c.history[0].items[0].fate == fate
+            }
+            let pos = folder_index(c, "/w/tool/target") ?? HERE
+            if fate == .Failed { assert c.a.folders[pos].level == .Rebuild; continue }
+            take_ticks(mut c, [pos], true)
+            assert selection(c.a) == (0, 0, 1, 6)
+            release(mut c, s)
+            let j = c.history.len() - 1
+            assert totals(c.history[j]).trash == 1
+            request_restore(mut c, j, .None)
+            finish_one(mut c, false)
+            assert Disk.exists("/w/tool/target/app")?
+            if fate == .Waiting { undo_batch(mut c) }
+            let row = folder_index(c, "/w/tool/target") ?? HERE
+            assert (c.a.folders[row].level == .Rebuild) == (fate == .Waiting)
+        }
+    }
+}
+
+test "ordinary scans keep the engine's levels and offers through tick and Undo" {
+    provide { std.sys.MemFs, Disk.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        let (c, s) = trial_change()?
+        assert !c.cache_scan
+        let before = c.counts.clone()
+        act(mut c, .All)
+        assert selection(c.a) == (1, 6, 0, 0)
+        act(mut c, .Undo)
+        assert c.counts == before && c.a.latched() == 0
+        for f in c.a.folders { assert f.level == level_of(f.finding, s.now) }
+    }
+}

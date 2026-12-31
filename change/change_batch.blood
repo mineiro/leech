@@ -97,11 +97,16 @@ pub fn showing(c: ChangeState) -> Option<u64> {
 }
 
 pub fn notify(mut c: ChangeState, text: str) {
+    c.cache_notice = false
     c.notice = text.clone()
     c.until = c.now + 4500000000
 }
 
 pub fn changed_list(mut c: ChangeState) {
+    if c.cache_scan {
+        clear_cache_notice(mut c)
+        weigh_builds(mut c)
+    }
     c.past.clear()
     c.future.clear()
     c.a.folders.sort_by { x, y => y.finding.bytes.cmp(x.finding.bytes) }
@@ -269,7 +274,9 @@ pub fn request_undo(mut c: ChangeState) {
                 c.history[j].items[i].retick = waiting
             } else {
                 c.immediate.retain { slot => slot != k }
-                give_back(mut c, k, .Cancelled, waiting)
+                // Undoing a cache must also undo the loss of its downloads.
+                let retick = waiting && c.history[j].items[i].folder.finding.kind != Kind.PackageCache
+                give_back(mut c, k, .Cancelled, retick)
             }
         }
         if waiting { set_clock(mut c, j) }

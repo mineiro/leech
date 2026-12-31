@@ -83,6 +83,11 @@ pub fn is_uuid(id: str) -> bool {
 }
 
 /// Simulator runtimes as hosts. All are `review`: getting one back is a download.
+pub struct Host {
+    pub name: str, pub label: str, pub bytes: u64, pub revive: str,
+    pub command: str, pub latched: bool = false,
+}
+
 pub fn runtime_hosts(json: str) -> Vec<Host> fails { std.json.Bad } {
     let hosts: Vec<Host> = []
     for image in images(json)? {
@@ -92,15 +97,9 @@ pub fn runtime_hosts(json: str) -> Vec<Host> fails { std.json.Bad } {
         hosts.push(Host {
             name: "$platform ${r.version} simulator",
             label: "$platform ${r.version}",
-            tail: " simulator",
             bytes: r.sizeBytes,
-            built: 0,
-            risk: Risk.Review,
-            source: "",
             revive: revive_runtime(r),
             command: if is_uuid(id) { rite("xcrun simctl runtime delete", id) } else { "" },
-            latched: false,
-            level: motion.rest(0.0),
         })
     }
     hosts

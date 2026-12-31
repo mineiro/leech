@@ -60,7 +60,10 @@ pub fn matches_words(f: Folder, words: [SearchWord]) -> bool {
             continue
         }
         if text.is_empty() {
-            let risk = if f.finding.risk == Risk.Safe { "safe" } else { "review" }
+            // Preserve the scanner's age-independent tags, except when a
+            // chosen cache takes away a previously local rebuild.
+            let local = f.finding.risk == Risk.Safe && !(f.days > 0 && f.level == .Download)
+            let risk = if local { "safe" } else { "review" }
             text = "${f.path} ${f.restore} ${f.evidence} $risk ${if f.latched { "latched ticked" } else { "" }}".lower()
         }
         if text.contains(word.text) == word.negative { return false }

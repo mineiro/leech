@@ -1,0 +1,296 @@
+namespace leech
+
+@derive(Copy)
+struct Style { fill: u32, rim: u32, text: u32, sub: u32 }
+fn style_of(p: Paint,b: Tile,taken: bool) -> Style {
+    if taken && (b.permanent || b.kind == 1) { return Style { fill:p.red,rim:p.red,text:p.on_red,sub:p.dim_red } }
+    if taken { return Style { fill:p.wine,rim:p.red,text:p.text,sub:p.soft } }
+    let fill = if b.kind == 1 { p.solid } else { p.empty }
+    Style { fill,rim: if b.kind == 2 { p.edge } else { fill },text:p.name,sub:if b.kind == 1 { p.on_solid } else { p.mute } }
+}
+struct Figure {
+    x: u64,y: u64,w: u64,h: u64,weight: u64,edge: u64,cut: u64,
+    new: Style,old: Style,origin: Pt,radius: f32,selected: bool,row: bool,
+}
+fn figure(b: Tile,p: Paint,cw: u64,ch: u64,now: u64) -> Figure {
+    let r = b.at
+    let sx = cw.to_f32()
+    let sy = ch.to_f32()*0.5
+    let gap = if cw == 1 { 1u64 } else { cw/2 }
+    let x = pos(r.x*sx)
+    let y = pos(r.y*sy)
+    let right = pos(r.right()*sx)+(if b.bar { 0u64 } else { cw-gap })
+    let bottom = pos(r.base()*sy)+(if b.bar { 0u64 } else { ch/2-std.num.min(ch/2,gap) })
+    if b.bar {
+        bottom = y+pos(ch.to_f32()*0.72)
+        y += pos(ch.to_f32()*0.3)
+        if cw == 1 { bottom = y+1 }
+    }
+    let w = std.num.max(1u64,right-x)
+    let h = std.num.max(1u64,bottom-y)
+    let edge = std.num.max(1u64,(ch+8)/16)
+    let weight = if b.bar { edge } else { std.num.max(1u64,(ch+4)/9) }
+    let origin = Pt {}
+    let radius = -1.0f32
+    if b.turn > 0 && now < b.turn+FILL_NS {
+        origin = pt(std.f32.clamp(b.origin.x*sx-x.to_f32(),0.0,w.to_f32()),
+            std.f32.clamp(b.origin.y*sy-y.to_f32(),0.0,h.to_f32()))
+        let dx = std.f32.max(origin.x,w.to_f32()-origin.x)
+        let dy = std.f32.max(origin.y,h.to_f32()-origin.y)
+        radius = std.f32.sqrt(dx*dx+dy*dy)*(now-b.turn).to_f32()/FILL_NS.to_f32()
+    }
+    // List meters recede from the right. Round toward the remaining
+    // material, so even the last half cell survives until the deadline.
+    let span = if b.bar { w } else { h }
+    let cut = if b.level <= 0.0 { span } else { std.num.min(span-1,((1.0-b.level)*span.to_f32()).to_u64()) }
+    Figure { x,y,w,h,weight,edge,cut,new:style_of(p,b,b.on),old:style_of(p,b,!b.on),
+        origin,radius,selected:b.selected,row:b.bar }
+}
+fn paint_at(a: Figure,p: Paint,x: u64,y: u64) -> u32 {
+    let dx = std.num.min(x,a.w-1-x)
+    let dy = std.num.min(y,a.h-1-y)
+    let d = std.num.min(dx,dy)
+    if (if a.row { a.w-1-x } else { y }) < a.cut {
+        if d < (if a.selected { a.weight } else { a.edge }) && (x+y)/(a.edge*3)%2 == 0 {
+            return if a.selected { p.text } else { p.edge }
+        }
+        return p.bg
+    }
+    if a.selected && d < a.weight { return p.text }
+    let u = x.to_f32()-a.origin.x
+    let v = y.to_f32()-a.origin.y
+    let st = if a.radius < 0.0 || u*u+v*v <= a.radius*a.radius { a.new } else { a.old }
+    if a.row && a.h == 1 && st.rim != st.fill && x%2 == 1 { return p.bg }
+    if d < a.edge { st.rim } else { st.fill }
+}
+fn mono_dot(p: Paint,d: u32) -> u64 {
+    if d == p.bg || d == p.empty || d == p.wine { 0 }
+    else if d == p.solid { 1 } else if d == p.edge { 2 } else if d == p.red { 3 } else { 4 }
+}
+/// The page itself is left to the terminal, which may show something through it.
+fn under(p: Paint,d: u32) -> terminal.Color { if d == p.bg { .Default } else { rgb(d) } }
+fn put_half(mut g: terminal.Grid,x: u64,y: u64,a: u32,b: u32,p: Paint,mono: bool) {
+    if mono {
+        if (a == p.empty && (b == p.empty || b == p.bg)) || (b == p.empty && a == p.bg) {
+            terminal.put_char(mut g,x,y,std.text.Char('·'),ink(.Default))
+            return
+        }
+        let u = mono_dot(p,a)
+        let v = mono_dot(p,b)
+        let c: u32 = if u > v { '▀' } else if v > u { '▄' }
+            else { match u { 0 => ' ', 1 => '░', 2 => '▒', 3 => '▓', _ => '█' } }
+        terminal.put_char(mut g,x,y,std.text.Char(c),ink(.Default))
+        return
+    }
+    if a == b { terminal.put_char(mut g,x,y,std.text.Char(32),on(.Default,rgb(a))) }
+    else if a == p.bg { terminal.put_char(mut g,x,y,std.text.Char('▄'),ink(rgb(b))) }
+    else { terminal.put_char(mut g,x,y,std.text.Char('▀'),on(rgb(a),under(p,b))) }
+}
+fn cell_block(mut dots: Vec<u32>,w: u64,a: Figure,p: Paint) {
+    if a.x >= w || a.y*w >= dots.len() { return }
+    for y in 0..std.num.min(a.h,dots.len()/w-a.y) {
+        for x in 0..std.num.min(a.w,w-a.x) { dots[(y+a.y)*w+x+a.x] = paint_at(a,p,x,y) }
+    }
+}
+
+// A mapped image is already in pic.name. The same ACK releases both kinds
+// of transfer, including when a page turns again before the reply arrives.
+enum Pixels { Mapped, Buffer(Vec<u8>) }
+fn payload(mut pic: Picture,head: str,data: Pixels) needs { JobSys } {
+    match data {
+        .Mapped => {
+
+            pic.out.push_str("\u{1b}_G$head,f=32,t=s;${coded(pic.name)}\u{1b}\\")
+        },
+        .Buffer(bytes) => pic.push(head,bytes.view_of()),
+    }
+}
+// A normal placement behind selectable text. At most one transfer per
+// block is in flight. An ACK only needs a redraw if we missed a change.
+fn send_image(mut pic: Picture,a: Figure,data: Pixels,z: i64,now: u64) needs { JobSys } {
+    let cw = pic.cell_w
+    let ch = pic.cell_h
+    let id = if pic.front == pic.id { pic.id+1 } else { pic.id }
+    if id == pic.id { pic.sent_a = true } else { pic.sent_b = true }
+    pic.out.push_str("\u{1b}7\u{1b}[${a.y/ch+1};${a.x/cw+1}H")
+    payload(mut pic,"a=T,i=$id,p=1,z=$z,C=1,X=${a.x%cw},Y=${a.y%ch},s=${a.w},v=${a.h}",data)
+    if pic.front > 0 { pic.out.push_str("\u{1b}_Ga=d,d=I,i=${pic.front},q=2\u{1b}\\") }
+    pic.out.push_str("\u{1b}8")
+    pic.front = id
+    pic.expect(id,0,now)
+}
+fn level_strip(a: Figure,previous: u64) -> Rect {
+    let lo = std.num.min(a.cut,previous)
+    let hi = std.num.max(a.cut,previous)
+    if a.row { rect(a.w-hi,0,hi-lo,a.h) } else { rect(0,lo,a.w,hi-lo) }
+}
+fn pixel_block(mut pic: Picture,a: Figure,p: Paint,now: u64,z: i64) needs { JobSys } {
+    let pose: Vec<f32> = [a.x.to_f32(),a.y.to_f32(),a.w.to_f32(),a.h.to_f32(),a.cut.to_f32(),a.new.fill.to_f32(),
+        a.new.rim.to_f32(),a.radius,if a.selected { 1.0 } else { 0.0 },a.weight.to_f32(),a.edge.to_f32(),z.to_f32(),
+        if a.row { 1.0 } else { 0.0 },a.origin.x,a.origin.y,p.bg.to_f32()]
+    if pic.pose == pose { return }
+    if !pic.free() { pic.late = true; return }
+    // The same r=1, X=1 replacement proved by Picture.named. The ink in
+    // the other rows is independent of the level, even for a dashed rim.
+    let patch = false
+    let r = rect(0,0,a.w,a.h)
+    if pic.edits && pic.front != 0 && pic.pose.len() == pose.len() {
+        let previous = pic.pose[4]
+        pose[4] = previous
+        if pic.pose == pose { r = level_strip(a,previous.to_u64()); patch = true }
+        pose[4] = a.cut.to_f32()
+    }
+    let out = std.bytes.Bytes.with_capacity(r.w*r.h*4)
+    let line = std.bytes.Bytes.with_capacity(r.w*4)
+    let border = if a.selected { a.weight } else if a.new.rim != a.new.fill { a.edge } else { 0u64 }
+    for y in r.y..r.y+r.h {
+        // For a flat rectangle there are at most two distinct scanlines.
+        if a.radius >= 0.0 || a.cut > 0 || y == r.y || y == border || y+border == a.h {
+            line.clear()
+            for x in r.x..r.end() { line.push_u32_be((paint_at(a,p,x,y)<<8)|255) }
+        }
+        out.push_bytes(line.view_of())
+    }
+    if patch {
+        pic.push("a=f,i=${pic.front},r=1,X=1,x=${r.x},y=${r.y},s=${r.w},v=${r.h}",out.view_of())
+        pic.expect(pic.front,1,now)
+    } else { send_image(mut pic,a,.Buffer(std.bytes.Bytes.into_vec(move out)),z,now) }
+    pic.pose = move pose
+}
+// Keep the large flat centre of the smaller block resident across pages.
+fn flat_parts(mut figures: Vec<Figure>,a: Figure,p: Paint) {
+    let d = a.weight
+    figures.push(Figure { x:a.x+d,y:a.y+d,w:a.w-2*d,h:a.h-2*d,selected:false,..a })
+    let edge = if a.selected { p.text } else { a.new.fill }
+    let side = Figure { new:Style { fill:edge,rim:edge,..a.new },selected:false,..a }
+    for x in [a.x,a.x+a.w-d] { figures.push(Figure { x,y:a.y+d,w:d,h:a.h-2*d,..side }) }
+    for y in [a.y,a.y+a.h-d] { figures.push(Figure { y,h:d,..side }) }
+}
+fn paint_tiles(mut s: Desk,mut g: terminal.Grid,mut deck: Deck,i: Ink,now: u64) needs { JobSys } {
+    let p = s.field.paint
+    let fine = s.field.pixels
+    let cw = if fine { deck.slots[0].cell_w } else { 1u64 }
+    let ch = if fine { deck.slots[0].cell_h } else { 2u64 }
+    let open = s.c.a.picked > 0 && !overlay(s) && s.c.pane == 0
+    let dots = Vec.filled<u32>(if fine { 0 } else { s.cols*s.rows*2 },p.bg)
+    let figures: Vec<Figure> = []
+    if s.c.sheet != 0 && s.field.backdrop_w == s.cols && s.field.backdrop_h == s.rows {
+        let veil = tint(p.bg,p.solid)
+        for box in s.field.backdrop {
+            if !fine {
+                let r = box.cells()
+                if !s.mono {
+                    for y in r.y..r.y+r.h-1 { wash(mut g,r.x,y,r.w,rgb(veil)) }
+                }
+                continue
+            }
+            let b = Tile { k:HERE,path:"",label:"",kind:4,bytes:0,at:box }
+            let a = figure(b,p,cw,ch,now)
+            a.new.fill = veil
+            a.new.rim = veil
+            figures.push(move a)
+        }
+    }
+    for b in s.field.tiles {
+        if open && !b.selected { continue }
+        let a = figure(b,p,cw,ch,now)
+        if fine && b.role == .Rest && a.w*a.h >= 100000 && a.w > 2*a.weight && a.h > 2*a.weight
+            && !open && a.radius < 0.0 && a.cut == 0 && a.new.fill == a.new.rim {
+            flat_parts(mut figures,a,p)
+        } else { figures.push(a) }
+    }
+    if enlarged(s) && !figures.is_empty() {
+        let shade = tint(figures[0].new.fill,p.text)
+        for b in s.field.inside.blocks {
+            let a = figure(b,p,cw,ch,now)
+            a.new.fill = shade
+            a.new.rim = shade
+            figures.push(move a)
+        }
+    }
+    let n = 0u64
+    let packed = dense_page(s,deck,figures.view_of())
+    if packed > 0 {
+        paint_page(mut deck.slots[0],figures.view_of()[0..packed],p,now)
+        n = 1
+    }
+    for index in packed..figures.len() {
+        let a = figures[index]
+        if fine {
+            if n >= deck.slots.len() {
+                let slot = Picture.new(now+n)
+                slot.id = 8*(1+((deck.probe.id/8+n.to_u32())%0x1ffffe))
+                slot.cell_w = cw
+                slot.cell_h = ch
+                slot.stage = .Ready
+                slot.shared = deck.probe.shared
+                slot.edits = deck.probe.edits
+                deck.slots.push(move slot)
+            }
+            pixel_block(mut deck.slots[n],a,p,now,if open && n == 0 { -2 } else { -1 })
+            n += 1
+        } else { cell_block(mut dots,s.cols,a,p) }
+    }
+    for k in n..deck.slots.len() {
+        if deck.slots[k].sent_a || deck.slots[k].sent_b { hide_placement(mut deck.slots[k]) }
+    }
+    if !fine {
+        let r = area_of(s)
+        for y in r.y..r.y+r.h {
+            for x in 0..s.cols {
+                let k = y*2*s.cols+x
+                let a = dots[k]
+                let b = dots[k+s.cols]
+                if a != p.bg || b != p.bg { put_half(mut g,x,y,a,b,p,s.mono) }
+            }
+        }
+    }
+    if overlay(s) { menu_lines(mut s,mut g,area_of(s),p) }
+    else { tile_text(mut s,mut g,p,dots,figures,ch) }
+}
+// A selectable glyph can straddle the level. Use the same rounded cut as
+// the image. On light backgrounds black remains legible across both halves.
+fn label_ink(a: Figure,p: Paint,y: u64,ch: u64,dim: bool) -> u32 {
+    if a.cut > 0 && (a.cut == a.h || a.y+a.cut >= (y+1)*ch) {
+        return if dim { p.mute } else { p.name }
+    }
+    if p.on_red == 0xffffff && a.new.fill == p.red && (a.radius >= 0.0 || (a.cut > 0 && a.y+a.cut > y*ch)) {
+        return 0
+    }
+    if dim { a.new.sub } else { a.new.text }
+}
+fn tile_text(mut s: Desk,mut g: terminal.Grid,p: Paint,dots: [u32],figures: [Figure],ch: u64) {
+    if s.field.tiles.is_empty() { return }
+    if s.c.pane != 0 { place_labels(mut s,mut g,p,dots,figures,ch); return }
+    if s.c.a.picked > 0 {
+        if enlarged(s) { inside_text(mut s,mut g,p) }
+        return
+    }
+    if !s.c.a.scanning && s.field.view == 2 { list_labels(mut s,mut g,p); return }
+    let age = !s.c.a.scanning && s.field.view == 1
+    if age { age_labels(s,mut g,p) }
+    let words = 0u64
+    // The only split tile is the last (smaller) one, centre first.
+    for k in 0..s.field.tiles.len() {
+        let b = s.field.tiles[k]
+        let r = b.at.cells()
+        if b.role != .Departed && !s.c.a.scanning && !s.field.moving { s.hit(r,.Block,b.k) }
+        if age { continue }
+        if b.at.h < 3.0 || r.w < 8 || (words >= 33 && b.role != .Rest) { continue }
+        if std.text.str_width(b.label)+3 > r.w && !b.selected && b.role != .Rest && !s.c.a.scanning { continue }
+        let x = r.x+2
+        let y = if b.at.h < 4.0 && dots.is_empty() { r.y } else { r.y+1 }
+        if x >= s.cols || y >= s.rows-1 { continue }
+        let bg = if dots.is_empty() { terminal.Color.Default } else { under(p,dots[(2*y+1)*s.cols+x]) }
+        let fg = label_ink(figures[k],p,y,ch,false)
+        path_text(mut g,x,y,r.end()-1,b.label,if b.selected { strong(rgb(fg),bg) } else { on(rgb(fg),bg) })
+        words += b.label.split(" ").len()
+        let size = amount(b.bytes)
+        if b.at.h >= 6.0 && std.text.str_width(size)+3 <= r.w && y+1 < s.rows-1 {
+            let under = if dots.is_empty() { terminal.Color.Default } else { under(p,dots[(2*y+3)*s.cols+x]) }
+            let sub = label_ink(figures[k],p,y+1,ch,true)
+            let _ = say(mut g,x,y+1,r.end(),size,on(rgb(sub),under))
+            words += 2
+        }
+    }
+}

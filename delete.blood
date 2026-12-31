@@ -20,11 +20,15 @@ pub enum Level {
 }
 
 pub fn level_of(f: Finding, now: i64) -> Level {
+    level_at_age(f, f.built <= 0 || now - f.built < DAY_NS)
+}
+
+fn level_at_age(f: Finding, recent: bool) -> Level {
     if f.kind == Kind.PackageCache { return Level.Cache }
     if f.kind == Kind.DistBuild || f.kind == Kind.ZigOut || holds_clones(f.kind) { return Level.Precious }
     if f.risk == Risk.Review { return Level.Download }
     // Changed in the last day, or at an unknown time: a build may still be writing to it.
-    if f.built <= 0 || now - f.built < DAY_NS { return Level.Download }
+    if recent { return Level.Download }
     Level.Rebuild
 }
 

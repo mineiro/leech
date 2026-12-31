@@ -1,0 +1,120 @@
+namespace leech
+
+@derive(Copy, Eq, Show)
+enum Op {
+    Clean, History, LeftAlone, Menu, Keys, Prev, Next, First, Last, PgUp, PgDn, Tick,
+    Range, ExtendUp, ExtendDown, Open, Close, Back, Side, All, Builds, Downloads, Risk,
+    Search, Earlier, Later, Sort, Omit, OmitRisk, Release, Undo, Redo, Stop, Put, PutAll,
+    Finder, Protect, Copy, Choose, Again, Quit, Suspend, Cancel,
+    // Positioned controls.
+    Pick, Run, Inspect, Edit, Project, Block, None,
+}
+
+struct Binding { op: Op, title: str, keys: Vec<Key> }
+fn bind(op: Op, title: str, move keys: Vec<Key>) -> Binding { Binding { op, title: title.clone(), keys } }
+
+fn bindings() -> Vec<Binding> {
+    [
+        bind(.Clean, pane_name(0), [.Char('C')]),
+        bind(.History, pane_name(1), [.Char('H')]),
+        bind(.LeftAlone, pane_name(2), [.Char('L')]),
+        bind(.Menu, "Commands", [.Ctrl('k'), .Char(':'), .Cmd('k')]),
+        bind(.Keys, "All keys", [.Char('?')]),
+        bind(.Prev, "Up", [.Up, .Char('k')]),
+        bind(.Next, "Down", [.Down, .Char('j')]),
+        bind(.First, "First", [.Home, .Char('g')]),
+        bind(.Last, "Last", [.End, .Char('G')]),
+        bind(.PgUp, "Page up", [.PageUp, .Ctrl('u')]),
+        bind(.PgDn, "Page down", [.PageDown, .Ctrl('d')]),
+        bind(.Tick, "Tick or untick", [.Char(' ')]),
+        bind(.Range, "Mark a range, then Space", [.Char('v')]),
+        bind(.ExtendUp, "Extend up", [.GrowUp]),
+        bind(.ExtendDown, "Extend down", [.GrowDown]),
+        bind(.Open, "Open folder or receipt", [Key.Enter]),
+        bind(.Close, "Move across the field", [Key.Left, .Right]),
+        bind(.Back, "Close or clear search", [.Esc]),
+        bind(.Side, "By size, by age, list and The change", [.Tab, .BackTab]),
+        bind(.All, "Tick all shown except Needs a look", [.Char('a')]),
+        bind(.Builds, if std.os.macos() { "This Mac rebuilds these" } else { "This computer rebuilds these" }, [.Char('1')]),
+        bind(.Downloads, "These download again", [.Char('2')]),
+        bind(.Risk, "Needs a look", [.Char('3')]),
+        bind(.Search, "Search folders", [.Char('/')]),
+        bind(.Earlier, "Previous view", [.Char('[')]),
+        bind(.Later, "Next view", [.Char(']')]),
+        bind(.Sort, "Largest or oldest first", [.Char('s')]),
+        bind(.Omit, "Leave out", [.Char('x')]),
+        bind(.OmitRisk, "Leave out all that need a look", [.Char('X')]),
+        bind(.Release, "Let go of what’s ticked", [.Char('D'), .Cmd(terminal.KEY_BACKSPACE)]),
+        bind(.Undo, "Undo", [.Char('u')]),
+        bind(.Redo, "Redo a tick", [.Char('U')]),
+        bind(.Stop, "Stop", [.Char('S')]),
+        bind(.Put, "Put back", [.Char('p')]),
+        bind(.PutAll, "Put back all", [.Char('P')]),
+        bind(.Finder, reveal_title(false), [.Char('f')]),
+        bind(.Protect, "Never offer this / Offer again", [.Char('n')]),
+        bind(.Copy, "Copy permanent delete commands", [.Char('c')]),
+        bind(.Choose, "Choose another folder…", [.Char('o')]),
+        bind(.Again, "Rescan", [.Char('r')]),
+        bind(.Quit, "Quit", [.Char('q')]),
+        bind(.Suspend, "Suspend", [.Ctrl('z')]),
+        bind(.Cancel, "Cancel and quit", [.Ctrl('c')]),
+        bind(.Project, "Take or put down this project", [.Char('t')]),
+    ]
+}
+
+fn key_name(k: Key) -> str {
+    match k {
+        .Char(' ') => "Space",
+        .Char(code) => { let t = ""; std.text.push_scalar(mut t, code); t },
+        .Cmd(code) => if code == terminal.KEY_BACKSPACE { "⌘⌫" } else { "⌘K" },
+        .Ctrl(code) => { let t = "^"; std.text.push_scalar(mut t, code - 32); t },
+        .Enter => "Enter", .Left => "←", .Right => "→", .Up => "↑", .Down => "↓",
+        .Home => "Home", .End => "End", .PageUp => "PgUp", .PageDown => "PgDn",
+        .Tab => "Tab", .BackTab => "⇧Tab", .GrowUp => "⇧↑", .GrowDown => "⇧↓", .Esc => "Esc",
+        _ => "",
+    }
+}
+
+fn lookup_key(table: [Binding], key: Key) -> Op {
+    for b in table { if b.keys.contains(key) { return b.op } }
+    .None
+}
+
+fn shortcut(table: [Binding], op: Op) -> str {
+    for b in table { if b.op == op { return key_name(b.keys[0]) } }
+    ""
+}
+
+fn reveal_title(short: bool) -> str {
+    if !std.os.macos() { return if short { "Show" } else { "Show folder" } }
+    if short { "Finder" } else { "Show in Finder" }
+}
+
+/// An extra action names its binding in this same table. Keys, clicks
+/// and command searches consequently share the same guard and handler.
+priv fn terminal_choices(scanning: bool, busy: bool) -> Vec<Choice> {
+    let choices: Vec<Choice> = []
+    if scanning { return choices }
+    let table = bindings()
+    for i in 0..table.len() {
+        let b = table[i]
+        match b.op {
+            .Search | .Sort | .Risk | .All | .OmitRisk | .Undo | .Redo | .Side | .Range | .Tick | .Omit | .Put | .PutAll | .Protect | .Finder | .Quit | .Project => {},
+            .Stop => if !busy { continue },
+            _ => continue,
+        }
+        choices.push(Choice { title: b.title.clone(), hint: "", action: .Extra(i) })
+    }
+    choices
+}
+
+fn terminal_key(m: Act) -> str {
+    let table = bindings()
+    let op: Op = match m {
+        .Tab(0) => .Clean, .Tab(1) => .History, .Tab(2) => .LeftAlone,
+        .Again => .Again, .Choose => .Choose, .Help => .Keys, .Stop => .Stop,
+        .Release(_) => .Release, .Copy(_) => .Copy, .Add(1) => .Builds, .Add(2) => .Downloads,
+        .Ignore => .Back, .Extra(i) => table[i].op, _ => .Open,
+    }
+    shortcut(table, op)
+}

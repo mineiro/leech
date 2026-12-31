@@ -1,0 +1,196 @@
+namespace leech
+
+// A record points back into the window's diff, never into the filesystem.
+// Logged paths are display text only. Only .Receipt carries a live slot.
+struct Record {
+    line: u64, name: str, title: str, bytes: u64, fate: Fate, note: str = "", slot: u64 = HERE,
+}
+fn read_receipt(mut s: Desk) {
+    // Put back changes the order of the core's outcome groups. Follow the
+    // actual item across that change, not its previous line number.
+    let keep = if s.opened && !s.field.paper && !s.field.records.is_empty() {
+        s.field.records[record_at(s)].slot
+    } else { HERE }
+    s.field.records.clear()
+    let title = ""
+    let old = s.c.older ?? HERE
+    for k in 0..s.lines.len() {
+        match s.lines[k] {
+            .Heading(text,_,_,bytes) => {
+                title = text.clone()
+                let at = s.field.records.len()
+                if old < s.c.old.len() && at < s.c.old[old].rows.len() {
+                    let x = s.c.old[old].rows[at]
+                    let note = if !x.remainder.is_empty() { "Remaining files: ${x.remainder}" }
+                        else if x.action == "start" && x.how == "delete" { "Also check: ${aside_name(x.path)}" }
+                        else if x.fate == .Failed && x.action.starts_with("skipped: ") { x.action.clone() } else { "" }
+                    s.field.records.push(Record { line:k,name:x.path.clone(),title:title.clone(),bytes,fate:x.fate,note })
+                }
+            },
+            .Receipt(j,i) => {
+                let item = s.c.history[j].items[i]
+                let name = escaped(tilde(item.folder.finding.path,s.c.home))
+                let note = match item.fate {
+                    .Aside => "Moved aside: ${escaped(tilde(aside_name(item.folder.finding.path),s.c.home))}",
+                    .Partial => "Remaining files: ${printable(tilde(item.detail[PARTIAL.len()..item.detail.len()].clone(),s.c.home))}",
+                    .Failed => printable(item.detail),
+                    .Unknown => "Last known original location: $name",
+                    .Gone => "+ ${restore_cmd(item.folder)}",
+                    _ => printable(item.issue),
+                }
+                if i == keep { s.line = k }
+                s.field.records.push(Record { line:k,name,title:title.clone(),bytes:item.folder.finding.bytes,fate:item.fate,note,slot:i })
+            },
+            _ => {},
+        }
+    }
+    if s.field.records.is_empty() { s.opened = false }
+}
+fn record_at(s: Desk) -> u64 {
+    let at = 0u64
+    for k in 0..s.field.records.len() {
+        if s.field.records[k].line > s.line { break }
+        at = k
+    }
+    at
+}
+fn session_totals(s: Desk,k: u64) -> (str,Totals) {
+    let n = history_count(s.c)
+    if k >= n { return ("",Totals {}) }
+    let (stamp,t) = if k < s.c.history.len() {
+        let b = s.c.history[s.c.history.len()-1-k]
+        (std.time.format_rfc3339(b.at),totals(b))
+    } else {
+        let e = s.c.old[n-1-k]
+        (e.at.clone(),e.sums.clone())
+    }
+    (stamp[0..std.num.min(16u64,stamp.len())].clone().replace("T"," "),t)
+}
+fn timeline(mut s: Desk,r: Rect) -> Vec<Tile> {
+    let n = history_count(s.c)
+    s.page = std.num.max(1u64,r.w/5)
+    s.hist = limit(s.hist,n)
+    let start = s.hist/s.page*s.page
+    let stop = std.num.min(n,start+s.page)
+    let step = std.num.min(16u64,r.w/std.num.max(1u64,stop-start))
+    let blocks: Vec<Tile> = []
+    let most = 1u64
+    for k in start..stop {
+        let (stamp,t) = session_totals(s,k)
+        most = std.num.max(most,t.freed)
+        blocks.push(Tile { role:.Round,k,path:":round/$k",label:stamp,bytes:t.freed,
+            kind:if t.freed > 0 { 1 } else if t.trash > 0 { 2 } else { 4 },selected:k == s.hist })
+    }
+    let base = (r.y+r.h-2)*2
+    for b in mut blocks {
+        let h = std.f32.max(2.0,(r.h*2-10).to_f32()*b.bytes.to_f32()/most.to_f32())
+        let x = r.x+(r.w-(stop-start)*step)/2+(stop-1-b.k)*step
+        b.goal = box2(x.to_f32(),base.to_f32()-h,(step-2).to_f32(),h)
+    }
+    blocks
+}
+fn receipt_map(mut s: Desk,r: Rect) -> Vec<Tile> {
+    let n = s.field.records.len()
+    let at = record_at(s)
+    if at < n { s.line = s.field.records[at].line }
+    s.page = std.num.clamp(r.w*(r.h-2)/100,4u64,36u64)
+    let start = at/s.page*s.page
+    let blocks: Vec<Tile> = []
+    for k in start..std.num.min(n,start+s.page) {
+        let v = s.field.records[k]
+        // A previous round may still be in the worker when another
+        // starts. The new round's grace never refills an expired slot.
+        let waiting = v.fate == .Waiting && timed_batch(s.c,s.c.selected)
+        let kind = if waiting { 1u64 } else if v.fate == .Trash || v.fate == .Moving || v.fate == .Putting { 2 }
+            else if v.fate == .Back { 1 } else { 4 }
+        let dry = v.fate == .Gone || v.fate == .Missing || (v.fate == .Waiting && !waiting)
+        let parts = v.name.split("/")
+        let label = if parts.len() >= 2 { "${parts[parts.len()-2]}/${parts[parts.len()-1]}" } else { v.name.clone() }
+        let id = if v.slot == HERE { "log/$k" } else { "live/${s.c.selected}/${v.slot}" }
+        blocks.push(Tile { role:.Record,k:v.line,path:":record/$id",label,bytes:v.bytes,kind,
+            waiting,on:waiting,level:if dry { 0.0 } else { 1.0 },selected:k == at })
+    }
+    blocks.sort_by { a,b => if a.bytes == b.bytes { a.path.cmp(b.path) } else { b.bytes.cmp(a.bytes) } }
+    treemap(mut blocks,plane(rect(r.x,r.y,r.w,r.h-2)))
+    blocks
+}
+fn left_info(s: Desk,k: u64) -> (str,str) {
+    let a = s.c.guarded.len()
+    let b = a+s.c.kept.len()
+    let d = b+s.c.synced.len()
+    let e = left_count(s.c)
+    let (reason,path) = if k < a { ("Protected",s.c.guarded[k].clone()) }
+        else if k < b { ("Tracked by git",s.c.kept[k-a].clone()) }
+        else if k < d { ("Synced",s.c.synced[k-b].clone()) }
+        else if k < e { ("Remaining files",s.c.remnants[k-d].clone()) }
+        else if k < e+s.sims.len() {
+            let x = s.sims[k-e]
+            return ("Simulator · q prints commands only","${escaped(x.name)} · ${amount(x.bytes)}")
+        } else if k < s.left_rows() { ("Protected path not found",s.missing_guards[k-e-s.sims.len()].clone()) }
+        else { return ("","") }
+    (reason,escaped(tilde(path,s.c.home)))
+}
+fn left_map(mut s: Desk,r: Rect) -> Vec<Tile> {
+    s.page = std.num.clamp(r.w*r.h/128,4u64,28u64)
+    let start = s.left/s.page*s.page
+    let blocks: Vec<Tile> = []
+    for k in start..std.num.min(start+s.page,s.left_rows()) {
+        let label = left_info(s,k).1
+        let base = left_count(s.c)
+        let on = k >= base && k-base < s.sims.len() && s.sims[k-base].latched
+        // The scanner deliberately doesn't descend into these paths.
+        // Equal weights indicate no measurements are available.
+        blocks.push(Tile { role:.Alone,k,path:":left/$k",label,bytes:0,kind:if on { 1 } else { 4 },on,selected:k == s.left })
+    }
+    treemap(mut blocks,plane(r))
+    blocks
+}
+fn place_key(mut s: Desk,key: Key) -> bool {
+    if key == .Left || key == .Right || key == .Up || key == .Down {
+        if s.c.pane == 1 && !s.opened {
+            navigate_desk(mut s,if key == .Left || key == .Down { Op.Next } else { Op.Prev })
+        } else if s.field.paper {
+            navigate_desk(mut s,if key == .Right || key == .Down { Op.Next } else { Op.Prev })
+        } else {
+            let x = if key == .Left { -1.0f32 } else if key == .Right { 1.0f32 } else { 0.0f32 }
+            let y = if key == .Up { -1.0f32 } else if key == .Down { 1.0f32 } else { 0.0f32 }
+            let k = spatial(s,x,y)
+            if k != HERE { select_tile(mut s,k) }
+        }
+        return true
+    }
+    false
+}
+fn place_action(mut s: Desk,op: Op,arg: u64) -> bool {
+    if op == .Block {
+        if s.field.moving { return true }
+        if s.c.pane == 1 && !s.opened { operate(mut s,.Open,arg,false) }
+        else {
+            select_tile(mut s,arg)
+            if s.c.pane == 2 && arg >= left_count(s.c) { operate(mut s,.Tick,arg,false) }
+        }
+        return true
+    }
+    if op == .Back && !s.opened { operate(mut s,.Clean,HERE,false); return true }
+    if s.c.pane != 1 || !s.opened { return false }
+    if op == .Side || op == .Open || (op == .Back && s.field.paper) {
+        s.field.paper = !s.field.paper
+        if !s.field.paper && !s.field.records.is_empty() { s.line = s.field.records[record_at(s)].line }
+        return true
+    }
+    if !s.field.paper && motion_of(op) && !s.field.records.is_empty() {
+        let k = moved(record_at(s),op,s.field.records.len(),s.page)
+        s.line = s.field.records[k].line
+        return true
+    }
+    false
+}
+
+fn other_view(mut s: Desk,r: Rect,now: u64) {
+    if !s.opened { s.field.paper = false }
+    let blocks = if overlay(s) || s.field.paper { [] }
+        else if s.c.pane == 2 { left_map(mut s,r) }
+        else if !s.opened { timeline(mut s,r) }
+        else { receipt_map(mut s,r) }
+    evolve(mut s,move blocks,now,false)
+}

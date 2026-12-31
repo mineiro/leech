@@ -65,6 +65,8 @@ pub struct Scanner {
     places: Places
     home: str
     reach: Reach = Reach {},
+    /// The terminal's folder choices last only for its session.
+    remember_choice: bool = true,
     slice_ns: u64 = 12000000,
     /// When the scan started, in Unix nanoseconds, which ages are counted from.
     now: i64
@@ -76,15 +78,19 @@ pub fn Scanner.new(home: str, reach: Reach) -> Scanner needs { Disk } {
 }
 
 pub fn open_change(mut c: ChangeState, mut s: Scanner, root: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, Disk } {
-    if s.home.starts_with("/") {
-        c.home = s.home.clone()
-        c.log = log_of(s.home)
-        c.guard_file = protected_file(s.home)
+    load_history(mut c, s.home)
+    if !root.is_empty() { change_scan(mut c, mut s, root) } else { c.a.welcome = true; c.a.starts = starting_places(s.home) }
+}
+
+fn load_history(mut c: ChangeState, home: str) needs { std.sys.Env, std.sys.Fs } {
+    if home.starts_with("/") {
+        c.home = home.clone()
+        c.log = log_of(home)
+        c.guard_file = protected_file(home)
         let text: Option<str> = try std.sys.Fs.read_text(c.log)
-        if text is .Some(log) { c.old = earlier(log, s.home) }
+        if text is .Some(log) { c.old = earlier(log, home) }
         else { c.log_error = std.sys.Fs.exists(c.log) ?? true }
     }
-    if !root.is_empty() { change_scan(mut c, mut s, root) } else { c.a.welcome = true; c.a.starts = starting_places(s.home) }
 }
 
 pub fn change_scan(mut c: ChangeState, mut s: Scanner, root: str) needs { std.sys.Clock, std.sys.Env, std.sys.Stdio, Disk } {
@@ -108,6 +114,8 @@ pub fn begin_change(mut c: ChangeState, mut s: Scanner, move p: Places, now: i64
     s.places = move p
     c.guard_file = s.places.guards.file.clone()
     s.now = now
+    c.cache_scan = s.places.caches
+    if c.cache_notice { clear_cache_notice(mut c) }
     // Exclude waiting folders in the scanner itself, including their aliases.
     // The deleter keeps its own places, without these temporary protections.
     let scope = s.places.clone()
@@ -166,7 +174,10 @@ pub fn scan_change_some(mut c: ChangeState, mut s: Scanner, stop: bool) needs { 
     scan_label(mut c, tilde(scan.at, s.home))
     if more && !stop {
         s.scan = .Some(move scan)
-        if before != complete { branches(mut c) }
+        if before != complete {
+            if c.cache_scan { weigh_builds(mut c) }
+            branches(mut c)
+        }
         return
     }
     c.a.scanning = false
@@ -177,6 +188,16 @@ pub fn scan_change_some(mut c: ChangeState, mut s: Scanner, stop: bool) needs { 
         let selected: Map<str, u64> = Map.new()
         for i in 0..c.previous.len() {
             if c.previous[i].latched { selected.insert(c.previous[i].finding.path.clone(), i) }
+        }
+        // Restore unchanged cache ticks first. Compare the builds with
+        // their effective level on both sides of the rescan.
+        if c.cache_scan {
+            for f in mut c.a.folders {
+                if f.finding.kind == Kind.PackageCache && selected.lookup(f.finding.path) is .Some(i) {
+                    f.latched = same_finding(c.previous[i], f)
+                }
+            }
+            weigh_builds(mut c)
         }
         for f in mut c.a.folders {
             if selected.lookup(f.finding.path) is .Some(i) {
@@ -233,7 +254,7 @@ pub fn scan_chosen(mut c: ChangeState, mut s: Scanner, path: str) needs { std.sy
     if c.a.scanning { return }
     let root = expand(path, s.home)
     change_scan(mut c, mut s, root)
-    if c.a.scanning { remember(root) }
+    if c.a.scanning && s.remember_choice { remember(root) }
 }
 
 pub fn change_effects(mut c: ChangeState, mut s: Scanner, mut held: Option<std.sys.Fs.Lock>) -> Vec<HostEffect> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, Disk, Reaper, std.tasks.Tasks } {

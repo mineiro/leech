@@ -1,5 +1,22 @@
 namespace leech
 
+/// Match a whole directory component, including caches several levels deep.
+pub fn rebuilds_from(source: str, path: str) -> bool {
+    !source.is_empty() && path.len() > source.len() && path.byte(source.len()) == 47 && path.starts_with(source)
+}
+
+/// The scan evidence stays intact for the recheck. Only the destination
+/// depends on what else is being removed.
+fn loses_downloads(f: Finding, caches: [str]) -> bool {
+    if f.source.is_empty() { return false }
+    for path in caches { if rebuilds_from(f.source, path) { return true } }
+    false
+}
+
+fn planned_level(f: Finding, own: Level, caches: [str]) -> Level {
+    if loses_downloads(f, caches) { .Download } else { own }
+}
+
 /// Where package managers keep their downloads. Paths are absolute, or empty if unknown.
 pub struct Stores {
     pub home: str,

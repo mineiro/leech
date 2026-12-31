@@ -1,0 +1,372 @@
+namespace leech
+
+test "a cache tick repaints a settled build in all three arrangements" {
+    provide { std.sys.MemFs, Disk.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        let (c, _) = cache_trial()?
+        let s = Desk { c, keys: bindings(), reduced: true }
+        let build = folder_index(s.c, "/w/tool/target") ?? HERE
+        take_ticks(mut s.c, [build], true)
+        for view in 0..3 {
+            s.field.view = view
+            reconcile(mut s)
+            update(mut s,1)
+            for b in s.field.tiles {
+                if b.path == "/h/.cargo/registry" { select_tile(mut s,b.k); break }
+            }
+            update(mut s,2)
+            for on in [true, false] {
+                dispatch(mut s,.Tick,HERE,true)
+                reconcile(mut s)
+                update(mut s,3)
+                let seen = false
+                for b in s.field.tiles {
+                    if b.path != "/w/tool/target" { continue }
+                    seen = true
+                    assert b.on && b.permanent != on && b.kind == (if on { 2 } else { 1 })
+                    assert style_of(s.field.paint,b,true).fill == (if on { s.field.paint.wine } else { s.field.paint.red })
+                }
+                assert seen && s.field.pair.trash == (if on { 1 } else { 0 })
+            }
+        }
+    }
+}
+
+test "same paths change arrangements; the project shortcut leaves risk alone" {
+    let s = sample()
+    s.reduced = true
+    update(mut s,1)
+    assert s.field.tiles.len() == 3
+    select_tile(mut s,s.field.tiles[1].k)
+    let _ = field_action(mut s,.Project,HERE)
+    assert s.c.a.folders[1].latched && !s.c.a.folders[2].latched
+    reconcile(mut s)
+    change_view(mut s,1)
+    update(mut s,2)
+    assert s.field.tiles[current(s)].path == "/h/web/node_modules"
+    change_view(mut s,1)
+    update(mut s,3)
+    assert s.field.tiles[0].on && s.field.tiles[0].bar && s.field.tiles.len() == 3
+    assert s.field.list[0].index == HERE && s.lines[0] is .Heading(_,2,1,_)
+    dispatch(mut s,.Omit,HERE,true)
+    assert s.c.a.latched() == 0
+}
+
+test "with motion on, an empty log starts and stays idle" {
+    let s = sample()
+    update(mut s,1)
+    update(mut s,50000001)
+    assert s.c.history.is_empty() && s.field.tiles.len() == 3 && s.wake == 0
+}
+
+test "settled focus and single ticks use current rows; a new filter invalidates both" {
+    let s = sample()
+    for view in [0u64,1] {
+        s.field.view = view
+        s.reduced = true
+        send_action(mut s.c,.ClearSearch)
+        reconcile(mut s)
+        update(mut s,1)
+        select_tile(mut s,s.field.tiles[1].k)
+        update(mut s,2)
+        assert current(s) == 1 && s.field.tiles[1].selected && !s.field.tiles[0].selected
+        let path = s.field.tiles[1].path.clone()
+        dispatch(mut s,.Tick,HERE,false)
+        reconcile(mut s)
+        update(mut s,3)
+        assert s.field.tiles[1].on && s.field.tiles[1].path == path && s.field.pair.pick
+        assert s.sum == selection(s.c.a) && s.field.pair.delete+s.field.pair.trash == 1
+        dispatch(mut s,.Tick,HERE,false)
+        send_action(mut s.c,.Filter(3))
+        reconcile(mut s)
+        update(mut s,4)
+        assert s.field.tiles.len() == 1 && s.field.tiles[0].kind == 3 && !s.field.pair.pick
+    }
+}
+
+test "all permanent levels follow the current deadline, including a reset and Undo" {
+    let s = sample()
+    let blocks = [Tile { k,role:.Departed,path:"/$k",label:"$k",bytes:k,waiting:k<9,on:true,
+        goal:box2(k.to_f32(),1.0,1.0,20.0) } for k in 0..10]
+    for ns in [GRACE,GRACE/2,1,GRACE,GRACE/4] {
+        s.c.remaining = ns
+        evolve(mut s,blocks.clone(),1,false)
+        for t in s.field.tiles {
+            assert t.level == (if t.k == 9 { 1.0 } else { ns.to_f32()/GRACE.to_f32() })
+            let a = figure(t,Paint {},1,2,1)
+            assert a.cut < a.h
+        }
+    }
+    s.c.remaining = 0
+    for b in mut blocks { b.role = .Folder; b.waiting = false }
+    evolve(mut s,move blocks,2,false)
+    for t in s.field.tiles { assert t.level == 1.0 && t.turn == 0 }
+    assert level(1000000001,true) == 0.25 && level(1000000000,true) == 0.125
+}
+
+test "receipt labels stay legible on each side of the moving level" {
+    for dark in [true,false] {
+        let p = paints(colours(dark))
+        let b = Tile { role:.Record,k:0,path:"",label:"target",bytes:1,waiting:true,on:true,
+            at:box2(2.0,14.0,20.0,20.0),level:0.5 }
+        for (cw,ch) in [(1u64,2u64),(17,33)] {
+            let a = figure(b,p,cw,ch,0)
+            assert label_ink(a,p,8,ch,false) == p.name
+            assert label_ink(a,p,8,ch,true) == p.mute
+            assert label_ink(a,p,14,ch,false) == p.on_red
+            assert label_ink(a,p,14,ch,true) == p.dim_red
+            if !dark && ch == 33 {
+                assert a.y+a.cut > 12*ch && a.y+a.cut < 13*ch
+                assert label_ink(a,p,12,ch,false) == 0 && label_ink(a,p,12,ch,true) == 0
+            }
+        }
+    }
+}
+
+test "keys snap, clicks spread from the pointer, travel is bounded" {
+    let s = sample()
+    update(mut s,1)
+    let k = s.field.tiles[0].k
+    select_tile(mut s,k)
+    dispatch(mut s,.Tick,HERE,false)
+    reconcile(mut s)
+    update(mut s,2)
+    assert s.field.tiles[0].on && s.field.tiles[0].turn == 0 && s.wake == 0
+    dispatch(mut s,.Block,k,true)
+    reconcile(mut s)
+    update(mut s,3)
+    s.field.pointer = pt(6.5,19.0)
+    dispatch(mut s,.Block,k,true)
+    reconcile(mut s)
+    update(mut s,4)
+    assert s.field.tiles[0].turn == 4 && s.field.tiles[0].origin.x == 6.5 && !s.field.moving
+    update(mut s,140000004)
+    assert s.field.tiles[0].turn == 0 && s.wake == 0
+    change_view(mut s,1)
+    update(mut s,150000000)
+    assert s.field.moving
+    update(mut s,400000000)
+    assert !s.field.moving && s.wake == 0
+}
+
+test "child size totals survive bounded display and resizing" {
+    let c = Contents {}
+    for k in 1..101 { c.include("$k",k) }
+    assert c.top.len() == 48 && c.top[0].bytes == 100
+    for r in [rect(2,7,116,27),rect(2,5,56,11)] {
+        c.arrange(r)
+        let total = 0u64
+        for b in c.blocks {
+            assert b.role == .Child && b.k == HERE
+            total += b.bytes
+        }
+        assert total == 5050
+    }
+}
+
+test "only downloads have a rim while untaken; a vanished slot never becomes a row" {
+    let s = sample()
+    let f = folder_tile(s.c.a.folders[1],HERE)
+    assert !chosen(s,f)
+    for dark in [true,false] {
+        let p = paints(colours(dark))
+        assert f.kind == 2 && style_of(p,f,false).rim == p.edge
+        let look = folder_tile(s.c.a.folders[2],2)
+        assert look.kind == 3 && style_of(p,look,false).rim == p.empty
+        assert style_of(p,look,false).fill == p.empty
+    }
+    s.field.moving = true
+    dispatch(mut s,.Block,0,true)
+    assert s.c.a.latched() == 0
+    s.field.moving = false
+    s.field.pointer_scan = true
+    dispatch(mut s,.Block,0,true)
+    assert s.c.a.latched() == 0 && !s.field.pointer_scan
+    dispatch(mut s,.Block,0,true)
+    assert s.c.a.latched() == 1
+}
+
+test "a missing protected path is neither a simulator nor an offer" {
+    let s = sample()
+    s.missing_guards = ["/h/typo"]
+    dispatch(mut s,.LeftAlone,HERE,false)
+    reconcile(mut s)
+    update(mut s,1)
+    assert left_info(s,0).0 == "Protected path not found" && s.field.tiles.len() == 1
+    dispatch(mut s,.Block,0,true)
+    dispatch(mut s,.Tick,HERE,false)
+    dispatch(mut s,.Protect,HERE,false)
+    assert s.c.effects.is_empty() && s.c.a.latched() == 0
+}
+
+test "a package cache needs a look but goes for good when taken" {
+    let s = sample()
+    let f = s.c.a.folders[0].clone()
+    f.level = .Cache
+    f.finding.kind = .PackageCache
+    let b = folder_tile(f,0)
+    assert b.kind == 3 && b.permanent
+    for dark in [true,false] {
+        let p = paints(colours(dark))
+        assert style_of(p,b,false).fill == p.empty && style_of(p,b,false).rim == p.empty
+        assert style_of(p,b,true).fill == p.red && style_of(p,b,true).rim == p.red
+    }
+}
+
+test "separate focus strips leave every pixel of the smaller block unchanged" {
+    for selected in [false,true] {
+        let p = Paint {}
+        let b = Tile { role:.Rest,kind:4,k:SMALLER,bytes:1,label:"smaller",path:":rest",
+            selected,at:box2(2.0,4.0,14.0,8.0) }
+        let a = figure(b,p,17,33,1)
+        let parts: Vec<Figure> = []
+        flat_parts(mut parts,a,p)
+        let w = a.x+a.w
+        let whole = Vec.filled<u32>(w*(a.y+a.h),0)
+        let split = whole.clone()
+        cell_block(mut whole,w,a,p)
+        for v in parts { cell_block(mut split,w,v,p) }
+        assert split == whole
+    }
+}
+
+test "the packed page and a clipped focus edit match individual placements, including gutters" {
+    for dark in [true,false] {
+        let p = paints(colours(dark))
+        let blocks: Vec<Figure> = []
+        let dots = Vec.filled<u32>(256*128,0)
+        for k in 0..6 {
+            let b = Tile { kind:k%3+1,k,bytes:1,label:"",path:"",on:k >= 3,selected:k%2 == 0,
+                at:box2((k%3*4+1).to_f32(),(k/3*3+1).to_f32(),3.0,2.0) }
+            let a = figure(b,p,17,33,1)
+            cell_block(mut dots,256,a,p)
+            blocks.push(a)
+        }
+        for r in [rect(0,0,256,128),rect(27,18,120,66)] {
+            let pic = Picture.new(5)
+            let .Buffer(out) = provide { JobSys } { page_pixels(mut pic,blocks.view_of(),r,p) } else { assert false; return }
+            let expected = std.bytes.Bytes.new()
+            for y in r.y..r.y+r.h {
+                for x in r.x..r.end() {
+                    let d = dots[y*256+x]
+                    expected.push_u32_be(if d == 0 { 0 } else { (d<<8)|255 })
+                }
+            }
+            assert out == std.bytes.Bytes.into_vec(move expected)
+        }
+    }
+}
+
+test "a new countdown cannot refill or remove an expired worker slot" {
+    let s = sample()
+    let places = Places { root:"",derived:"",xcode:false,stores:Stores { home:"",cargo:"",gradle:"" },caches:false,guards:Guards { file:"",paths:[],missing:[] } }
+    for k in 0..2 {
+        let item = Item { folder:s.c.a.folders[k].clone(),fate:.Waiting,step:1,root:s.c.a.root_shown.clone() }
+        s.c.history.push(Batch { items:[item],step:1,at:std.time.Timestamp { ns:1 },places:places.clone() })
+    }
+    s.c.deleting = [0]
+    s.c.remaining = GRACE/2
+    s.c.a.folders.clear()
+    reset_rows(mut s.c)
+    reconcile(mut s)
+    update(mut s,1)
+    assert s.field.tiles.len() == 2 && s.field.tiles[0].level == 0.0 && s.field.tiles[1].level == 0.5
+    assert current(s) == HERE
+    s.field.records = [Record { line:0,name:"/h/a",title:"",bytes:100,fate:.Waiting,slot:0 }]
+    for j in 0..2 {
+        s.c.selected = j
+        let blocks = receipt_map(mut s,area_of(s))
+        evolve(mut s,move blocks,1,true)
+        assert s.field.tiles[0].level == (if j == 0 { 0.0 } else { 0.5 })
+    }
+    dispatch(mut s,.History,HERE,false)
+    for j in 0..2 {
+        history_at(mut s,1-j)
+        reconcile(mut s)
+        update(mut s,2)
+        let title = if j == 0 { "Being deleted for good" } else { "Waiting to delete for good" }
+        assert s.field.records[0].title == title
+        assert history_summary(s,session_totals(s,s.hist).1).starts_with(title)
+    }
+    dispatch(mut s,.Clean,HERE,false)
+    s.c.flight = .Some(Slot { j:0,i:0 })
+    receive_change(mut s.c,Reply { result:.Reaped(.Deleted,.None) })
+    s.refresh = true
+    reconcile(mut s)
+    update(mut s,2)
+    assert s.field.tiles.len() == 1 && s.field.tiles[0].level == 0.5
+}
+
+test "records keep core outcome lines, live slots, warnings and recovery paths" {
+    let s = sample()
+    let places = Places { root:"",derived:"",xcode:false,stores:Stores { home:"",cargo:"",gradle:"" },caches:false,guards:Guards { file:"",paths:[],missing:[] } }
+    let batch = Batch { step:1,unsaved:true,at:std.time.Timestamp { ns:1 },places }
+    for fate in [Fate.Gone,.Trash,.Aside,.Failed,.Missing,.Unknown,.Partial,.Back] {
+        let detail = if fate == .Partial { "${PARTIAL}/h/.remaining" } else { "it was replaced" }
+        batch.items.push(Item { folder:s.c.a.folders[0].clone(),fate,step:1,root:"/h",detail })
+    }
+    s.c.history.push(move batch)
+    s.reduced = true
+    dispatch(mut s,.History,HERE,false)
+    reconcile(mut s)
+    update(mut s,1)
+    assert s.field.tiles.len() == 1 && s.field.tiles[0].bytes == 4000000
+    assert s.lines[0] is .Warn(_)
+    dispatch(mut s,.Open,HERE,false)
+    update(mut s,2)
+    assert s.field.records.len() == 8 && s.field.tiles.len() == 8
+    for t in s.field.tiles {
+        s.line = t.k
+        let r = s.field.records[record_at(s)]
+        assert s.lines[t.k] is .Receipt(0,_) && t.k == r.line
+        match r.fate {
+            .Gone | .Missing => assert t.level == 0.0,
+            .Back => assert t.kind == 1 && t.level == 1.0,
+            .Aside => assert r.note.contains(".target.leech-deleting"),
+            .Unknown => assert r.note.contains("original location"),
+            .Partial => assert r.note.contains(".remaining"),
+            .Failed => assert r.note.contains("replaced"),
+            .Trash => {
+                assert t.kind == 2
+                dispatch(mut s,.Put,HERE,false)
+                assert s.c.effects[0] is .Put(0,.Some(1))
+            },
+            _ => assert false,
+        }
+    }
+}
+
+test "the large number in History is space, never a count, and never counts the Trash as freed" {
+    assert history_bytes(Totals { wait:2,waiting_bytes:900,gone:1,freed:500,trash:1,trash_bytes:300 }) == 900
+    assert history_bytes(Totals { gone:2,freed:500,trash:3,trash_bytes:300 }) == 500
+    assert history_bytes(Totals { trash:3,trash_bytes:300,moving:1,moving_bytes:50 }) == 350
+    assert history_bytes(Totals { back:3,left:2 }) == 0
+    assert big_amount(578000000).0 == "578" && big_amount(578000000).1 == "MB"
+    assert big_amount(8100000000).0 == "8.1" && big_amount(8100000000).1 == "GB"
+}
+
+fn c(a: u32,b: u32) -> f32 { ui.tokens.contrast_ratio(a,b) }
+test "blocks are cut from the terminal's own paper, and every word on it can be read" {
+    for (dark,page) in [(true,0x141414u32),(true,0),(true,0x232120),(true,0x002b36),(true,0x282a36),(true,0x4a4a4a),(true,0x2d1b4e),
+        (false,0xffffff),(false,0xfaf9f7),(false,0xf5eed8),(false,0xfdf6e3),(false,0xb8c4c0)] {
+        let p = paints(colours(dark,.Some(page)))
+        assert p.bg == page && p.empty != page && p.solid != p.empty && p.edge != p.solid
+        for g in [page,p.empty] { assert c(p.name,g) >= 4.5 && c(p.mute,g) >= 4.5 && c(p.text,g) >= 4.5 }
+        assert c(p.name,p.solid) >= 4.5 && c(p.on_solid,p.solid) >= 4.5 && c(p.text,p.wine) >= 4.5
+        assert c(p.soft,page) >= 4.5 && c(p.soft,p.wine) >= 4.5 && c(p.amber,page) >= 4.5 && c(p.green,page) >= 4.5
+        assert c(p.on_red,p.red) >= 4.5 && c(p.dim_red,p.red) >= 4.5
+    }
+}
+
+test "our own page fills only what was left to the terminal" {
+    let i = colours(false)
+    let u = terminal.Screen.from_caps(terminal.Caps { color:.Truecolor,glyphs:.Octant,glyph_override:false },.Dark,12,3)
+    terminal.clear(mut u.grid)
+    let _ = say(mut u.grid,0,0,12,"ab",ink(.Default))
+    let _ = say(mut u.grid,0,1,12,"漢x",on(rgb(0x112233),rgb(0x445566)))
+    own_page(mut u.grid,i)
+    let a = terminal.cell_style(u.grid,0,0)
+    assert a.fg == rgb(0x181616) && a.bg == rgb(0xfaf9f7) && terminal.cell_text(u.grid,1,0) == "b"
+    let b = terminal.cell_style(u.grid,0,1)
+    assert b.fg == rgb(0x112233) && b.bg == rgb(0x445566) && terminal.cell_text(u.grid,0,1) == "漢"
+    assert terminal.cell_style(u.grid,11,2).bg == rgb(0xfaf9f7)
+}

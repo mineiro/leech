@@ -1,0 +1,30 @@
+namespace leech
+
+test "rites quote hostile paths and refuse control characters" {
+    assert rite("rm -rf --", "/a b/it's") == "rm -rf -- '/a b/it'\\''s'"
+    assert rite("rm -rf --", "/a\nrm -rf ~") == ""
+}
+
+test "rites refuse invisible characters but keep combining accents" {
+    assert rite("rm -rf --", "/client-w\u{200b}ork") == ""
+    assert rite("rm -rf --", "/a\u{feff}b") == ""
+    assert rite("rm -rf --", "/a\u{2028}b") == ""
+    assert rite("rm -rf --", "/a\u{e0041}b") == ""
+    assert rite("rm -rf --", "/cafe\u{301}") == "rm -rf -- '/cafe\u{301}'"
+    assert printable("/client-w\u{200b}ork") == "/client-w?ork"
+}
+
+test "escaped names show what is there and hold no wildcard" {
+    assert escaped("/a b/caf\u{e9}") == "/a b/caf\u{e9}"
+    assert escaped("/p\u{1b}]52;c;x\u{7}") == "/p\\u{1b}]52;c;x\\u{7}"
+    assert escaped("/a\nb") == "/a\\u{a}b"
+    assert escaped("/w\u{200b}x") == "/w\\u{200b}x"
+    // A real backslash can't pass for an escape.
+    assert escaped("/a\\u{1b}") == "/a\\\\u{1b}"
+}
+
+test "derived data shows the project's name" {
+    assert project_name("My App-abcdefghijklmnopqrstuvwxyzab") == "My App"
+    assert project_name("ModuleCache.noindex") == "ModuleCache.noindex"
+    assert project_name("a-name-that-is-long-but-has-no-hash") == "a-name-that-is-long-but-has-no-hash"
+}

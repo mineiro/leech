@@ -1,0 +1,114 @@
+namespace leech
+
+/// A single round of graphics queries serves every tile. Per picture:
+/// one upload awaiting confirmation, one latest desired pose, no frame queue.
+struct Deck {
+    slots: Vec<Picture> = [],
+    probe: Picture,
+    far: bool = false,
+    disabled: bool = false,
+}
+
+fn Deck.new(seed: u64, n: u64, cells: bool) -> Deck needs { std.sys.Env } {
+    let d = Deck { probe: Picture.new(seed), disabled: cells || std.sys.Env.var("NO_COLOR").is_some()
+        || std.sys.Env.var("ASCIINEMA_REC").is_some() || std.sys.Env.var("ASCIINEMA_SESSION").is_some() }
+    for i in 0..n {
+        let p = Picture.new(seed + i + 1)
+        // Keep the eight identifiers for each slot in disjoint blocks.
+        p.id = 8 * (1 + ((d.probe.id / 8 + i.to_u32()) % 0x1ffffe))
+        d.slots.push(move p)
+    }
+    d
+}
+
+fn Deck.measure(mut d: Deck, cols: u64, rows: u64, w: u64, h: u64) {
+    for p in mut d.slots { p.measure(cols, rows, w, h) }
+}
+
+fn Deck.ask(mut d: Deck, u: terminal.Screen, now: u64) needs { JobSys } {
+    let c = u.caps
+    if !d.probe.fresh() || d.disabled || u.enc.depth != .Truecolor { return }
+    if c.mux != .None || c.in_screen || c.kind == .AppleTerminal || c.kind == .Tmux || c.kind == .Screen || c.kind == .Zellij { return }
+    if c.graphics_disabled || !(c.image_protocol == .Auto || c.image_protocol == .Kitty) { return }
+    d.far = d.far || c.remote
+    d.probe.ask(now, d.far)
+}
+
+fn Deck.event(mut d: Deck, u: terminal.Screen, ev: terminal.Event) -> bool needs { JobSys } {
+    if ev is .Resize { cols, rows, width, height, .. } {
+        d.measure(cols.to_u64(), rows.to_u64(), width.to_u64(), height.to_u64())
+        return true
+    }
+    if ev is .DeviceAttrs {
+        let v = u.caps.ver_major.to_u64() * 1000 + u.caps.ver_minor.to_u64()
+        let ghost = u.caps.from_xtversion && u.caps.kind == .Ghostty
+        let known = (ghost && v >= 1000) || (u.caps.from_xtversion && u.caps.kind == .Kitty && v >= 28)
+        if !d.probe.named((known, ghost && v >= 1004)) { return false }
+        for p in mut d.slots {
+            p.stage = Stage.Ready
+            p.shared = d.probe.shared
+            p.edits = d.probe.edits
+        }
+        return true
+    }
+    if ev is .Unknown { span } {
+        let a = span.off.to_u64()
+        let b = a + span.len.to_u64()
+        if b > u.rx.len() { return false }
+        let frame = u.rx.view_of()[a..b]
+        if d.probe.awaits() { return d.probe.hear(frame) }
+        for p in mut d.slots { if p.awaits() && p.hear(frame) { return true } }
+    }
+    false
+}
+
+fn Deck.deadline(d: Deck) -> u64 {
+    let next = d.probe.deadline()
+    for p in d.slots { next = sooner(next, p.deadline()) }
+    next
+}
+
+fn Deck.expired(mut d: Deck, now: u64) -> bool needs { JobSys } {
+    let stale = d.probe.lost(now)
+    for p in mut d.slots { if p.lost(now) { stale = true } }
+    if stale { for p in mut d.slots { p.fail() } }
+    stale
+}
+
+fn Deck.flush(mut d: Deck, mut h: terminal.Host) -> bool needs { terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
+    if !d.probe.out.is_empty() {
+        if !h.write(d.probe.out.view_of()) { return false }
+        d.probe.out.clear()
+    }
+    for p in mut d.slots {
+        if p.out.is_empty() { continue }
+
+        if !h.write(p.out.view_of()) { return false }
+        p.out.clear()
+    }
+    true
+}
+
+/// Drain the last replies before the terminal returns to the shell. At most
+/// half a second even on a dead connection. Call this on suspend too.
+fn Deck.end(mut d: Deck, mut h: terminal.Host, mut u: terminal.Screen) needs { JobSys, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
+    let until = h.now() + 500000000
+    let buf = Vec.filled<u8>(4096, 0)
+    let got: i64 = 0
+    while d.deadline() != 0 && h.now() < until {
+        loop {
+            let ev = u.read_event(buf.view_of()[0..got.to_u64()])
+            if ev is .None { break }
+            let _ = d.event(u, ev)
+        }
+        if d.deadline() == 0 { break }
+        got = h.read(until, mut buf.items.slice_mut(0, 4096))
+        if got <= 0 { break }
+        u.keys_from_host(h)
+    }
+    if d.probe.awaits() { d.probe.fail() }
+    for p in mut d.slots {
+        if p.awaits() { p.fail() } else { p.end() }
+    }
+    let _ = d.flush(mut h)
+}

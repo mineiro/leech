@@ -1,0 +1,175 @@
+namespace leech
+
+fn age_map(mut blocks: Vec<Tile>,r: Rect) {
+    let step = std.f32.min(12.0,(r.w+1).to_f32()/std.f32.max(1.0,blocks.len().to_f32()))
+    // Leave a separate row for risk marks. Overprinting the bottom half
+    // cell can erase the entire bar, or its last savable level.
+    // Leave the same half-row gutter as the treemap: at pixel resolution
+    // the last half cell extends beyond the nominal bottom of the box.
+    let base = ((r.y+r.h)*2-5).to_f32()
+    let room = (r.h*2-10).to_f32()
+    let most = 0.001f32
+    for b in blocks { if b.role != .Rest { most = std.f32.max(most,mass(b.bytes)) } }
+    for k in 0..blocks.len() {
+        let x = std.f32.round(k.to_f32()*step)
+        let width = std.f32.round((k+1).to_f32()*step)-x-1.0
+        let h = std.f32.max(1.0,std.f32.round(std.f32.pow(std.f32.min(1.0,mass(blocks[k].bytes)/most),0.7)*room))
+        blocks[k].goal = box2(2.0+x,base-h,width,h)
+    }
+}
+fn age_mark(days: u64) -> str {
+    if days >= 90 { "3 months" } else if days >= 60 { "2 months" } else if days >= 30 { "a month" }
+    else if days >= 14 { "2 weeks" } else if days >= 7 { "a week" } else if days > 0 { "this week" } else { "today" }
+}
+// Two half-cell rims consume the whole interior of a one- or two-column
+// download. Draw its sides within the cells instead. The caption, point
+// and risk row are outside this rectangle.
+fn narrow_rim(mut g: terminal.Grid,t: Tile,p: Paint) {
+    let r = t.goal.cells()
+    if r.w > 2 || t.turn > 0 || t.level != 1.0 { return }
+    let st = style_of(p,t,t.on)
+    if st.rim == st.fill { return }
+    let pen = on(rgb(if t.selected { p.text } else if t.on { p.soft } else { p.mute }),rgb(st.fill))
+    for y in 0..r.h {
+        let line = if r.w == 1 { if r.h == 1 { "□" } else { "║" } }
+            else if r.h == 1 { "[]" } else if y == 0 { "┌┐" } else if y+1 == r.h { "└┘" } else { "││" }
+        let _ = say(mut g,r.x,r.y+y,r.end(),line,pen)
+    }
+}
+fn age_labels(s: Desk,mut g: terminal.Grid,p: Paint) {
+    if s.field.moving { return }
+    let end = s.cols
+    let k = s.field.tiles.len()
+    while k > 0 {
+        k -= 1
+        let t = s.field.tiles[k]
+        if !s.field.pixels { narrow_rim(mut g,t,p) }
+        if t.kind == 3 {
+            let x = pos(t.goal.x)+(pos(t.goal.w)-1)/2
+            let _ = say(mut g,x,s.rows-4,s.cols,"!",ink(rgb(p.mute)))
+        }
+        let label = if t.role == .Rest { "more" } else { age_mark(t.days) }
+        if k > 0 && label == age_mark(s.field.tiles[k-1].days) { continue }
+        let x = pos(t.goal.x)
+        if x+label.len() < end {
+            let _ = say(mut g,x,s.rows-3,end,label,ink(rgb(p.mute)))
+            end = x
+        }
+    }
+    // A single caption. Lift it just far enough to clear every bar it
+    // spans; keep the point at the tip, even at the two ends of the field.
+    let at = current(s)
+    if at == HERE { return }
+    let b = s.field.tiles[at]
+    let mid = pos(b.goal.x)+(pos(b.goal.w)-1)/2
+    let tip = pos(b.goal.y)/2
+    let size = amount(b.bytes)
+    let name = std.num.min(22u64,std.text.str_width(b.label))
+    let width = name+2+std.text.str_width(size)
+    let left = std.num.clamp(mid-std.num.min(mid,width/2),2u64,s.cols-2-width)
+    let top = tip
+    for v in s.field.tiles {
+        if pos(v.goal.x) < left+width && pos(v.goal.right()) >= left { top = std.num.min(top,pos(v.goal.y)/2) }
+    }
+    path_text(mut g,left,top-2,left+name,b.label,bold(rgb(p.text)))
+    let _ = say(mut g,left+name+2,top-2,left+width,size,ink(rgb(p.text)))
+    let _ = say(mut g,mid,tip-1,s.cols,"▾",bold(rgb(p.text)))
+}
+
+@derive(Copy)
+struct ListRow { index: u64 = HERE, line: u64 = HERE }
+// The list is one scroll. The window's hunks come first; rows already
+// present in the change don't get a second bar in the untaken tail.
+fn list_order(mut s: Desk) {
+    let rows: Vec<ListRow> = []
+    let order: Vec<Order> = []
+    let by_id = Vec.filled<u64>(s.c.a.folders.len(),HERE)
+    for i in 0..s.field.order.len() {
+        let a = s.field.order[i]
+        if !a.ghost { by_id[s.c.rows[a.row].i] = i }
+    }
+    if s.sum.0+s.sum.2 > 0 {
+        for k in 0..s.lines.len() {
+            if s.lines[k] is .Remove(id) && by_id[id] != HERE {
+                rows.push(ListRow { index: order.len(),line:k })
+                order.push(s.field.order[by_id[id]])
+            } else { rows.push(ListRow { line:k }) }
+        }
+    }
+    for a in s.field.order {
+        if !a.ghost && s.c.a.folders[s.c.rows[a.row].i].latched { continue }
+        rows.push(ListRow { index:order.len() })
+        order.push(a)
+    }
+    s.field.order = move order
+    s.field.list = move rows
+}
+fn list_map(mut s: Desk,r: Rect) -> Vec<Tile> {
+    let n = s.field.list.len()
+    let at = 0u64
+    for j in 0..n {
+        let k = s.field.list[j].index
+        if k == HERE { continue }
+        let a = s.field.order[k]
+        if !a.ghost && a.row+1 == s.c.cursor { at = j; break }
+    }
+    let start = std.num.min(slide(s.field.list_top,at,r.h),n-std.num.min(n,r.h))
+    s.field.list_top = start
+    s.page = r.h
+    let bx = if s.cols >= 80 { 32u64 } else { 26u64 }
+    let width = (s.cols-12-bx).to_f32()
+    let blocks: Vec<Tile> = []
+    let most = s.c.top
+    if working(s.c) { for a in s.field.order { most = std.num.max(most,a.bytes) } }
+    for j in start..std.num.min(start+r.h,n) {
+        let row = s.field.list[j]
+        if row.index == HERE { continue }
+        let b = tile_from(s.c,s.field.order[row.index])
+        let w = std.f32.max(1.0,std.f32.round(width*b.bytes.to_f32()/most.to_f32()))
+        b.goal = box2(bx.to_f32(),((r.y+j-start)*2).to_f32(),w,2.0)
+        b.bar = true
+        blocks.push(move b)
+    }
+    blocks
+}
+fn list_labels(mut s: Desk,mut g: terminal.Grid,p: Paint) {
+    let r = area_of(s)
+    let start = s.field.list_top
+    let end = r.end()
+    let mut_index = 0u64
+    for j in start..std.num.min(start+r.h,s.field.list.len()) {
+        let row = s.field.list[j]
+        let y = r.y+j-start
+        if row.index == HERE {
+            let k = row.line
+            match s.lines[k] {
+                .Heading(title,kind,n,bytes) => {
+                    let _ = say(mut g,2,y,end,"$title   $n · ${amount(bytes)}",bold(rgb(p.text)))
+                    if kind == 3 { let _ = button(mut s,mut g,end-17,y,end,"X Leave out all",ink(rgb(p.mute)),.OmitRisk,HERE) }
+                },
+                .Add(text,_) => { let _ = say(mut g,2,y,end,"+ $text",ink(rgb(p.green))) },
+                .Warn(text) => { let _ = say(mut g,2,y,end,"! $text",ink(rgb(p.mute))) },
+                .Remove(id) => {
+                    let label = short_name(s.c.a.folders[id],false)
+                    let _ = button(mut s,mut g,2,y,end-14,"− $label",ink(rgb(p.mute)),.Inspect,k)
+                    let _ = button(mut s,mut g,end-11,y,end,"x Leave out",ink(rgb(p.text)),.Omit,k)
+                },
+                _ => {},
+            }
+            continue
+        }
+        let b = s.field.tiles[mut_index]
+        mut_index += 1
+        if !s.field.pixels && !s.field.moving { narrow_rim(mut g,b,p) }
+        let stop = pos(b.goal.x)-1
+        let text = if b.role == .Departed { escaped(tilde(b.path,s.c.home)) } else { short_name(s.c.a.folders[s.c.rows[b.k].i],false) }
+        let col = if b.on && b.permanent { p.soft } else if b.selected { p.text } else { p.mute }
+        let mark = if b.on { if b.permanent { "●" } else { "○" } } else { "" }
+        if b.blocked || b.kind == 3 { mark.push("!") }
+        if b.selected { let _ = say(mut g,1,y,2,"›",bold(rgb(p.text))) }
+        let _ = say(mut g,2,y,4,mark,ink(rgb(if b.on { p.soft } else { p.mute })))
+        path_text(mut g,4,y,stop,text,if b.selected { bold(rgb(col)) } else { ink(rgb(col)) })
+        say_right(mut g,end,y,amount(b.bytes),if b.selected { bold(rgb(p.text)) } else { ink(rgb(p.mute)) })
+        if b.role == .Folder && !s.field.moving { s.hit(rect(2,y,r.w,1),.Block,b.k) }
+    }
+}

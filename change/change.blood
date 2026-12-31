@@ -21,6 +21,9 @@ pub struct ChangeGroup { name: str, folders: Vec<u64>, bytes: u64 = 0 }
 
 pub struct ChangeState {
     a: App = App {},
+    /// Re-evaluate dependent builds at the scan's original age, only with --caches.
+    cache_scan: bool = false,
+    cache_notice: bool = false,
     /// Hosts choose the search syntax and supply their own command bindings.
     filter_words: bool = false,
     command_key: Option<fn(Act) -> str> = .None,
@@ -255,6 +258,7 @@ pub fn flip_ticks(mut c: ChangeState, ids: [u64]) {
     c.direct = false
     if c.a.latched() == 0 { c.reset_diff = true }
     for i in ids { c.a.folders[i].latched = !c.a.folders[i].latched }
+    if c.cache_scan { cache_ticks(mut c, ids) }
     if c.a.latched() == 0 { c.peek = false }
     if c.a.latched() > 0 { c.receipt = .None }
 }

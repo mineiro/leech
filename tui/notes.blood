@@ -1,0 +1,186 @@
+namespace leech
+
+fn empty_field(s: Desk,mut g: terminal.Grid,p: Paint,r: Rect) {
+    let title = if s.c.a.note.starts_with("Can’t read ") { "${printable(s.c.a.note)} — check read access." }
+        else if !s.c.a.note.is_empty() { printable(s.c.a.note) }
+        else if !s.c.a.folders.is_empty() { "Nothing matches this view" }
+        else if s.c.unreadable > 0 { "Couldn’t read this folder — check read access." }
+        else { "Nothing here can be made again" }
+    let x = r.x+(r.w-std.num.min(r.w,std.text.str_width(title)))/2
+    path_text(mut g,x,r.y+r.h/2,r.end(),title,bold(rgb(p.text)))
+}
+fn history_summary(s: Desk,t: Totals) -> str {
+    // An expired batch still has Waiting slots until the worker replies.
+    // Use the selected receipt's heading, even if another clock has started.
+    if t.wait > 0 {
+        for v in s.field.records {
+            if v.fate == .Waiting { return "${v.title} · ${amount(t.waiting_bytes)}" }
+        }
+    }
+    let result = if s.hist < s.c.history.len() { result_words(t).0 } else { past_title(t) }
+    if t.gone+t.left+t.aside+t.unknown+t.partial == 0 && t.trash+t.back > 0 { return result }
+    "$result · ${summary_line(t)}"
+}
+/// What one clean-up is about: what waits, else what it freed, else what is in the Trash.
+fn history_bytes(t: Totals) -> u64 {
+    if t.waiting_bytes > 0 { t.waiting_bytes } else if t.freed > 0 { t.freed } else { t.trash_bytes+t.moving_bytes }
+}
+fn place_text(mut s: Desk,mut g: terminal.Grid,i: Ink,r: Rect) {
+    let p = s.field.paint
+    let top = if s.rows >= 24 { 1u64 } else { 0u64 }
+    let end = r.end()
+    let menu = overlay(s)
+    let title = if s.c.sheet == 1 { "Commands" } else if s.c.sheet == 2 { "All keys" }
+        else if menu { "Choose a folder to scan" } else if s.c.pane == 2 { "Left alone" }
+        else if s.opened { "History · Receipt" } else { "History" }
+    let count = if s.c.pane == 2 { s.left_rows()+s.c.unreadable } else if s.opened { s.field.records.len() } else { history_count(s.c) }
+    let bytes = if menu || s.c.pane != 1 || count == 0 { 0 } else { history_bytes(session_totals(s,s.hist).1) }
+    let (number,unit) = big_amount(bytes)
+    let x = if bytes == 0 { 2u64 } else { large(mut g,top,number,p,s.mono) }
+    let y = top+2
+    let hi = bold(rgb(p.text))
+    let dim = ink(rgb(p.mute))
+    let _ = button(mut s,mut g,end-7,top,end," LEECH ",strong(rgb(p.bg),rgb(p.text)),.Menu,HERE)
+    let root = escaped(s.c.a.root_shown)
+    if s.c.remaining > 0 {
+        let clock = if menu || s.c.holding_stop { "Paused" } else { "${(s.c.remaining+999999999)/1000000000}s" }
+        let a = button(mut s,mut g,x,top+1,end,"u Undo $clock",hi,.Undo,HERE)
+        let _ = button(mut s,mut g,a+2,top+1,end,"S Stop",dim,.Stop,HERE)
+    } else {
+        let left = end-std.num.min(end-x,std.text.str_width(root))
+        path_text(mut g,left,top+1,end,root,dim)
+        s.hit(rect(left,top+1,end-left,1),.Choose,HERE)
+    }
+    let start = if bytes == 0 { x } else { say(mut g,x,y,end,unit,hi)+2 }
+    let narrow = end-start < 48
+    let a = say(mut g,start,y,end,if s.opened && narrow { "Receipt" } else { title },hi)+2
+    if menu {
+        if s.c.sheet == 1 || s.edit == .Choose {
+            field(mut s,mut g,i,rect(x,y+1,end-x,1),if s.edit == .Choose { "Folder" } else { ":" })
+        } else if s.c.sheet == 2 { let _ = say(mut g,x,y+1,end,"Shortcuts",dim) }
+        return
+    }
+    if s.c.pane == 2 {
+        let (why,path) = left_info(s,s.left)
+        let many = if count > 1 { "${plural(count,"folder","folders")} · " } else { "" }
+        let _ = say(mut g,a,y,end,"$many$why",dim)
+        path_text(mut g,x,y+1,end,path,ink(rgb(p.text)))
+        if s.c.unreadable > 0 {
+            let _ = say(mut g,r.x,r.y-1,end,"Couldn’t read: ${s.c.unreadable}",dim)
+        }
+        if !s.c.notice.is_empty() { let _ = say(mut g,r.x,r.y-1,end,printable(s.c.notice),hi) }
+        if s.left_rows() == 0 { centre_text(mut g,r,r.y+r.h/2+2,"No folders to show",hi) }
+        return
+    }
+    if count == 0 {
+        centre_text(mut g,r,r.y+r.h/2+2,if s.c.log_error { "Can’t read the clean-up log" } else { "No clean-ups yet" },hi)
+        return
+    }
+    let (stamp,t) = session_totals(s,s.hist)
+    if s.opened && !s.field.records.is_empty() {
+        let v = s.field.records[record_at(s)]
+        let status = "${v.title} · ${amount(v.bytes)}"
+        let _ = say(mut g,a,y,end,status,dim)
+        path_text(mut g,x,y+1,end,v.name,ink(rgb(p.text)))
+        if s.field.paper { receipt_lines_text(mut s,mut g,r,p) }
+        else {
+            let note = if !s.c.notice.is_empty() { printable(s.c.notice) } else { v.note.clone() }
+            path_text(mut g,r.x,r.y+r.h-1,end,note,if note.starts_with("+") { ink(i.back) } else { dim })
+        }
+    } else {
+        let when = if s.hist < s.c.history.len() { "This session" } else { "Earlier" }
+        let _ = say(mut g,a,y,end,if narrow { stamp.clone() } else { "$when · $stamp" },dim)
+        let summary = history_summary(s,t)
+        let _ = say(mut g,x,y+1,end,if std.text.str_width(summary) > end-x && t.wait == 0 { summary_line(t) } else { summary },ink(rgb(p.text)))
+    }
+    if s.c.older.is_none() && s.c.selected < s.c.history.len() && s.c.history[s.c.selected].unsaved {
+        let _ = say(mut g,r.x,r.y-1,end,"This clean-up won’t appear correctly in History.",hi)
+    } else if s.c.log_error { let _ = say(mut g,r.x,r.y-1,end,"Can’t read the clean-up log",hi) }
+}
+
+// Help is a reference, never a second path to executing a shortcut.
+fn menu_lines(mut s: Desk,mut g: terminal.Grid,r: Rect,p: Paint) {
+    let commands = s.c.sheet == 1
+    let keys = s.c.sheet == 2
+    let n = if commands { s.c.choices.len() } else if keys { s.keys.len() } else { s.c.a.starts.len() }
+    if n == 0 {
+        centre_text(mut g,r,r.y+r.h/2+2,if commands { "Nothing matches. Try a folder or an action." } else { "Type a folder name." },ink(rgb(p.mute)))
+        return
+    }
+    let at = if commands { s.c.command_row } else if keys { s.help } else { s.choice }
+    let step = if r.h >= 18 { 2u64 } else { 1u64 }
+    s.page = std.num.min(12u64,r.h/step)
+    let first = at/s.page*s.page
+    let col = centred(r,if commands || keys { 72 } else { 52 })
+    let end = col.end()
+    for k in first..std.num.min(n,first+s.page) {
+        let y = r.y+(k-first)*step
+        let text = if commands { s.c.choices[k].title.clone() } else if keys { s.keys[k].title.clone() }
+            else { escaped(tilde(s.c.a.starts[k],s.c.home)) }
+        let hint = if keys { std.text.join([key_name(key) for key in s.keys[k].keys],"  ") }
+            else if commands {
+                let v = s.c.choices[k]
+                if v.action is .Jump(_) { "${v.hint}  Enter" } else { v.hint.clone() }
+            } else { "" }
+        let a = col.x
+        let active = k == at
+        if active { let _ = say(mut g,a,y,end,"›",bold(rgb(p.text))) }
+        let w = std.num.min(end-a-5,std.text.str_width(hint))
+        path_text(mut g,a+3,y,end-w-2,text,if active { bold(rgb(p.text)) } else { ink(rgb(p.name)) })
+        path_text(mut g,end-w,y,end,hint,ink(rgb(if active { p.text } else { p.mute })))
+        if !keys { s.hit(rect(a,y,end-a,1),if commands { Op.Run } else { Op.Pick },k) }
+    }
+}
+fn receipt_lines_text(mut s: Desk,mut g: terminal.Grid,r: Rect,p: Paint) {
+    s.page = r.h
+    s.line_top = slide(s.line_top,s.line,r.h)
+    let start = s.line_top
+    let dim = ink(rgb(p.mute))
+    let x = r.x+2
+    let end = r.end()
+    for k in start..std.num.min(start+r.h,s.lines.len()) {
+        let y = r.y+k-start
+        if k == s.line { let _ = say(mut g,r.x,y,x,"›",bold(rgb(p.text))) }
+        match s.lines[k] {
+            .Heading(title,_,n,bytes) => { let _ = say(mut g,x,y,end,"$title   $n · ${amount(bytes)}",bold(rgb(p.text))) },
+            .Receipt(j,id) => {
+                let v = s.c.history[j].items[id]
+                let can = v.fate == .Trash
+                let label = "${if v.fate == .Back { "+" } else { "−" }} ${short_name(v.folder,false)}"
+                path_text(mut g,x,y,if can { end-12 } else { end },label,ink(rgb(p.name)))
+                if can { let _ = button(mut s,mut g,end-10,y,end,"p Put back",ink(rgb(p.text)),.Put,k) }
+            },
+            .Add(text,_) => { let _ = say(mut g,x,y,end,"+ $text",ink(rgb(p.green))) },
+            .Location(path) => path_text(mut g,x,y,end,printable(path),ink(rgb(p.name))),
+            .Warn(text) => path_text(mut g,x,y,end,printable(text),dim),
+            _ => {},
+        }
+    }
+}
+fn place_labels(mut s: Desk,mut g: terminal.Grid,p: Paint,dots: [u32],figures: [Figure],ch: u64) {
+    let end = s.cols-2
+    let right = end
+    let words = 0u64
+    for k in 0..s.field.tiles.len() {
+        let b = s.field.tiles[k]
+        let r = b.at.cells()
+        if !s.field.moving { s.hit(r,.Block,b.k) }
+        if b.role == .Round {
+            if r.x+5 <= right && b.label.len() >= 10 {
+                let _ = say(mut g,r.x,s.rows-3,right,b.label[5..10],ink(rgb(if b.selected { p.text } else { p.mute })))
+                right = r.x-1
+            }
+            continue
+        }
+        if r.w < 7 || r.h < 2 || words >= 32 { continue }
+        let x = r.x+2
+        let y = r.y+1
+        let stop = r.end()-1
+        if stop <= x+2 { continue }
+        let bg = if dots.is_empty() { terminal.Color.Default } else { under(p,dots[(y*2+1)*s.cols+x]) }
+        let fg = rgb(label_ink(figures[k],p,y,ch,!b.selected))
+        let label = if b.role == .Alone && b.on { "✓ ${b.label}" } else { b.label.clone() }
+        path_text(mut g,x,y,stop,label,if b.selected { strong(fg,bg) } else { on(fg,bg) })
+        words += label.split(" ").len()
+    }
+}

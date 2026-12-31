@@ -3,9 +3,11 @@ namespace leech
 /// A folder about to be deleted, and what deleting it could cost.
 pub struct Doomed { pub f: Finding, pub level: Level }
 
-pub fn doom(found: [Finding], now: i64) -> Vec<Doomed> {
+/// With `yes` no package cache goes, so every build can still be made from what stays.
+pub fn doom(found: [Finding], now: i64, yes: bool) -> Vec<Doomed> {
     let out: Vec<Doomed> = []
-    for f in found { out.push(Doomed { f: f.clone(), level: level_of(f, now) }) }
+    let caches = if yes { [] } else { [f.path.clone() for f in found if f.kind == Kind.PackageCache] }
+    for f in found { out.push(Doomed { f: f.clone(), level: planned_level(f, level_of(f, now), caches) }) }
     out
 }
 
@@ -31,8 +33,7 @@ pub fn split_bytes(items: [Doomed], permanent: bool) -> (u64, u64) {
 /// What `--delete` is about to do, grouped by where each folder goes, and why it asks twice.
 pub fn plan_text(items: [Doomed], permanent: bool, now: i64) -> str {
     let out = ""
-    let freed: u64 = 0
-    let held: u64 = 0
+    let (freed, held) = split_bytes(items, permanent)
     let sections = [
         ("Deleted for good, rebuilds from this machine:", 0u64),
         ("Deleted for good, downloads again when needed:", 1u64),
@@ -42,7 +43,6 @@ pub fn plan_text(items: [Doomed], permanent: bool, now: i64) -> str {
         let lines = ""
         for d in items {
             if section_of(d, permanent) != which { continue }
-            if which == 2 { held += d.f.bytes } else { freed += d.f.bytes }
             lines.push("  ${measure(d.f.bytes)}\t${age(d.f.built, now)}\t${escaped(d.f.path)}\t(restore: ${restore_hint(d.f.kind)})\n")
         }
         if !lines.is_empty() { out.push("$title\n$lines") }
@@ -99,7 +99,7 @@ priv fn cull(places: Places, permanent: bool, yes: bool) -> bool
     let report = scan(places)
     let items: Vec<Doomed> = []
     let left: Vec<Doomed> = []
-    for d in doom(report.found.view_of(), at.ns) {
+    for d in doom(report.found.view_of(), at.ns, yes) {
         if yes && d.level != Level.Rebuild { left.push(d.clone()) } else { items.push(d.clone()) }
     }
     if !left.is_empty() {

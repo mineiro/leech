@@ -1,0 +1,68 @@
+namespace leech
+
+@derive(Copy)
+struct Pt { x: f32 = 0.0, y: f32 = 0.0 }
+fn pt(x: f32,y: f32) -> Pt { Pt { x,y } }
+const FILL_NS: u64 = 125000000
+const TRAVEL_NS: u64 = 210000000
+
+// Core owns the only clock. In particular, pausing a menu, merging another
+// step or undoing just that step may all change the next value we see.
+fn level(remaining: u64,steps: bool) -> f32 {
+    let left = if steps { (remaining+999999999)/1000000000*1000000000 } else { remaining }
+    left.to_f32()/GRACE.to_f32()
+}
+
+fn evolve(mut s: Desk,move blocks: Vec<Tile>,now: u64,jump: bool) {
+    let moving = false
+    let next = 0u64
+    let steps = s.reduced || s.field.slow
+    let fraction = level(s.c.remaining,steps)
+    let draining = false
+    for b in mut blocks {
+        b.at = b.goal
+        if b.waiting {
+            b.level = fraction
+            draining = true
+        }
+        if jump || s.reduced { continue }
+        for old in s.field.tiles {
+            if old.path != b.path { continue }
+            // A list tick must immediately show the new diff. Repeated
+            // input always acts on current state, even mid-transition.
+            if old.goal.near(b.goal) > 0.0 {
+                if !b.bar || !old.bar {
+                    b.start = now
+                    b.from = old.at
+                }
+            } else {
+                b.start = old.start
+                b.from = old.from
+            }
+            if b.start > 0 && now < b.start+TRAVEL_NS {
+                let t = (now-b.start).to_f32()/TRAVEL_NS.to_f32()
+                b.at = b.from.toward(b.goal,t*t*(3.0-2.0*t))
+                moving = true
+                next = sooner(next,b.start+TRAVEL_NS)
+            } else { b.start = 0 }
+            if b.on && b.role == .Folder && old.role == .Folder {
+                if !old.on && s.field.click == b.k {
+                    b.turn = now
+                    b.origin = s.field.pointer
+                } else if old.on && old.turn > 0 && now < old.turn+FILL_NS {
+                    b.turn = old.turn
+                    b.origin = old.origin
+                }
+                if b.turn > 0 { next = sooner(next,b.turn+FILL_NS) }
+            }
+            break
+        }
+    }
+    s.field.click = HERE
+    s.field.tiles = move blocks
+    s.field.moving = moving
+    if next > 0 { s.wake = std.num.min(next,now+16666667) }
+    if draining && !steps && s.c.remaining > 0 && !s.c.holding_stop && !overlay(s) {
+        s.wake = sooner(s.wake,now+if s.field.pixels { 33333333u64 } else { 66666667u64 })
+    }
+}

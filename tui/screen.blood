@@ -1,0 +1,314 @@
+namespace leech
+
+struct Field {
+    view: u64 = 0, deep: u64 = 0, rest: u64 = 0, more: bool = false,
+    order: Vec<Order> = [], tiles: Vec<Tile> = [], version: u64 = HERE,
+    source: Vec<Order> = [], ordering: u64 = HERE,
+    click: u64 = HERE, pointer: Pt = Pt {}, slow: bool = false,
+    pair: Pair = Pair {}, result: Totals = Totals {},
+    pixels: bool = false, layout: u64 = HERE, inside: Contents = Contents {},
+    list: Vec<ListRow> = [], list_top: u64 = 0, inspecting: bool = false,
+    records: Vec<Record> = [], paper: bool = false,
+    backdrop: Vec<Box2> = [], backdrop_w: u64 = 0, backdrop_h: u64 = 0,
+    page_kind: u64 = HERE, scanned: u64 = 0, scanning: bool = false,
+    paint: Paint = Paint {}, painted: Option<(u32,bool)> = .None,
+    moving: bool = false, pointer_scan: bool = false, settled_page: u64 = HERE, tick_revision: u64 = HERE,
+}
+fn overlay(s: Desk) -> bool { s.c.sheet != 0 || s.edit == .Choose }
+fn screen_event(mut s: Desk, ev: terminal.Event) -> bool {
+    if ev is .Focus { .. } || ev is .Resize { .. } {
+        // Never interpolate from cells that no longer exist after a resize.
+        if ev is .Resize { .. } { s.field.tiles.clear() }
+        s.field.click = HERE
+        return true
+    }
+    if ev is .Key { .. } { s.field.click = HERE }
+    if ev is .Mouse { kind,col,row, .. } && kind == terminal.MOUSE_RELEASE {
+        s.field.pointer = pt(col.to_f32()+0.5,row.to_f32()*2.0+1.0)
+    }
+    if ev is .Mouse { kind, .. } {
+        if s.c.a.scanning { s.field.pointer_scan = true }
+        else if kind == terminal.MOUSE_MOVE && !s.field.moving { s.field.pointer_scan = false }
+    }
+    if ev is .Mouse { kind, col, row, .. } && kind == terminal.MOUSE_MOVE && s.drawn && s.pressed.is_none()
+        && s.edit == .Off && s.c.sheet == 0 && s.c.a.picked == 0 && !s.c.a.scanning && !s.field.moving {
+        if target(s,col.to_u64(),row.to_u64()) is .Some(t) && t.op == .Block && t.revision == s.c.revision {
+            if s.c.pane != 0 {
+                if t.arg < HERE && (current(s) == HERE || s.field.tiles[current(s)].k != t.arg) {
+                    select_tile(mut s,t.arg)
+                    return true
+                }
+                return false
+            }
+            let receipt = !s.field.inspecting && s.c.receipt.is_some() && !working(s.c)
+            s.field.inspecting = true
+            if (s.field.more && t.arg == SMALLER) || (!s.field.more && t.arg < s.c.rows.len() && t.arg+1 == s.c.cursor) { return receipt }
+            select_tile(mut s,t.arg)
+            return true
+        }
+    }
+    false
+}
+fn field_key(mut s: Desk, move p: Press) -> bool {
+    if s.c.pane != 0 { return place_key(mut s,p.key) }
+    if s.c.a.scanning { return false }
+    let key = p.key
+    if key == .BackTab { change_view(mut s,2); return true }
+    if key == .Left || key == .Right || key == .Up || key == .Down {
+        s.field.inspecting = true
+        let dx = if key == .Right { 1.0f32 } else if key == .Left { -1.0f32 } else { 0.0f32 }
+        let dy = if key == .Down { 1.0f32 } else if key == .Up { -1.0f32 } else { 0.0f32 }
+        if s.field.view == 0 && s.c.a.picked == 0 {
+            let k = spatial(s,dx,dy)
+            if k != HERE { select_tile(mut s,k) }
+        } else { walk(mut s, if dx+(if s.field.view == 1 { -dy } else { dy }) > 0.0 { Op.Next } else { Op.Prev }) }
+        return true
+    }
+    if key is .Wheel { down, .. } { walk(mut s,if down { Op.Next } else { Op.Prev }); return true }
+    false
+}
+fn change_view(mut s: Desk, dir: u64) {
+    s.field.inspecting = true
+    s.field.view = (s.field.view+dir)%3
+    s.c.a.picked = 0
+    s.field.deep = 0
+    s.field.more = false
+
+    s.field.list_top = 0
+    if s.field.view == 2 && s.sum.0+s.sum.2 > 0 && s.seen == s.c.revision {
+        for line in s.lines {
+            if line is .Remove(id) {
+                for a in s.field.order { if !a.ghost && s.c.rows[a.row].i == id { s.c.cursor = a.row+1; return } }
+            }
+        }
+    }
+}
+fn walk(mut s: Desk, op: Op) {
+    if s.field.order.is_empty() || s.seen != s.c.revision { return }
+    s.field.inspecting = true
+    if (op == .ExtendUp || op == .ExtendDown) && s.range == 0 { s.range = s.c.cursor }
+    let start = 0u64
+    for k in 0..s.field.order.len() {
+        let a = s.field.order[k]
+        if !a.ghost && a.row+1 == s.c.cursor { start = k; break }
+    }
+    let at = moved(start,op,s.field.order.len(),s.page)
+    let prev = op == .Prev || op == .ExtendUp || op == .PgUp || op == .Last
+    if s.field.view != 2 && s.c.a.picked == 0 && s.field.rest < s.field.order.len() {
+        if op == .Next && s.field.more { let _ = field_action(mut s,.Open,HERE); return }
+        if op == .Next && at == s.field.rest { select_tile(mut s,SMALLER); return }
+        if op == .Prev && s.field.more && s.field.rest > 0 { at = s.field.rest-1 }
+    }
+    while s.field.order[at].ghost {
+        if prev && at > 0 { at -= 1 }
+        else if !prev && at+1 < s.field.order.len() { at += 1 }
+        else { return }
+    }
+    let k = s.field.order[at].row
+    if s.field.view != 2 && (at < s.field.deep || at >= s.field.rest) {
+        s.field.deep = at/std.num.max(1u64,s.page)*s.page
+    }
+    select_tile(mut s,k)
+}
+fn field_action(mut s: Desk, op: Op, arg: u64) -> bool {
+    if op == .History || op == .LeftAlone || op == .Clean { s.field.paper = false }
+    if s.c.pane != 0 { return place_action(mut s,op,arg) }
+    if s.c.a.scanning { return false }
+    if op == .Side { change_view(mut s,1); return true }
+    if motion_of(op) { walk(mut s,op); return true }
+    if op == .Back {
+        if s.c.a.picked > 0 || s.range > 0 { return false }
+        if s.field.deep > 0 || s.field.more {
+            s.field.deep = 0
+            s.field.more = false
+            s.c.cursor = 0
+            return true
+        }
+    }
+    if op == .Search || op == .Later || op == .Earlier || op == .Risk || op == .Sort || op == .Back {
+        if s.c.notice == ONE_AT_A_TIME { s.c.notice = ""; s.c.until = 0 }
+        s.field.inspecting = true
+        s.field.deep = 0
+        s.field.more = false
+    }
+    if op == .Block {
+        if s.field.moving || (arg != SMALLER && arg >= s.c.rows.len()) { return true }
+        if s.field.pointer_scan {
+            s.field.pointer_scan = false
+            select_tile(mut s,arg)
+            return true
+        }
+        if s.c.a.picked > 0 { s.c.a.picked = 0; return true }
+        select_tile(mut s,arg)
+        if arg == SMALLER { let _ = field_action(mut s,.Tick,HERE) }
+        else { s.field.click = arg; field_tick(mut s,arg) }
+        return true
+    }
+    if s.field.more && (op == .Tick || op == .Open || op == .Omit || op == .Project) {
+        if s.seen != s.c.revision { return true }
+        if op == .Open {
+            s.field.deep = s.field.rest
+            s.field.more = false
+            s.c.cursor = 0
+            for i in s.field.deep..s.field.order.len() {
+                let x = s.field.order[i]
+                if !x.ghost { s.c.cursor = x.row+1; break }
+            }
+        } else if op == .Tick {
+            let ids: Vec<u64> = []
+            for i in s.field.rest..s.field.order.len() {
+                let x = s.field.order[i]
+                if !x.ghost { ids.push(s.c.rows[x.row].i) }
+            }
+            toggle_group(mut s.c,ids)
+        }
+        return true
+    }
+    if op == .Project && s.c.cursor > 0 && s.c.cursor <= s.c.rows.len() {
+        if s.seen != s.c.revision { return true }
+        let r = s.c.rows[s.c.cursor-1]
+        if !r.head {
+            let head = s.c.a.folders[r.i].head.clone()
+            let ids = [s.c.rows[a.row].i for a in s.field.order if !a.ghost && s.c.a.folders[s.c.rows[a.row].i].head == head]
+            toggle_group(mut s.c,ids)
+        }
+        return true
+    }
+    if op == .Tick && s.c.cursor > 0 && s.range > 0 { field_tick(mut s,s.c.cursor-1); return true }
+    // A single visible tick leaves the page and its smaller tail intact.
+    // Let core perform the edit and invalidate every hit as usual.
+    if op == .Tick && arg == HERE && s.field.settled_page == s.field.deep && s.c.cursor > 0
+        && s.seen == s.c.revision && s.field.version == s.version && !s.refresh && !s.c.a.shift
+        && s.c.a.picked == 0 && current(s) != HERE {
+        // A cache tick can change every dependent tile and even the filter.
+        let row = s.c.rows[s.c.cursor-1]
+        let cache = s.c.cache_scan && (row.head || s.c.a.folders[row.i].finding.kind == Kind.PackageCache)
+        tick_at(mut s,s.c.cursor-1)
+        if s.seen != s.c.revision && !cache { s.field.tick_revision = s.c.revision }
+        return true
+    }
+    false
+}
+fn field_tick(mut s: Desk,k: u64) {
+    if s.range == 0 { tick_at(mut s,k); return }
+    if s.seen != s.c.revision { return }
+    let first = HERE
+    let last = HERE
+    for j in 0..s.field.order.len() {
+        let a = s.field.order[j]
+        if a.ghost { continue }
+        if a.row+1 == s.range { first = j }
+        if a.row == k { last = j }
+    }
+    s.range = 0
+    if first == HERE || last == HERE { return }
+    let ids: Vec<u64> = []
+    for j in std.num.min(first,last)..=std.num.max(first,last) {
+        let a = s.field.order[j]
+        if !a.ghost { ids.push(s.c.rows[a.row].i) }
+    }
+    toggle_group(mut s.c,ids)
+}
+
+fn screen_frame(mut s: Desk,mut g: terminal.Grid,mut deck: Deck,i: Ink,now: u64) needs { JobSys, FieldSys } {
+    // Mixing the colours takes a good part of a frame, and the page rarely changes.
+    if s.field.painted != .Some((i.page,i.dark)) { s.field.paint = paints(i); s.field.painted = .Some((i.page,i.dark)) }
+    s.field.pixels = all_ready(deck)
+    s.field.slow = s.field.pixels && !deck.probe.edits
+    update(mut s,now)
+    contents(mut s,now)
+    draw_field(mut s,mut g,i)
+    paint_tiles(mut s,mut g,mut deck,i,now)
+}
+fn all_ready(deck: Deck) -> bool {
+    for pic in deck.slots { if !pic.ready() { return false } }
+    true
+}
+fn update(mut s: Desk, now: u64) {
+    let r = area_of(s)
+    let dirty = s.field.version != s.version || s.field.layout != s.field.view
+    let tick = std.mem.replace(mut s.field.tick_revision,HERE) == s.c.revision
+    let same = !dirty || (tick && s.field.layout == s.field.view)
+    if dirty {
+        if working(s.c) || s.c.receipt.is_none() { s.field.inspecting = false }
+        s.field.version = s.version
+        s.field.layout = s.field.view
+        let j = showing(s.c) ?? HERE
+        s.field.result = if j < s.c.history.len() { totals(s.c.history[j]) } else { Totals {} }
+        s.field.pair = dock_pair(s.c,s.field.result)
+    }
+    // Resize clears tiles. Any other revision, page turn or movement falls
+    // through to the normal layout, including edits to the smaller tail.
+    if same && s.field.settled_page == s.field.deep && s.c.pane == 0 && !overlay(s)
+        && s.c.a.picked == 0 && !s.c.a.scanning && !working(s.c) && s.field.click == HERE {
+        let at = current(s)
+        if at != HERE {
+            for k in 0..s.field.tiles.len() {
+                let t = s.field.tiles[k]
+                if tick && t.role == .Folder { s.field.tiles[k].on = s.c.a.folders[s.c.rows[t.k].i].latched }
+                s.field.tiles[k].selected = k == at
+            }
+            return
+        }
+    }
+    s.field.settled_page = HERE
+    s.field.moving = false
+    if dirty {
+        if s.c.pane == 1 { read_receipt(mut s) }
+        if s.c.pane == 0 {
+            if s.c.a.picked > 0 || s.c.a.scanning { s.field.more = false }
+            collect(mut s)
+            if s.field.view == 2 && !s.c.a.scanning { list_order(mut s) }
+        }
+    }
+    let page = if overlay(s) { 4u64 } else if s.c.pane == 1 && s.opened { 3 } else { s.c.pane }
+    if s.field.page_kind != page {
+        // The sheet keeps only the geometry of the field underneath.
+        // No names, indices or mouse targets survive a change of place.
+        s.field.backdrop.clear()
+        if page == 4 && s.c.sheet != 0 && s.c.a.picked == 0 {
+            s.field.backdrop = [b.goal for b in s.field.tiles]
+            s.field.backdrop_w = s.cols
+            s.field.backdrop_h = s.rows
+        }
+        s.field.page_kind = page
+        s.field.tiles.clear()
+    }
+    let jump = s.c.a.scanning || s.field.scanning
+    s.wake = 0
+    s.field.scanning = s.c.a.scanning
+    if page != 0 {
+        other_view(mut s,r,now)
+        return
+    }
+    let blocks = if s.c.a.scanning { arrivals(s,r) } else if s.field.view == 2 { list_map(mut s,r) } else { size_map(mut s,r) }
+    if !s.c.a.scanning && s.field.view != 2 { s.page = std.num.max(1u64,s.field.rest-s.field.deep) }
+    if !s.c.a.scanning && !blocks.is_empty() {
+        let found = false
+        for b in blocks { if chosen(s,b) { found = true } }
+        if !found {
+            for b in blocks { if b.role == .Folder { select_tile(mut s,b.k); break } }
+        }
+    }
+    for t in mut blocks {
+        t.selected = !s.c.a.scanning && chosen(s,t)
+        if t.selected && s.c.a.picked > 0 { t.goal = plane(r); t.bar = false }
+    }
+    if dirty { s.field.scanned = measured(s.c.a) }
+    evolve(mut s,move blocks,now,jump)
+    if s.field.view != 2 && !s.c.a.scanning && s.c.a.picked == 0 && !working(s.c) && s.wake == 0 {
+        s.field.settled_page = s.field.deep
+    }
+}
+fn draw_field(mut s: Desk, mut g: terminal.Grid, i: Ink) {
+    let body = area_of(s)
+    if overlay(s) || s.c.pane != 0 { place_text(mut s,mut g,i,body) }
+    else {
+        top_line(mut s,mut g,i)
+        if s.field.tiles.is_empty() && !s.c.a.scanning {
+            if s.field.view == 2 && !s.field.list.is_empty() { list_labels(mut s,mut g,s.field.paint) }
+            else { empty_field(s,mut g,s.field.paint,body) }
+        }
+    }
+    key_row(mut s,mut g,i)
+}

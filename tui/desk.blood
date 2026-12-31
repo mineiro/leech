@@ -1,0 +1,425 @@
+namespace leech
+
+const HERE: u64 = std.u64.MAX
+
+@derive(Copy, Eq)
+struct Rect { x: u64, y: u64, w: u64, h: u64 }
+fn rect(x: u64, y: u64, w: u64, h: u64) -> Rect { Rect { x, y, w, h } }
+fn Rect.end(r: Rect) -> u64 { r.x + r.w }
+fn Rect.has(r: Rect, x: u64, y: u64) -> bool { x >= r.x && x < r.end() && y >= r.y && y < r.y + r.h }
+
+@derive(Copy, Eq)
+struct Hit { r: Rect, op: Op, arg: u64, revision: u64, menu: u64 }
+
+@derive(Copy, Eq)
+enum Editor { Off, Search, Commands, Choose }
+
+struct Desk {
+    c: ChangeState, field: Field = Field {}, keys: Vec<Binding> = [],
+    hits: Vec<Hit> = [], pressed: Option<Hit> = .None,
+    rows: u64 = 24, cols: u64 = 80, page: u64 = 8,
+    line: u64 = 0, lines: Vec<Line> = [], line_top: u64 = 0, range: u64 = 0,
+    hist: u64 = 0, opened: bool = false, left: u64 = 0, help: u64 = 0,
+    edit: Editor = .Off, input: str = "", caret: u64 = 0, choice: u64 = 0,
+    sum: (u64, u64, u64, u64) = no_ticks(), seen: u64 = HERE,
+    marked: u64 = 0, visible: u64 = 0, look: u64 = 0, refused: u64 = 0, refresh: bool = true,
+    wake: u64 = 0, leave: bool = false, cancel: bool = false, last_input: u64 = 0,
+    drawn: bool = false, pending: u64 = 0, pending_rev: u64 = 0, text_until: u64 = 0,
+    repeat_until: u64 = 0, repeat_round: u64 = 0, repeat_step: u64 = 0,
+    sims: Vec<Host> = [],
+    missing_guards: Vec<str> = [],
+    mono: bool = false, reduced: bool = false,
+    version: u64 = 0,
+}
+fn no_ticks() -> (u64, u64, u64, u64) { (0, 0, 0, 0) }
+
+fn Desk.key(s: Desk, op: Op) -> str { shortcut(s.keys, op) }
+fn Desk.hit(mut s: Desk, r: Rect, op: Op, arg: u64) {
+    if r.w > 0 && r.h > 0 { s.hits.push(Hit { r, op, arg, revision: s.c.revision, menu: s.c.menu_version }) }
+}
+
+fn target(s: Desk, x: u64, y: u64) -> Option<Hit> {
+    let n = s.hits.len()
+    while n > 0 {
+        n -= 1
+        if s.hits[n].r.has(x, y) { return .Some(s.hits[n]) }
+    }
+    .None
+}
+
+fn members(c: ChangeState, row: Branch) -> Vec<u64> {
+    if row.head { c.groups[row.i].folders.clone() } else { [row.i] }
+}
+
+fn marked(c: ChangeState, ids: [u64]) -> u64 {
+    let n = 0u64
+    for i in ids { if c.a.folders[i].latched { n += 1 } }
+    n
+}
+
+fn limit(at: u64, n: u64) -> u64 { if n == 0 { 0 } else { std.num.min(at, n - 1) } }
+fn slide(first: u64, at: u64, height: u64) -> u64 {
+    if at < first { at } else if at >= first + height { at + 1 - height } else { first }
+}
+
+fn motion_of(op: Op) -> bool {
+    op == .Prev || op == .Next || op == .PgUp || op == .PgDn || op == .First || op == .Last || op == .ExtendUp || op == .ExtendDown
+}
+
+fn moved(at: u64, op: Op, n: u64, page: u64) -> u64 {
+    let delta = if op == .PgUp || op == .PgDn { page } else { 1u64 }
+    let pos = match op {
+        .First => 0u64, .Last => n,
+        .PgUp | .Prev | .ExtendUp => at - std.num.min(at, delta),
+        _ => at + delta,
+    }
+    limit(pos, n)
+}
+
+fn left_count(c: ChangeState) -> u64 { c.guarded.len() + c.kept.len() + c.synced.len() + c.remnants.len() }
+fn Desk.left_rows(s: Desk) -> u64 { left_count(s.c) + s.sims.len() + s.missing_guards.len() }
+fn history_count(c: ChangeState) -> u64 { c.history.len() + c.old.len() }
+
+fn history_at(mut s: Desk, at: u64) {
+    let n = history_count(s.c)
+    if n == 0 { return }
+    s.hist = limit(at, n)
+    if s.hist < s.c.history.len() { send_action(mut s.c, .Receipt(s.c.history.len() - 1 - s.hist)) }
+    else { send_action(mut s.c, .Older(n - 1 - s.hist)) }
+    s.line = 0
+    s.line_top = 0
+    s.refresh = true
+}
+
+fn archive(e: LogEntry) -> Vec<Line> {
+    let lines: Vec<Line> = []
+    for row in e.rows {
+        let action = if row.action == "found" { "Interrupted clean-up" } else if row.action == "start" { "${row.how} interrupted" } else {
+            match row.fate {
+                .Trash => "In the Trash", .Gone => "Deleted for good", .Aside => "Moved aside",
+                .Partial => "Partly deleted", .Unknown => "Location unknown", .Back => "Put back", _ => "Left alone",
+            }
+        }
+        lines.push(.Heading(action, if row.fate == .Gone { 1 } else if row.fate == .Trash { 2 } else { 0 }, 1, row.mb * 1000000))
+        for part in wrapped_path(row.path, 38) { lines.push(.Warn(part.clone())) }
+        if row.fate == .Failed && row.action != "start" && row.action != "found" {
+            for part in wrapped_path(row.action, 38) { lines.push(.Warn(part.clone())) }
+        }
+        if !row.remainder.is_empty() && row.remainder != row.path {
+            lines.push(.Warn("Remaining files:"))
+            for part in wrapped_path(row.remainder, 38) { lines.push(.Warn(part.clone())) }
+        } else if row.action == "start" && row.how == "delete" {
+            lines.push(.Warn("Also check this hidden location:"))
+            for part in wrapped_path(aside_name(row.path), 38) { lines.push(.Warn(part.clone())) }
+        }
+    }
+    lines
+}
+
+/// Changing the reading position must never rebuild the tree or walk every tick.
+fn reconcile(mut s: Desk) {
+    if s.c.cursor == 0 && !s.c.rows.is_empty() { s.c.cursor = 1 }
+    s.left = limit(s.left, s.left_rows())
+    if s.range > s.c.rows.len() { s.range = 0 }
+    if !s.refresh && s.seen == s.c.revision { return }
+    s.version += 1
+    s.refresh = false
+    s.seen = s.c.revision
+    s.sum = selection(s.c.a)
+    let count = TickCount {}
+    s.visible = 0
+    for r in s.c.rows {
+        if !r.head { s.visible += 1; count.include(s.c.a.folders[r.i]) }
+    }
+    s.marked = count.taken
+    s.look = count.look
+    s.refused = count.refused
+    if s.c.pane == 1 {
+        if s.c.older is .Some(j) && j < s.c.old.len() { s.lines = archive(s.c.old[j]) }
+        else if s.c.selected < s.c.history.len() { s.lines = receipt_lines(s.c.history[s.c.selected], s.c.selected, s.c.remaining > 0 && showing(s.c) == .Some(s.c.selected)) }
+        else { s.lines.clear() }
+    } else if s.sum.0 + s.sum.2 > 0 {
+        s.lines = patch_lines(s.c)
+    } else if showing(s.c) is .Some(j) && j < s.c.history.len() {
+        s.lines = receipt_lines(s.c.history[j], j, s.c.remaining > 0)
+    } else { s.lines.clear() }
+    if s.c.reset_diff { s.line = 0; s.line_top = 0; s.c.reset_diff = false }
+    s.line = limit(s.line, s.lines.len())
+    if s.c.reset_scroll { s.range = 0; s.c.reset_scroll = false }
+}
+
+fn send_action(mut c: ChangeState, move action: Act) {
+    let menu = action is .Commands || action is .Query(_)
+    let result = change_on(mut c, move action, false)
+    if move result.send is .Some(next) { let _ = change_on(mut c, move next, false) }
+    // Only an explicit verb puts release first. Keep it below even the
+    // folder matches when searching with a fragment.
+    if menu {
+        for k in 1..c.choices.len() {
+            if c.choices[k].action is .Release(_) {
+                if (try c.choices.remove(k)) is .Ok(choice) { c.choices.push(move choice) }
+                break
+            }
+        }
+    }
+}
+
+fn begin_edit(mut s: Desk, mode: Editor, text: str) {
+    s.edit = mode
+    s.input = text.clone()
+    s.caret = text.len()
+    s.choice = 0
+    if mode == .Commands { send_action(mut s.c, .Commands) }
+    if mode == .Choose { s.c.a.choosing = true; s.c.last_frame = 0 }
+}
+
+fn end_edit(mut s: Desk) {
+    if s.c.sheet != 0 { send_action(mut s.c, .Escape) }
+    s.c.a.choosing = false
+    s.edit = .Off
+}
+
+fn replace_text(mut s: Desk, start: u64, end: u64, insert: str) {
+    if insert.len() + s.input.len() > 4096 || insert != printable(insert) { return }
+    s.input = "${s.input[0..start]}$insert${s.input[end..s.input.len()]}"
+    s.caret = start + insert.len()
+    if s.edit == .Search { send_action(mut s.c, .Search(s.input.clone())) }
+    if s.edit == .Commands { send_action(mut s.c, .Query(s.input.clone())) }
+    if s.edit == .Choose { s.choice = 0 }
+}
+
+fn edit_key(mut s: Desk, k: Key) -> bool {
+    let at = s.caret
+    let prev = s.input.floor_char_boundary(at - std.num.min(at, 1))
+    let next = at
+    if next < s.input.len() {
+        next += 1
+        while !s.input.is_char_boundary(next) { next += 1 }
+    }
+    match k {
+        .Left => s.caret = prev, .Right => s.caret = next,
+        .Home | .Ctrl('a') => s.caret = 0, .End | .Ctrl('e') => s.caret = s.input.len(),
+        .Ctrl('u') => replace_text(mut s, 0, at, ""),
+        .Back => replace_text(mut s, prev, at, ""),
+        .Delete => replace_text(mut s, at, next, ""),
+        .Char(ch) => { let t = ""; std.text.push_scalar(mut t, ch); replace_text(mut s, at, at, t) },
+        _ => return false,
+    }
+    true
+}
+
+const KEY_GUARD: u64 = 300000000
+
+fn release_later(mut s: Desk) {
+    if s.c.shown_selection != .Some(s.c.revision) || s.c.a.scanning || s.c.pane != 0 || s.c.sheet != 0 { return }
+    s.pending_rev = s.c.revision
+    s.pending = s.c.now + KEY_GUARD
+}
+
+fn commit_release(mut s: Desk) {
+    if s.pending == 0 { return }
+    s.pending = 0
+    if s.c.shown_selection == .Some(s.pending_rev) && s.c.revision == s.pending_rev &&
+        s.edit == .Off && s.c.pane == 0 && s.c.sheet == 0 && !s.c.a.scanning {
+        send_action(mut s.c, .Release(s.pending_rev))
+    }
+}
+
+fn run_choice(mut s: Desk, k: u64, safe: bool) {
+    if k >= s.c.choices.len() || s.c.choice_revision != s.c.revision || s.c.menu_version != s.c.shown_menu { return }
+    let m = s.c.choices[k].action.clone()
+    if m is .Release(_) && !safe { return }
+    if m is .Extra(id) && id < s.keys.len() { end_edit(mut s); dispatch(mut s, s.keys[id].op, HERE, safe); return }
+    if m is .Choose { end_edit(mut s); operate(mut s, .Choose, HERE, safe); return }
+    if m is .Release(_) { end_edit(mut s); release_later(mut s); return }
+    s.edit = .Off
+    send_action(mut s.c, .Run(k))
+
+    s.hist = 0
+    s.opened = false
+    s.refresh = true
+}
+
+fn navigate_desk(mut s: Desk, op: Op) {
+    if s.c.sheet == 2 { s.help = moved(s.help, op, s.keys.len(), s.page); return }
+    if s.edit == .Commands {
+        s.c.command_row = moved(s.c.command_row, op, s.c.choices.len(), s.page)
+        s.c.menu_version += 1
+        return
+    }
+    if s.edit == .Choose {
+        s.choice = moved(s.choice, op, s.c.a.starts.len(), s.page)
+        if !s.c.a.starts.is_empty() {
+            s.input = tilde(s.c.a.starts[s.choice], s.c.home)
+            s.caret = s.input.len()
+        }
+        return
+    }
+    if s.c.pane == 2 { s.left = moved(s.left, op, s.left_rows(), s.page); return }
+    if s.c.pane == 1 && !s.opened { history_at(mut s, moved(s.hist, op, history_count(s.c), s.page)); return }
+    if s.opened { s.line = moved(s.line, op, s.lines.len(), s.page); return }
+    if s.c.rows.is_empty() || s.c.a.scanning || s.c.a.picked > 0 { return }
+    if (op == .ExtendDown || op == .ExtendUp) && s.range == 0 { s.range = s.c.cursor }
+    let next = moved(std.num.max(1u64, s.c.cursor) - 1, op, s.c.rows.len(), s.page)
+    send_action(mut s.c, .Navigate((next.to_i64() + 1 - s.c.cursor.to_i64()).to_i32()))
+}
+
+fn tick_at(mut s: Desk, k: u64) {
+    if k >= s.c.rows.len() || s.c.a.scanning { return }
+
+    s.c.cursor = k + 1
+    if s.range == 0 {
+        let key = row_key(s.c, k)
+        send_action(mut s.c, .Tick(key))
+    } else {
+        let ids: Vec<u64> = []
+        for i in std.num.min(s.range - 1, k)..=std.num.max(s.range - 1, k) {
+            let r = s.c.rows[i]
+            if !r.head { ids.push(r.i) }
+        }
+        toggle_group(mut s.c, ids)
+        s.range = 0
+    }
+}
+
+fn choose_root(mut s: Desk, arg: u64) {
+    let path = if arg < s.c.a.starts.len() { s.c.a.starts[arg].clone() } else { expand(s.input, s.c.home) }
+    if path.is_empty() || (!path.starts_with("/") && !s.c.home.starts_with("/")) { return }
+    end_edit(mut s)
+    send_action(mut s.c, .Scan(if path.starts_with("/") { path.clone() } else { "${s.c.home}/$path" }))
+}
+
+fn operate(mut s: Desk, op: Op, arg: u64, safe: bool) {
+    if op == .Cancel { s.cancel = true; return }
+    if op == .Quit { s.leave = true; return }
+    if (op == .Stop || op == .Undo) && s.edit == .Choose { end_edit(mut s) }
+    if op == .Stop { send_action(mut s.c, if s.c.a.scanning { Act.Stop } else { Act.StopDeleting }); return }
+    if motion_of(op) { navigate_desk(mut s, op); return }
+    if op == .Undo { send_action(mut s.c, .Undo); if s.edit == .Commands && s.c.sheet == 0 { s.edit = .Off }; return }
+    if op == .Pick { choose_root(mut s, arg); return }
+    if op == .Edit { s.caret = s.input.floor_char_boundary(std.num.min(arg, s.input.len())); return }
+    if s.edit == .Search && (op == .Sort || op == .Earlier || op == .Later || op == .Side ||
+        op == .All || op == .Builds || op == .Downloads || op == .Risk || op == .Tick || op == .Inspect ||
+        op == .Put || op == .PutAll || op == .Copy || op == .Omit || op == .OmitRisk || (op == .Open && arg != HERE)) {
+        end_edit(mut s)
+        dispatch(mut s, op, arg, false)
+        return
+    }
+    if s.edit != .Off || s.c.sheet != 0 {
+        if s.edit == .Search && op == .Back && s.c.rows.is_empty() {
+            end_edit(mut s)
+            send_action(mut s.c, .ClearSearch)
+            return
+        }
+        if op == .Back || op == .Close { end_edit(mut s); return }
+        if op == .Open || op == .Run {
+            if s.edit == .Commands { run_choice(mut s, if arg == HERE { s.c.command_row } else { arg }, safe) }
+            else if s.edit == .Choose { choose_root(mut s, if s.input.is_empty() { s.choice } else { HERE }) }
+            else { end_edit(mut s) }
+        } else if op == .Clean || op == .History || op == .LeftAlone || op == .Menu || op == .Keys || op == .Choose || op == .Search || op == .Again {
+            end_edit(mut s)
+            operate(mut s, op, arg, false)
+        }
+        return
+    }
+    if op == .Release { if safe { release_later(mut s) }; return }
+    if op == .Menu { begin_edit(mut s, .Commands, ""); return }
+    if op == .Keys { s.help = 0; send_action(mut s.c, .Help); return }
+    if op == .Choose && !s.c.a.scanning { begin_edit(mut s, .Choose, ""); return }
+    if op == .Again { send_action(mut s.c, .Again); return }
+    if op == .Clean || op == .LeftAlone || op == .History || op == .Search {
+        send_action(mut s.c, .Tab(if op == .History { 1 } else if op == .LeftAlone { 2 } else { 0 }))
+
+        s.opened = false
+        s.hist = 0
+        s.refresh = true
+        s.c.a.picked = 0
+        if op == .Search { let text = s.c.a.search.clone(); begin_edit(mut s, .Search, text) }
+        return
+    }
+    if s.c.pane == 2 {
+        let base = left_count(s.c)
+        let pos = if arg == HERE { s.left } else { arg }
+        if op == .Tick && pos >= base && pos < base + s.sims.len() {
+            s.left = pos
+            let idx = pos - base
+            if !s.sims[idx].command.is_empty() { s.sims[idx].latched = !s.sims[idx].latched }
+            else { notify(mut s.c, "Unknown simulator identifier. No delete command available.") }
+        }
+        if op == .Protect {
+            let k = if arg == HERE { s.left } else { arg }
+            if k < s.c.guarded.len() && s.c.added.contains(s.c.guarded[k]) {
+                let path = s.c.guarded[k].clone()
+                s.c.notice = ""
+                send_action(mut s.c, .Unprotect(path))
+            }
+        }
+        return
+    }
+    let line = if arg == HERE { s.line } else { arg }
+    if op == .PutAll || op == .Put {
+        if op == .PutAll {
+            if s.c.pane == 1 && s.c.older.is_none() { send_action(mut s.c, .Put(s.c.selected, .None)) }
+            else if s.c.pane == 0 && showing(s.c) is .Some(j) { send_action(mut s.c, .Put(j, .None)) }
+        } else if line < s.lines.len() && s.lines[line] is .Receipt(j, k) { send_action(mut s.c, .Put(j, .Some(k))) }
+        return
+    }
+    if s.c.pane == 1 {
+        if op == .Back || op == .Close { s.opened = false }
+        if op == .Open && history_count(s.c) > 0 {
+            if arg != HERE { history_at(mut s, arg) }
+            s.opened = true
+        }
+        return
+    }
+    if op == .Back || op == .Close {
+        if s.c.a.picked > 0 { s.c.a.picked = 0; return }
+        if s.range > 0 { s.range = 0; return }
+        if op == .Back { send_action(mut s.c, .ClearSearch) }
+        else if s.c.cursor > 0 && s.c.rows[s.c.cursor - 1].kid {
+            while s.c.cursor > 1 && !s.c.rows[s.c.cursor - 1].head { s.c.cursor -= 1 }
+        }
+        return
+    }
+    let k = if arg == HERE { std.num.max(1u64, s.c.cursor) - 1 } else { arg }
+    if op == .Finder || op == .Protect {
+        if s.c.a.picked > 0 && s.c.a.picked <= s.c.a.folders.len() {
+            let path = s.c.a.folders[s.c.a.picked - 1].finding.path.clone()
+            send_action(mut s.c, if op == .Protect { Act.Protect(path) } else { Act.Reveal(path) })
+        }
+        return
+    }
+    if s.c.a.picked > 0 && op == .Open { s.c.a.picked = 0; return }
+    if op == .Inspect || (op == .Omit && arg != HERE) {
+        if line >= s.lines.len() { return }
+        s.line = line
+        if s.lines[line] is .Remove(id) {
+            let path = s.c.a.folders[id].finding.path.clone()
+            if op == .Inspect { send_action(mut s.c, .Jump(path)) }
+            else { send_action(mut s.c, .Omit(path)) }
+        }
+        return
+    }
+    if op == .Tick { tick_at(mut s, k); return }
+    if op == .Range { s.range = if s.range > 0 { 0 } else { s.c.cursor }; return }
+    if k < s.c.rows.len() && op == .Open {
+        s.c.cursor = k + 1
+        let key = row_key(s.c, k)
+        if s.c.rows[k].head { s.c.cursor += 1 } else { send_action(mut s.c, .Inspect(key)) }
+        return
+    }
+    if op == .Omit && k < s.c.rows.len() {
+        let ids = members(s.c, s.c.rows[k])
+        if marked(s.c, ids) > 0 { take_ticks(mut s.c, ids, false) }
+        return
+    }
+    let m: Act = match op {
+        .All => .All, .OmitRisk => .LeaveRisky, .Redo => .Redo,
+        .Builds => .Offer(1), .Downloads => .Offer(2), .Risk => .Filter(3),
+        .Sort => .Sort, .Earlier => .Filter((s.c.a.filter + 3) % 4),
+        .Later => .Filter((s.c.a.filter + 1) % 4),
+        .Copy => .Copy(""),
+        _ => .Ignore,
+    }
+    send_action(mut s.c, move m)
+}
