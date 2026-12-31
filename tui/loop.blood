@@ -63,21 +63,43 @@ fn heard(u: terminal.Screen, span: std.bytes.Span) -> [u8] {
     if b > u.rx.len() { b"" } else { u.rx.view_of()[a..b] }
 }
 
+/// One clean-up in a line. Sizes where everything went as planned, else how many of each.
+fn receipt_line(s: Totals) -> str {
+    if !plain_receipt(s) || s.wait + s.back + s.missing > 0 { return summary_line(s) }
+    let parts: Vec<str> = []
+    if s.gone > 0 { parts.push("${amount(s.freed)} deleted for good") }
+    if s.trash > 0 { parts.push("${amount(s.trash_bytes)} in the Trash") }
+    if s.left > 0 { parts.push("${plural(s.left, "folder", "folders")} left alone") }
+    std.text.join(parts, ", ")
+}
+
+/// What went, for the shell once the terminal version closes.
 fn shell_receipt(c: ChangeState, cancelled: bool) -> str {
     let out = ""
     if cancelled { out.push("Cancelled the pending deletion. The folders that were waiting are safe.\n") }
     for b in c.history {
-        out.push("Leech: ${summary_line(totals(b))}\n")
+        // Cancelling has just said that nothing in this one was touched.
+        let kept = true
+        for x in b.items { if x.fate != .Kept { kept = false } }
+        if cancelled && kept { continue }
+        out.push("leech: ${receipt_line(totals(b))}\n")
         for item in b.items {
             if item.fate == .Failed || item.fate == .Partial || item.fate == .Aside || item.fate == .Unknown {
                 out.push("${escaped(item.folder.path)}: ${printable(item.detail)}\n")
             }
         }
     }
-    let lines = removal_commands(c, true)
-    if lines.contains("") { out.push("Can’t print commands for a path with hidden characters.\n") }
-    else if !lines.is_empty() { out.push("# Still ticked. These commands delete for good, INCLUDING folders bound for the Trash.\n${std.text.join(lines, "\n")}\n") }
     out
+}
+
+/// The commands for what is still ticked, for the shell after `q`.
+fn still_ticked(c: ChangeState) -> str {
+    let lines = removal_commands(c, true)
+    if lines.is_empty() { return "" }
+    if lines.contains("") { return "Can’t print commands for a path with hidden characters.\n" }
+    let (_, _, trash, _) = selection(c.a)
+    let also = if trash > 0 { ", INCLUDING folders bound for the Trash" } else { "" }
+    "# Still ticked. These commands delete for good$also.\n${std.text.join(lines, "\n")}\n"
 }
 
 // The file worker lives for the whole session. Give it one parked thread;
@@ -346,11 +368,13 @@ fn stage(mut s: Desk, mut scan: Scanner, o: Cli, jobs: std.sync.Sink<ChangeJob>,
     if explicit && s.c.remaining > 0 { explicit = shell_clock(mut s.c, jobs, done) }
     let cancelled = s.c.remaining > 0
     let status = finish_window(mut s.c, explicit, jobs, done)
-    if s.leave {
+    if s.leave || s.cancel {
         let text = shell_receipt(s.c, cancelled)
-        let commands = [runtime.command.clone() for runtime in s.sims if runtime.latched && !runtime.command.is_empty()]
-        if !commands.is_empty() { text.push("# Simulator commands delete for good.\n${std.text.join(commands, "\n")}\n") }
-
+        if s.leave {
+            text.push(still_ticked(s.c))
+            let commands = [runtime.command.clone() for runtime in s.sims if runtime.latched && !runtime.command.is_empty()]
+            if !commands.is_empty() { text.push("# Simulator commands delete for good.\n${std.text.join(commands, "\n")}\n") }
+        }
         if !text.is_empty() && (try std.sys.Stdio.write_out(text)).is_err() { return 2 }
     }
     status

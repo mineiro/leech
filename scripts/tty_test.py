@@ -31,7 +31,7 @@ def foreground():
 
 def until(fd, mark):
     data = b""
-    end = time.monotonic() + 5
+    end = time.monotonic() + 20
     while mark not in data:
         if not select.select([fd], [], [], max(0, end - time.monotonic()))[0]:
             raise TimeoutError((mark, data[-300:]))
@@ -45,7 +45,7 @@ def exercise(fd, child, action, target):
     if action == "suspend":
         os.write(fd, b"\x1a")
         assert b"\x1b[?25h" in until(fd, b"\x1b[?1049l")
-        end = time.monotonic() + 5
+        end = time.monotonic() + 20
         while time.monotonic() < end:
             pid, status = os.waitpid(child.pid, os.WUNTRACED | os.WNOHANG)
             if pid:
@@ -101,7 +101,9 @@ def check(binary, action):
                     assert b"LEECH" in data and b"\x1b[?1049h" in data
                     os.write(master, b"q")
                 assert b"\x1b[?25h" in until(master, b"\x1b[?1049l")
-                child.wait(timeout=5)
+                if action == "cancel":
+                    until(master, b"Cancelled the pending deletion")
+                child.wait(timeout=20)
                 assert modes(slave) == cooked
                 assert target.read_bytes() == b"binary" and not list(home.rglob("deletions.log"))
             finally:

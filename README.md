@@ -18,7 +18,10 @@ leech looks through your projects for build folders and dependencies that can be
 
 The app does it in a window, and `leech --tui` does the same in the terminal. On its own, the command prints the commands to delete them, or with `--delete` deletes them itself, after asking.
 
-![leech in the terminal: every build folder a block as big as the space it takes, with red ones draining away while a countdown runs](docs/leech.gif)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/terminal-dark.gif">
+  <img src="docs/terminal-light.gif" alt="leech in the terminal: every build folder is a block as big as the space it takes, and red ones drain away while a countdown runs">
+</picture>
 
 ## Install
 

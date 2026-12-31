@@ -370,3 +370,13 @@ test "our own page fills only what was left to the terminal" {
     assert b.fg == rgb(0x112233) && b.bg == rgb(0x445566) && terminal.cell_text(u.grid,0,1) == "漢"
     assert terminal.cell_style(u.grid,11,2).bg == rgb(0xfaf9f7)
 }
+
+test "the shell says what went in sizes, and counts only when something went wrong" {
+    let s = Totals { gone: 2, freed: 3600000000, trash: 1, trash_bytes: 1100000000 }
+    assert receipt_line(s) == "3.6 GB deleted for good, 1.1 GB in the Trash"
+    s.left = 1
+    assert receipt_line(s) == "3.6 GB deleted for good, 1.1 GB in the Trash, 1 folder left alone"
+    s.aside = 1
+    assert receipt_line(s) == summary_line(s)
+    assert receipt_line(Totals { back: 1 }) == "1 put back"
+}

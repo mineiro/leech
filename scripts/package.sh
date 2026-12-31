@@ -47,6 +47,7 @@ else
         */app/target*) ;;
         *) echo "leech missed a target folder: $report" >&2; exit 1 ;;
     esac
+    python3 -B scripts/tty_test.py "$dir/leech"
 fi
 
 if [ "$(uname -s)" = Darwin ]; then

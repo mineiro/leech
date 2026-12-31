@@ -418,7 +418,7 @@ pub fn change_on(mut c: ChangeState, move m: Act, pointing: bool) -> Dispatch {
         },
         .Tick(key) => if row_for(c, key) is .Some(k) { tick_row(mut c, k) },
         .All => if !c.a.scanning { take_group(mut c, 0) },
-        .Offer(k) => if !c.a.scanning && c.a.latched() == 0 { take_group(mut c, k) },
+        .Offer(k) => if !c.a.scanning { take_group(mut c, k) },
         .Omit(path) => if folder_index(c, path) is .Some(i) { take_ticks(mut c, [i], false) },
         .LeaveRisky => {
             let ids: Vec<u64> = []

@@ -148,6 +148,22 @@ test "a changed risk stays out of Select All, and Needs a look shows it without 
     }
 }
 
+test "what rebuilds and what downloads can be added one after the other, and undone in turn" {
+    provide { std.sys.MemFs, Disk.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        let (c, _) = trial_change()?
+        for f in mut c.a.folders { f.days = 3 }
+        reset_rows(mut c)
+        act(mut c, .Offer(1))
+        assert c.a.latched() == 1
+        act(mut c, .Offer(2))
+        assert c.a.latched() == 2
+        act(mut c, .Offer(1))
+        assert c.a.latched() == 2
+        act(mut c, .Undo)
+        assert c.a.latched() == 1
+    }
+}
+
 test "Stop keeps the untouched tail while a later Trash press is still reversible" {
     provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
         let (c, s) = trial_change()?
