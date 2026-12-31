@@ -273,6 +273,7 @@ Only `CARGO_HOME` and `GRADLE_USER_HOME` are followed. Other caches you have mov
 
 - what it rebuilds from is missing: Cargo's, Gradle's, Maven's, NuGet's, Dart's, Cabal's or Stack's downloads, Mix's `deps`, or for JavaScript builds a `node_modules` in a folder above;
 - it holds a packaged app or installer (`.apk`, `.aab`, `.ipa`, `.dmg`, `.pkg` or `.nupkg`), which may be a release;
+- it holds the secret key of a Solana program (`*-keypair.json`), which can't be made again;
 - you delete the package cache it rebuilds from in the same go.
 
 .NET projects copy files of their own into `bin`, so it is always `review`. A folder found only by its `CACHEDIR.TAG` is too, since no manifest beside it says what it holds.

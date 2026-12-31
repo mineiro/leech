@@ -335,12 +335,13 @@ pub fn tagged_kind(tag: str) -> Option<Kind> {
     .None
 }
 
-/// Endings of packaged apps and installers. A `safe` folder holding one may hold a release.
-const RELEASES: [str; 6] = [".apk", ".aab", ".ipa", ".dmg", ".pkg", ".nupkg"]
+/// Endings of what no build brings back: packaged apps and installers, which may be a
+/// release, and the secret key of a Solana program, which `cargo build-sbf` puts in `target`.
+const KEEPSAKES: [str; 7] = [".apk", ".aab", ".ipa", ".dmg", ".pkg", ".nupkg", "-keypair.json"]
 
-/// Whether a file named `name` is a packaged app or installer.
-pub fn is_release(name: str) -> bool {
-    for ending in RELEASES {
+/// Whether a file named `name` may be one of a kind. A `safe` folder holding one is `review`.
+pub fn is_keepsake(name: str) -> bool {
+    for ending in KEEPSAKES {
         if name.len() > ending.len() && name.ends_with(ending) { return true }
     }
     false

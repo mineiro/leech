@@ -245,15 +245,16 @@ test "build folders with names of their own are found by Cargo's and SwiftPM's t
     }
 }
 
-test "safe folders are review when their downloads are gone or they hold a release" {
+test "safe folders are review when their downloads are gone, or they hold a release or a key" {
     provide { std.sys.MemFs, Disk.Live, std.tasks.PoolTasks } {
-        for dir in ["kept/target", "gone/target", "apk/build/outputs", "web/.next", "/h/.cargo/registry", "/h/.gradle/caches"] {
+        for dir in ["kept/target", "gone/target", "coin/target/deploy", "apk/build/outputs", "web/.next", "/h/.cargo/registry", "/h/.gradle/caches"] {
             std.sys.Fs.make_dir_all(if dir.starts_with("/") { dir } else { "/w/$dir" })?
         }
-        for file in ["kept/Cargo.toml", "gone/pom.xml", "apk/build.gradle", "web/package.json"] {
+        for file in ["kept/Cargo.toml", "coin/Cargo.toml", "gone/pom.xml", "apk/build.gradle", "web/package.json"] {
             std.sys.write_text("/w/$file", "")?
         }
         std.sys.write_text("/w/apk/build/outputs/app-release.apk", "signed")?
+        std.sys.write_text("/w/coin/target/deploy/coin-keypair.json", "[1, 2, 3]")?
         // Maven's downloads are gone, and `.next` has no `node_modules` above it. Gradle's are
         // there, so only the `.apk` makes its `build` review.
         let stores = Stores { home: "/h", cargo: "/h/.cargo", gradle: "/h/.gradle", maven: "/h/.m2" }
@@ -263,8 +264,8 @@ test "safe folders are review when their downloads are gone or they hold a relea
             if f.risk == Risk.Review { review.push(f.path.clone()) }
         }
         review.sort()
-        assert report.found.len() == 4
-        assert review == ["/w/apk/build", "/w/gone/target", "/w/web/.next"]
+        assert report.found.len() == 5
+        assert review == ["/w/apk/build", "/w/coin/target", "/w/gone/target", "/w/web/.next"]
     }
 }
 

@@ -378,8 +378,8 @@ fn measure_dir(mut s: Scan, dir: str, reading: Reading) {
                 continue
             }
             if st.dev != s.report.found[last].dev { s.report.found[last].mixed = true }
-            // A packaged app or installer may be a release, which no build brings back.
-            if is_release(reading.entries[i].name) { s.report.found[last].risk = Risk.Review }
+            // A release or a program's secret key, which no build brings back.
+            if is_keepsake(reading.entries[i].name) { s.report.found[last].risk = Risk.Review }
             // Finder writes this one when someone only looks.
             if reading.entries[i].name != ".DS_Store" {
                 s.report.found[last].built = std.num.max(s.report.found[last].built, st.modified.ns)

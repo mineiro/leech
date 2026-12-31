@@ -118,7 +118,7 @@ pub fn caution(f: Folder) -> str {
         }
     }
     if f.finding.kind == Kind.DotnetBin { return "May hold other files. Building won’t restore them" }
-    if uncertain(f) { return "May hold a release or need a fresh download" }
+    if uncertain(f) { return "May hold a release or a key, or need a fresh download" }
     if f.days == 0 { return "Changed today, so a build may still be using it" }
     ""
 }
