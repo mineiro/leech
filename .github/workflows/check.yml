@@ -25,8 +25,8 @@ jobs:
       - run: scripts/install-blood.sh "$RUNNER_TEMP/blood"
       - run: echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
       - run: scripts/check.sh
-  mac-app:
-    name: Build the Mac app
+  mac:
+    name: Build the Mac command and app
     runs-on: macos-26
     timeout-minutes: 30
     permissions:
@@ -39,6 +39,8 @@ jobs:
       - run: scripts/install-blood.sh "$RUNNER_TEMP/blood"
       - run: echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
       - run: blood pkg fetch
+      - run: scripts/package.sh macos-arm64
+      - run: scripts/package.sh macos-x86_64
       - run: app/app.sh --universal
   linux-app:
     name: Build the Linux app
