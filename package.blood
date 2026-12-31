@@ -17,7 +17,7 @@ Package {
             // Local picture transfers (compressed inline data elsewhere).
             "shm_open", "shm_unlink", "ftruncate", "mmap", "munmap", "memcpy", "close",
             // Read-only child sizes, Reduce Motion and explicit folder reveal.
-            "field_request", "field_next", "field_join", "field_reduced", "leech_reveal"
+            "field_request", "field_next", "field_join", "field_reduced", "field_plain_signals", "leech_reveal"
         ]
         common: Link { c_sources: ["native/exact.c", "native/using.c", "tui/inside.c", "tui/desktop.c"] }
         macos: Link { frameworks: ["CoreFoundation"] }

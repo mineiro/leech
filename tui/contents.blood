@@ -3,6 +3,7 @@ namespace leech
 extern service FieldSys {
     fn show(path: [u8]) -> i32 = "leech_reveal"
     fn reduced() -> i32 = "field_reduced"
+    fn plain_signals() = "field_plain_signals"
     fn request(path: [u8], dev: u64, ino: u64) -> i32 = "field_request"
     fn next(mut name: [u8], mut info: [u64]) -> i32 = "field_next"
     fn join() = "field_join"

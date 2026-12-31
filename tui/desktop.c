@@ -2,6 +2,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <signal.h>
 #include <spawn.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -13,6 +14,19 @@
 #ifdef __APPLE__
 #include <CoreFoundation/CoreFoundation.h>
 #endif
+
+// Clears the flag that a parent's own handlers leave on a signal, which macOS keeps when a
+// program is started. pkg/terminal takes it for a handler in use, and wouldn't put the terminal
+// back when that signal comes.
+void field_plain_signals(void) {
+    const int all[] = {SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGTSTP};
+    for (size_t i = 0; i < sizeof all / sizeof *all; i++) {
+        struct sigaction a;
+        if (sigaction(all[i], NULL, &a) || a.sa_handler != SIG_DFL || !(a.sa_flags & SA_SIGINFO)) continue;
+        a.sa_flags = 0;
+        sigaction(all[i], &a, NULL);
+    }
+}
 
 // Parse the preference file directly. Subscribing to CFPreferences leaves
 // a dispatch worker running after the terminal has settled.

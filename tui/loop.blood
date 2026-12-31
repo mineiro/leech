@@ -150,6 +150,7 @@ fn hide_placement(mut pic: Picture) needs { JobSys } {
 
 fn stage(mut s: Desk, mut scan: Scanner, o: Cli, jobs: std.sync.Sink<ChangeJob>, done: std.sync.Channel<Reply>, mut held: Option<std.sys.Fs.Lock>) -> u8
     needs { std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Disk, Reaper, JobSys, FieldSys, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
+    FieldSys.plain_signals()
     let h = terminal.Host.open_options(terminal.HostOptions { mouse: true, kitty: true })
     if !h.is_tty() || h.status() != 0 { let _ = h.close(); return 2 }
     let size = h.size()
