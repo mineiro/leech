@@ -17,7 +17,7 @@ test "second 1 a chosen root or link inside a volume Trash is off limits" {
 }
 
 test "second 1 moving the tree into another Trash before the worker starts saves it" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         act(mut c, .Offer(1))
         release(mut c, s)
@@ -42,7 +42,7 @@ layer LateShield: Reaper needs { Reaper, std.sys.Fs } {
 }
 
 test "second 2 protection added after remeasurement wins for permanent and Trash moves" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, LateShield, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, LateShield, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         act(mut c, .Offer(1))
         release(mut c, s)
@@ -60,7 +60,7 @@ test "second 2 protection added after remeasurement wins for permanent and Trash
 }
 
 test "second 2 a stale window cannot claim a moved or replaced folder is protected" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         c.guard_file = s.places.guards.file.clone()
         std.sys.Fs.rename("/w/tool/target", "/w/tool/.target.leech-deleting")?
@@ -74,7 +74,7 @@ test "second 2 a stale window cannot claim a moved or replaced folder is protect
 }
 
 test "second 2 an editor holding the protection lock excludes a destructive move" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         act(mut c, .Offer(1))
         release(mut c, s)
@@ -100,7 +100,7 @@ layer CheckMoveLock: FolderMove needs { FolderMove, std.sys.Fs } {
 }
 
 test "second 2 the worker holds the editor lock through both kinds of rename" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, MemoryMove, CheckMoveLock, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, MemoryMove, CheckMoveLock, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         take_ticks(mut c, [0, 1], true)
         queue_release(mut c, s)
@@ -119,7 +119,7 @@ test "second 2 the worker holds the editor lock through both kinds of rename" {
 
 test "second 5 close receives a late Trash reply and drains accepted restores only" {
     for undo in [true, false] {
-        provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
             let (c, s) = trial_change()?
             take_ticks(mut c, [0, 1], true)
             queue_release(mut c, s)
@@ -149,7 +149,7 @@ test "second 5 close receives a late Trash reply and drains accepted restores on
 }
 
 test "second 6 Put back refuses a different project under the same name" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         take_ticks(mut c, [0], true)
         release(mut c, s)
@@ -163,7 +163,7 @@ test "second 6 Put back refuses a different project under the same name" {
 }
 
 test "second 6 missing Trash item stops offering Put back" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         take_ticks(mut c, [0], true)
         release(mut c, s)
@@ -185,7 +185,7 @@ layer UnreadableTrash: Disk needs { Disk } {
 }
 
 test "second 6 a temporary read error is retryable, a vanished item retires without a click" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         take_ticks(mut c, [0], true)
         release(mut c, s)

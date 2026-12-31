@@ -3,7 +3,7 @@ namespace leech
 test "Undo before the first move or deletion leaves no live or logged clean-up" {
     let selections: Vec<Vec<u64>> = [[0], [1], [0, 1]]
     for ids in selections {
-        provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
             let (c, s) = trial_change()?
             take_ticks(mut c, ids, true)
             queue_release(mut c, s)
@@ -18,7 +18,7 @@ test "Undo before the first move or deletion leaves no live or logged clean-up" 
 
 test "Undo keeps only real restores across merged presses and a move in flight" {
     for inflight in [false, true] {
-        provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
             let (c, s) = trial_change()?
             act(mut c, .Offer(1))
             queue_release(mut c, s)
@@ -44,7 +44,7 @@ test "Undo keeps only real restores across merged presses and a move in flight" 
 
 test "Undo of a round with only a preflight refusal leaves the row but no record" {
     for inflight in [false, true] {
-        provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
             let (c, s) = trial_change()?
             take_ticks(mut c, [0, 1], true)
             queue_release(mut c, s)
@@ -95,7 +95,7 @@ test "a refused child stays out of a project, ranges, all, offers and Commands" 
 }
 
 test "a protected Trash refusal during a scan returns disabled until a fresh scan" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         take_ticks(mut c, [0], true)
         queue_release(mut c, s)

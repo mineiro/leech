@@ -93,7 +93,7 @@ pub fn outcome_line(d: Doomed, o: Outcome) -> str {
 /// on the terminal. With `yes` it asks nothing and deletes only what rebuilds from this
 /// machine. Returns whether everything it set out to delete was deleted.
 priv fn cull(places: Places, permanent: bool, yes: bool) -> bool
-    needs { std.sys.Clock, Disk, Reaper, std.sys.Stdio, std.sys.Tty, std.tasks.Tasks }
+    needs { std.sys.Clock, Disk, Reaper, Programs, std.sys.Stdio, std.sys.Tty, std.tasks.Tasks }
     fails { cli.Usage, std.sys.IoError } {
     let at = std.sys.Clock.wall()
     let report = scan(places)

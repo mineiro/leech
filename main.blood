@@ -36,7 +36,7 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, Disk, Reaper
     try {
         let c = read_args(std.os.args())?
         provide { std.tasks.PoolTasks, JobSys, FieldSys, terminal.HostSys, std.os.Libc,
-            std.os.ExitCleanup, FolderMove.Live, ChangeWake.Quiet } { run(c)? }
+            std.os.ExitCleanup, FolderMove.Live, Programs.Live, ChangeWake.Quiet } { run(c)? }
     } catch {
         std.sys.IoError { path, kind } => complain("${printable(path)}: $kind"),
         std.Malformed { .. } => complain("the --sim input is not text"),
@@ -66,7 +66,7 @@ pub fn read_args(args: Vec<str>) -> Cli fails { cli.Usage } {
 
 /// Returns the exit code: 1 when `--delete` left something alone.
 fn run(c: Cli) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, Disk, Reaper, JobSys, std.sys.Stdio, std.sys.Tty, std.tasks.Tasks,
-    FieldSys, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, FolderMove, ChangeWake }
+    FieldSys, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, FolderMove, Programs, ChangeWake }
     fails { cli.Usage, std.sys.IoError, std.Malformed, std.json.Bad } {
     if c.tui && (JobSys.isatty(0) == 0 || JobSys.isatty(1) == 0 || std.sys.Env.var("TERM") == .Some("dumb")) {
         return complain("--tui needs a terminal for both input and output, with TERM other than dumb.")

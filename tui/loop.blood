@@ -7,7 +7,7 @@ fn terminal_state() -> ChangeState {
 
 fn terminal_session(o: Cli, move hosts: Vec<Host>) -> u8
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, Disk, Reaper, JobSys,
-        FieldSys, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, FolderMove, ChangeWake } fails { cli.Usage } {
+        FieldSys, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, FolderMove, Programs, ChangeWake } fails { cli.Usage } {
     let home = std.sys.Env.var("HOME") ?? ""
     let reach = Reach { xcode: o.xcode, caches: o.caches }
     let places = find_places(o.root ?? "", reach)?
@@ -105,14 +105,14 @@ fn still_ticked(c: ChangeState) -> str {
 // The file worker lives for the whole session. Give it one parked thread;
 // the general task pool otherwise keeps waking after the last disk reply.
 linear struct Worker { inbox: std.sync.Channel<ChangeJob>, replies: std.sync.Sink<Reply> }
-fn run_worker(move w: Worker) needs { FolderMove, ChangeWake, std.sys.Clock, std.sys.Fs, Disk, Reaper, std.tasks.Tasks } {
+fn run_worker(move w: Worker) needs { FolderMove, Programs, ChangeWake, std.sys.Clock, std.sys.Fs, Disk, Reaper, std.tasks.Tasks } {
     change_worker(w.inbox,w.replies)
     let Worker { inbox, replies } = move w
     std.sync.Channel.release(move inbox)
     std.sync.Sink.release(move replies)
 }
 fn play(move s: Desk, move scan: Scanner, o: Cli) -> u8
-    needs { std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Disk, Reaper, FolderMove, ChangeWake, JobSys, FieldSys, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
+    needs { std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, Disk, Reaper, FolderMove, Programs, ChangeWake, JobSys, FieldSys, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
     let inbox = std.sync.Channel.new<ChangeJob>(1)
     let jobs = inbox.sink()
     defer std.sync.Sink.release(move jobs)

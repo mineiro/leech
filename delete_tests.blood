@@ -42,7 +42,7 @@ test "a second confirmation guards caches, precious folders, deleting for good, 
 }
 
 test "deleting for good moves the folder aside, removes it, and logs before and after" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         std.sys.Fs.make_dir_all("/w/app/target/debug")?
         std.sys.Fs.make_dir_all("/h/.cargo/registry")?
         std.sys.write_text("/w/app/Cargo.toml", "")?
@@ -60,8 +60,28 @@ test "deleting for good moves the folder aside, removes it, and logs before and 
     }
 }
 
+test "a folder a program is using stays where it is, however it would go" {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NodeUses("/w/app/target") } {
+        std.sys.Fs.make_dir_all("/w/app/target")?
+        std.sys.Fs.make_dir_all("/w/other/target")?
+        std.sys.Fs.make_dir_all("/h/.cargo/registry")?
+        for app in ["app", "other"] {
+            std.sys.write_text("/w/$app/Cargo.toml", "")?
+            std.sys.write_text("/w/$app/target/tool", "binary")?
+        }
+        let places = at_w(cargo_home(), Trash { dir: "/h/.Trash", freedesktop: false }, "/h/log")
+        let used = found_at(places, "/w/app/target")
+        let free = found_at(places, "/w/other/target")
+        for (level, permanent) in [(Level.Rebuild, false), (Level.Download, false), (Level.Precious, true)] {
+            assert reap(places, used, level, permanent, std.sys.Clock.wall()) is Outcome.Skipped("node is using it")
+        }
+        assert std.sys.Fs.exists("/w/app/target/tool")? && !std.sys.Fs.exists("/h/log")?
+        assert reap(places, free, Level.Rebuild, false, std.sys.Clock.wall()) is Outcome.Deleted
+    }
+}
+
 test "the Linux Trash keeps a record of where each folder came from" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         std.sys.Fs.make_dir_all("/w/my app/node_modules/x")?
         std.sys.write_text("/w/my app/package.json", "")?
         let places = at_w(cargo_home(), Trash { dir: "/h/.local/share/Trash", freedesktop: true }, "")
@@ -76,7 +96,7 @@ test "the Linux Trash keeps a record of where each folder came from" {
 }
 
 test "a folder put in the Trash can be put back, with its record gone, unless something took its place" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         std.sys.Fs.make_dir_all("/w/app/node_modules/x")?
         std.sys.write_text("/w/app/package.json", "")?
         let places = at_w(cargo_home(), Trash { dir: "/h/.local/share/Trash", freedesktop: true }, "/h/log/deletions.log")
@@ -96,7 +116,7 @@ test "a folder put in the Trash can be put back, with its record gone, unless so
 }
 
 test "the Mac Trash gets a free name when the same folder name is already there" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         std.sys.Fs.make_dir_all("/w/app/node_modules")?
         std.sys.Fs.make_dir_all("/h/.Trash/app-node_modules")?
         std.sys.write_text("/w/app/package.json", "")?
@@ -112,7 +132,7 @@ test "the Mac Trash gets a free name when the same folder name is already there"
 }
 
 test "a folder that changed since the scan is left alone" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         for dir in ["/w/swap/target", "/w/bare/target", "/w/kept/target", "/h/.cargo/registry"] { std.sys.Fs.make_dir_all(dir)? }
         for file in ["/w/swap/Cargo.toml", "/w/bare/Cargo.toml", "/w/kept/Cargo.toml"] { std.sys.write_text(file, "")? }
         let places = at_w(cargo_home(), Trash { dir: "", freedesktop: false }, "")
@@ -135,7 +155,7 @@ test "a folder that changed since the scan is left alone" {
 }
 
 test "what came into a folder after the scan is not deleted for good" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         for app in ["release", "edited", "cloned", "same"] {
             std.sys.Fs.make_dir_all("/w/$app/target/debug")?
             std.sys.write_text("/w/$app/Cargo.toml", "")?
@@ -165,7 +185,7 @@ test "what came into a folder after the scan is not deleted for good" {
 }
 
 test "something older than the build, moved in or out after the scan, keeps the folder" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         for app in ["in", "out", "bigger", "link", "swapped"] {
             std.sys.Fs.make_dir_all("/w/$app/target/debug")?
             std.sys.write_text("/w/$app/Cargo.toml", "")?
@@ -211,7 +231,7 @@ layer SavesLate: Reaper needs { std.sys.Fs } {
 }
 
 test "a file saved while the folder is being deleted keeps the folder" {
-    provide { std.sys.MemFs, Disk.Live, SavesLate, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, SavesLate, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         std.sys.Fs.make_dir_all("/w/a/target/debug")?
         std.sys.Fs.make_dir_all("/h/.cargo/registry")?
         std.sys.write_text("/w/a/Cargo.toml", "")?
@@ -238,7 +258,7 @@ layer Meanwhile(what: str, to: str): Reaper needs { std.sys.Fs } {
 }
 
 test "a folder git starts to track while it is being deleted is kept" {
-    provide { std.sys.MemFs, Disk.Live, Meanwhile("/w/later", "/w/.git"), std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Meanwhile("/w/later", "/w/.git"), std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         std.sys.Fs.make_dir_all("/w/a/target/debug")?
         std.sys.Fs.make_dir_all("/h/.cargo/registry")?
         // A repo that can't be read counts as tracking everything.
@@ -252,7 +272,7 @@ test "a folder git starts to track while it is being deleted is kept" {
 }
 
 test "a project moved while its folder is being deleted loses nothing, and nor does what took its place" {
-    provide { std.sys.MemFs, Disk.Live, Meanwhile("/w/a", "/w/b"), std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Meanwhile("/w/a", "/w/b"), std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         std.sys.Fs.make_dir_all("/w/a/target/debug")?
         std.sys.Fs.make_dir_all("/h/.cargo/registry")?
         std.sys.write_text("/w/a/Cargo.toml", "")?
@@ -281,7 +301,7 @@ layer Shut: Disk needs { std.sys.Fs } {
 }
 
 test "a folder that can't be read in full is not deleted for good" {
-    provide { std.sys.MemFs, Shut, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Shut, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         std.sys.Fs.make_dir_all("/w/a/target/shut")?
         std.sys.Fs.make_dir_all("/h/.cargo/registry")?
         std.sys.write_text("/w/a/Cargo.toml", "")?
@@ -305,7 +325,7 @@ test "every repo around a folder is asked, not only the nearest" {
 }
 
 test "git is asked about the real folder, not the link that led to it" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         // A repo that can't be read counts as tracking everything.
         std.sys.Fs.make_dir_all("/mono/.git/index")?
         std.sys.Fs.make_dir_all("/mono/apps/atlas/target")?
@@ -339,7 +359,7 @@ test "what is in the Trash is not offered" {
 }
 
 test "a package cache is deleted even if something was downloaded into it after the scan" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         std.sys.Fs.make_dir_all("/h/.cargo/registry/cache")?
         std.sys.write_text("/h/.cargo/registry/cache/a.crate", "a")?
         let places = Places { caches: true, ..at_w(cargo_home(), Trash { dir: "", freedesktop: false }, "") }
@@ -352,7 +372,7 @@ test "a package cache is deleted even if something was downloaded into it after 
 }
 
 test "a clone with files newer than its index is left alone" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         std.sys.Fs.make_dir_all("/w/pkg/.build/checkouts/dep/.git")?
         std.sys.write_text("/w/pkg/Package.swift", "")?
         std.sys.write_text("/w/pkg/.build/checkouts/dep/Sources.swift", "")?
@@ -368,7 +388,7 @@ test "a clone with files newer than its index is left alone" {
 }
 
 test "nothing is deleted when the log can't be written" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         std.sys.Fs.make_dir_all("/w/app/target")?
         std.sys.Fs.make_dir_all("/h/.cargo/registry")?
         std.sys.write_text("/w/app/Cargo.toml", "")?
@@ -382,7 +402,7 @@ test "nothing is deleted when the log can't be written" {
 }
 
 /// Deletes one folder and trashes another under `w`, then says whether only they changed.
-fn real_disk_round(w: str) -> bool needs { std.sys.Fs, std.sys.Clock, Disk, Reaper, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed } {
+fn real_disk_round(w: str) -> bool needs { std.sys.Fs, std.sys.Clock, Disk, Reaper, Programs, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed } {
     for dir in ["app/target/debug", "app/node_modules/x", "home/.cargo/registry", "trash"] {
         std.sys.Fs.make_dir_all("$w/$dir")?
     }
@@ -403,7 +423,7 @@ fn real_disk_round(w: str) -> bool needs { std.sys.Fs, std.sys.Clock, Disk, Reap
 }
 
 test "on a real disk, folders go to the Trash or are deleted, and nothing else is touched" {
-    provide { std.sys.Host, Disk.Live, Reaper.Live, std.tasks.PoolTasks } {
+    provide { std.sys.Host, Disk.Live, Reaper.Live, Using, Programs.Live, std.tasks.PoolTasks } {
         let tmp = std.r#test.TempDir.with_prefix("leech-delete")?
         // Resolved, since the scan reports real paths and macOS links /var to /private/var.
         let ok = try { real_disk_round(std.sys.Fs.resolve(tmp.path())?)? } catch { std.sys.IoError { .. } => false, std.Malformed { .. } => false }

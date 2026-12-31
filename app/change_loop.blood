@@ -36,7 +36,7 @@ fn window_effects(mut c: Window, mut s: leech.Scanner, sh: ui.Window, mut held: 
     }
 }
 
-fn run_change(o: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui.WindowHost, Native, leech.ChangeWake, leech.FolderMove, leech.Disk, leech.Reaper, std.tasks.Tasks } {
+fn run_change(o: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui.WindowHost, Native, leech.ChangeWake, leech.FolderMove, leech.Programs, leech.Disk, leech.Reaper, std.tasks.Tasks } {
     let inbox = std.sync.Channel.new<leech.ChangeJob>(1)
     defer std.sync.Channel.release(move inbox)
     let jobs = inbox.sink()

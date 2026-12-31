@@ -1,0 +1,11 @@
+namespace leech
+
+/// No program is using anything.
+pub layer NoPrograms: Programs {
+    fn using(_path: str) -> Option<str> { .None }
+}
+
+/// Node is using what is at `path`.
+layer NodeUses(path: str): Programs {
+    fn using(at: str) -> Option<str> { if at == path { .Some("node is using it") } else { .None } }
+}

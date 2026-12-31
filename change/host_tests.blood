@@ -38,7 +38,7 @@ priv fn host_commands(scanning: bool, _working: bool) -> Vec<Choice> {
 }
 
 test "the host adds keys and actions without bypassing command selection" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.sys.Env.Test, std.sys.Stdio.Null, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.sys.Env.Test, std.sys.Stdio.Null, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         c.command_key = .Some(host_key)
         c.extra_commands = .Some(host_commands)
@@ -69,7 +69,7 @@ test "the host adds keys and actions without bypassing command selection" {
 }
 
 test "the scanner takes the caller's reach and uses the engine's log and protected list" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.sys.Env.Test, std.sys.Stdio.Null, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.sys.Env.Test, std.sys.Stdio.Null, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         std.sys.Env.Test.set("HOME", "/u")
         std.sys.Env.Test.set("XDG_CONFIG_HOME", "/prefs")
         std.sys.Env.Test.set("XDG_STATE_HOME", "/state")

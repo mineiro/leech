@@ -10,6 +10,8 @@ Package {
         symbols: [
             // Exact moves and removals, shared with the window.
             "leech_move_folder", "leech_remove_folder",
+            // Which program is using a folder.
+            "leech_program_using",
             // Refuse pipes and suspend for Ctrl+Z. terminal owns raw mode and cleanup.
             "isatty", "raise",
             // Local picture transfers (compressed inline data elsewhere).
@@ -17,7 +19,7 @@ Package {
             // Read-only child sizes, Reduce Motion and explicit folder reveal.
             "field_request", "field_next", "field_join", "field_reduced", "leech_reveal"
         ]
-        common: Link { c_sources: ["native/exact.c", "tui/inside.c", "tui/desktop.c"] }
+        common: Link { c_sources: ["native/exact.c", "native/using.c", "tui/inside.c", "tui/desktop.c"] }
         macos: Link { frameworks: ["CoreFoundation"] }
     }
     deps: [

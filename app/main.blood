@@ -80,7 +80,7 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdi
         std.sys.Stdio.write_out("${leech.VERSION}\n") catch { std.sys.IoError { .. } => return 1 }
         return 0
     }
-    provide { ui.WindowHost, Native, WindowWake, WakeWindow, leech.FolderMove.Live, leech.Disk.Live, leech.Reaper.Live, std.tasks.PoolTasks } { run() }
+    provide { ui.WindowHost, Native, WindowWake, WakeWindow, leech.FolderMove.Live, leech.Programs.Live, leech.Disk.Live, leech.Reaper.Live, std.tasks.PoolTasks } { run() }
 }
 
 fn light_now(asked: str) -> bool needs { Native } {
@@ -103,6 +103,6 @@ pub fn note_mods(mut a: leech.App, e: ui.engine.HostEvent) {
     }
 }
 
-fn run() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui.WindowHost, Native, leech.ChangeWake, leech.FolderMove, leech.Disk, leech.Reaper, std.tasks.Tasks } {
+fn run() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui.WindowHost, Native, leech.ChangeWake, leech.FolderMove, leech.Programs, leech.Disk, leech.Reaper, std.tasks.Tasks } {
     run_change(options())
 }

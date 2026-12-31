@@ -218,7 +218,12 @@ fn receipt_warning(s: Desk) -> str {
     if showing(s.c) is .Some(j) && j < s.c.history.len() {
         if s.c.history[j].unsaved { return "Leech couldn’t save the result." }
         for v in s.c.history[j].items { if !v.issue.is_empty() { return printable(v.issue) } }
-        for v in s.c.history[j].items { if v.fate == .Failed { return "Left alone: ${printable(v.detail)}" } }
+        for v in s.c.history[j].items {
+            if v.fate != .Failed { continue }
+            let name = short_name(v.folder, false)
+            let why = printable(v.detail)
+            return if s.field.result.left > 1 { "${s.field.result.left} left alone · $name: $why" } else { "Left $name alone: $why" }
+        }
         return result_words(s.field.result).0
     }
     "Check the receipt"

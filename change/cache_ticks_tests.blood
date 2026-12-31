@@ -12,7 +12,7 @@ fn cache_trial() -> (ChangeState, Scanner) needs { std.sys.Clock, std.sys.Fs, Di
 
 test "a cache changes existing ticks, offers, pictures and release revisions in either order" {
     for first in [true, false] {
-        provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
             let (c, s) = cache_trial()?
             let cache = folder_index(c, "/h/.cargo/registry") ?? HERE
             let target = folder_index(c, "/w/tool/target") ?? HERE
@@ -53,7 +53,7 @@ test "a cache changes existing ticks, offers, pictures and release revisions in 
 
 test "ticking a cache withdraws an earlier permanent job until the new plan is released" {
     for expired in [false, true] {
-        provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
             let (c, s) = cache_trial()?
             take_ticks(mut c, [folder_index(c, "/w/tool/target") ?? HERE], true)
             release(mut c, s)
@@ -91,7 +91,7 @@ test "an interrupted rescan cannot age a recent build into a permanent deletion"
 
 test "a waiting, in-flight, gone or partially removed cache still affects a later round" {
     for fate in [Fate.Waiting, Fate.Gone, Fate.Partial, Fate.Failed] {
-        provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
             let (c, s) = cache_trial()?
             let cache = folder_index(c, "/h/.cargo/registry") ?? HERE
             take_ticks(mut c, [cache], true)

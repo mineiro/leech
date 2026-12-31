@@ -60,12 +60,13 @@ pub enum Outcome {
 /// Deletes the folder found as `f`: to the Trash if `level` sends it there and `permanent`
 /// doesn't ask otherwise, or else for good. Checks the folder again first, and writes the
 /// log before and after. Without the log, nothing is deleted.
-pub fn reap(places: Places, f: Finding, level: Level, permanent: bool, at: std.time.Timestamp) -> Outcome needs { Disk, Reaper, std.sys.Clock, std.tasks.Tasks } {
+pub fn reap(places: Places, f: Finding, level: Level, permanent: bool, at: std.time.Timestamp) -> Outcome needs { Disk, Reaper, Programs, std.sys.Clock, std.tasks.Tasks } {
     if recheck(places, f) is .Some(why) { return Outcome.Skipped(why) }
     let trash = to_trash(level) && !permanent
     // The Trash would keep what came after the scan, and a package cache only ever holds
     // downloads.
     if !trash && level != Level.Cache && why_changed(places, f) is .Some(why) { return Outcome.Skipped(why) }
+    if Programs.using(f.path) is .Some(why) { return Outcome.Skipped(why) }
     let how = if trash { "trash" } else { "delete" }
     if !note(places.log, at, how, f, "start") { return Outcome.Skipped("the log could not be written") }
     let outcome = if trash { into_trash(places.trash, f, at) } else { remove_for_good(places, f, level) }

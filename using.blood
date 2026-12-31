@@ -1,0 +1,22 @@
+namespace leech
+
+/// What `native/using.c` does: it looks through the programs that are running.
+shareable extern service Using {
+    priv fn program_using(path: [u8], mut name: [u8]) -> i32 = "leech_program_using";
+}
+
+/// The programs that are running, which would break if a folder they use went.
+pub shareable service Programs default Programs.Live {
+    /// Why the folder at `path` must stay for now, or `None` if no program is using it.
+    fn using(path: str) -> Option<str>;
+}
+
+pub layer Programs.Live: Programs needs { Using } {
+    fn using(path: str) -> Option<str> {
+        let name = Vec.filled<u8>(256, 0)
+        let n = Using.program_using(std.bytes.of_str(path).view_of(), mut name.items.slice_mut(0, 256))
+        if n == 0 { return .None }
+        if n < 0 { return .Some("the programs using it can't be checked") }
+        .Some("${printable(std.text.from_utf8_lossy(name.view_of()[0..n.to_u64()]))} is using it")
+    }
+}

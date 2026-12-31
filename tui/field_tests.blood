@@ -371,6 +371,21 @@ test "our own page fills only what was left to the terminal" {
     assert terminal.cell_style(u.grid,11,2).bg == rgb(0xfaf9f7)
 }
 
+test "what was left alone is named with the reason, and counted when there is more" {
+    let s = sample()
+    let places = Places { root:"",derived:"",xcode:false,stores:Stores { home:"",cargo:"",gradle:"" },caches:false,guards:Guards { file:"",paths:[],missing:[] } }
+    let batch = Batch { step:1,at:std.time.Timestamp { ns:1 },places }
+    let folder = Folder { project:"web",head:"~/web",name:"node_modules",path:"~/web/node_modules",..s.c.a.folders[0].clone() }
+    batch.items.push(Item { folder,fate:.Failed,step:1,root:"/h",detail:"node is using it" })
+    s.c.history.push(move batch)
+    s.c.receipt = .Some(0)
+    s.field.result = totals(s.c.history[0])
+    assert receipt_warning(s) == "Left web/node_modules alone: node is using it"
+    s.c.history[0].items.push(Item { folder:s.c.a.folders[0].clone(),fate:.Failed,step:1,root:"/h",detail:"it was replaced" })
+    s.field.result = totals(s.c.history[0])
+    assert receipt_warning(s) == "2 left alone · web/node_modules: node is using it"
+}
+
 test "the shell says what went in sizes, and counts only when something went wrong" {
     let s = Totals { gone: 2, freed: 3600000000, trash: 1, trash_bytes: 1100000000 }
     assert receipt_line(s) == "3.6 GB deleted for good, 1.1 GB in the Trash"

@@ -14,7 +14,7 @@ layer EditedFile: Disk needs { Disk } {
 }
 
 test "third 1 a same-inode edit with unchanged size and date keeps the tree" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         act(mut c, .Offer(1))
         release(mut c, s)
@@ -45,7 +45,7 @@ fn warnings(b: Batch) -> str {
 }
 
 test "third 3 blocked rollback has its own receipt and History location" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, BlockRollback, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, BlockRollback, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         act(mut c, .Offer(1))
         release(mut c, s)
@@ -84,7 +84,7 @@ layer LostProject: Disk needs { Disk, std.sys.Fs } {
 }
 
 test "third 3 a colliding hidden folder in a replacement project survives removal" {
-    provide { std.sys.MemFs, Disk.Live, LostProject, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, LostProject, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         std.sys.Fs.make_dir_all("/w/other/.target.leech-deleting")?
         std.sys.write_text("/w/other/.target.leech-deleting/keep", "unrelated")?
@@ -99,7 +99,7 @@ test "third 3 a colliding hidden folder in a replacement project survives remova
 }
 
 test "third 3 missing project at removal cannot become a successful deletion" {
-    provide { std.sys.MemFs, Disk.Live, LostProject, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, LostProject, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         act(mut c, .Offer(1))
         release(mut c, s)
@@ -114,7 +114,7 @@ test "third 3 missing project at removal cannot become a successful deletion" {
 }
 
 test "third 3 a vanished parent during the wait leaves no stale candidate or deletion claim" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         act(mut c, .Offer(1))
         release(mut c, s)
@@ -140,7 +140,7 @@ layer MovedDuringRollback: FolderMove needs { FolderMove, std.sys.Fs } {
 }
 
 test "third 3 a vanished rollback source cannot promise a recovery location" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, MemoryMove, MovedDuringRollback, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, MemoryMove, MovedDuringRollback, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         act(mut c, .Offer(1))
         queue_release(mut c, s)
@@ -170,7 +170,7 @@ layer LogDirectoryOffline: Reaper needs { Reaper, std.sys.Fs } {
 }
 
 test "third 4 losing the project and log directory together preserves uncertainty in the receipt" {
-    provide { std.sys.MemFs, Disk.Live, LostProject, Reaper.Live, LogDirectoryOffline, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, LostProject, Reaper.Live, LogDirectoryOffline, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         act(mut c, .Offer(1))
         release(mut c, s)
@@ -182,7 +182,7 @@ test "third 4 losing the project and log directory together preserves uncertaint
 }
 
 test "third 4 failed final append warns in the receipt without changing the result" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, EndFull, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, EndFull, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         take_ticks(mut c, [0, 1], true)
         release(mut c, s)
@@ -195,7 +195,7 @@ test "third 4 failed final append warns in the receipt without changing the resu
 }
 
 test "third 4 a Put back whose final record fails still returns the folder and warns" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         take_ticks(mut c, [0], true)
         release(mut c, s)
@@ -207,7 +207,7 @@ test "third 4 a Put back whose final record fails still returns the folder and w
 }
 
 test "third 5 the Trash message names this Mac and never suggests permanent deletion" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         c.a.folders[0].finding.dev = 999
         take_ticks(mut c, [0], true)

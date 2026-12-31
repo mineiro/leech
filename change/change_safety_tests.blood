@@ -84,7 +84,7 @@ test "a Shift range skips reviews at its end and in the middle and unticks in re
 }
 
 test "04 rapid separate chords never release an automatically advanced row" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         for f in mut c.a.folders { f.days = 10; f.level = .Rebuild }
         act(mut c, .Navigate(1))
@@ -115,7 +115,7 @@ pub fn two_rounds(expire: bool) -> ChangeState needs { std.sys.Clock, std.sys.Fs
 }
 
 test "07 release returns before the worker moves even the first Trash folder" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         take_ticks(mut c, [0, 1], true)
         queue_release(mut c, s)
@@ -134,7 +134,7 @@ test "07 release returns before the worker moves even the first Trash folder" {
 }
 
 test "06 Stop saves all pending work across two expired rounds plus a new countdown" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         c.a = four_folders()?
         c.a.folders.retain { f => f.project == "big" }
@@ -161,7 +161,7 @@ test "06 Stop saves all pending work across two expired rounds plus a new countd
 }
 
 test "08 Cmd Z following expiry stops untouched work ahead of earlier Trash history" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         take_ticks(mut c, [0], true)
         release(mut c, s)
@@ -176,7 +176,7 @@ test "08 Cmd Z following expiry stops untouched work ahead of earlier Trash hist
 }
 
 test "08 an expired removal finishing just before Cmd Z cannot restore an unrelated old move" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         take_ticks(mut c, [0], true)
         release(mut c, s)
@@ -220,8 +220,25 @@ layer LockedPart(rebuilt: bool, partial: bool): FolderMove needs { FolderMove, s
     ..
 }
 
+test "a folder a program is using comes back to the list with the program's name, and the rest still go" {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, MemoryMove, NodeUses("/w/web/node_modules"), std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        let (c, s) = trial_change()?
+        for f in mut c.a.folders { f.latched = true }
+        queue_release(mut c, s)
+        advance_clock(mut c, 1)
+        advance_clock(mut c, 1 + GRACE)
+        while next_job(mut c) is .Some(job) { receive_change(mut c, perform_move(move job)) }
+        let sum = totals(c.history[0])
+        assert sum.left == 1 && sum.gone == 1
+        assert std.sys.Fs.exists("/w/web/node_modules/pkg")? && !std.sys.Fs.exists("/w/tool/target")?
+        assert c.a.folders.len() == 1
+        let left = c.a.folders[0].clone()
+        assert left.finding.path == "/w/web/node_modules" && !left.latched && left.refusal == "node is using it"
+    }
+}
+
 test "a refused deletion returns the intact folder and records the refusal at its original name" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, MemoryMove, LockedPart(false, false), std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, MemoryMove, LockedPart(false, false), std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         let path = "/w/tool/target"
         let id = directory_id(path)
@@ -242,7 +259,7 @@ test "a refused deletion returns the intact folder and records the refusal at it
 
 test "a refused deletion cannot replace a new build or restore a partial tree" {
     for partial in [false, true] {
-        provide { std.sys.MemFs, Disk.Live, Reaper.Live, MemoryMove, LockedPart(!partial, partial), std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        provide { std.sys.MemFs, Disk.Live, Reaper.Live, MemoryMove, LockedPart(!partial, partial), std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
             let (c, s) = trial_change()?
             let path = "/w/tool/target"
             let aside = aside_name(path)
@@ -266,7 +283,7 @@ test "a refused deletion cannot replace a new build or restore a partial tree" {
 }
 
 test "13 a partial completion keeps the hidden path and never resurrects the missing original" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         act(mut c, .Offer(1))
         release(mut c, s)
@@ -282,7 +299,7 @@ test "13 a partial completion keeps the hidden path and never resurrects the mis
 }
 
 test "09 an undifferentiated window quit must not drain the queue" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         act(mut c, .Offer(1))
         release(mut c, s)
@@ -293,7 +310,7 @@ test "09 an undifferentiated window quit must not drain the queue" {
 }
 
 test "10 two windows cannot queue the same deletion" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (a, s) = trial_change()?
         let b = a.clone()
         act(mut a, .Offer(1))
@@ -309,7 +326,7 @@ test "10 two windows cannot queue the same deletion" {
 }
 
 test "10 a concurrent edit cannot overwrite another copy's protection" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         c.guard_file = s.places.guards.file.clone()
         assert edit_guard(mut c, "/h", "/w/tool/target", true)
@@ -334,7 +351,7 @@ test "11 copy commands warns of permanent removal before use" {
 }
 
 test "12 show the size of the next Undo and the number still waiting after it" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let c = two_rounds(false)?
         assert undo_words(c) == "Undo 1 · 1 will still wait"
     }

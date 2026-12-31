@@ -56,7 +56,7 @@ pub fn trash_missing(path: str, id: Option<std.sys.FileId>) -> bool needs { Disk
 
 /// Keep the protection read and all parent engine checks next to the actual
 /// operation. No queued job contains a decision to bypass a check.
-pub fn perform_move(move job: ChangeJob) -> Reply needs { std.sys.Clock, std.sys.Fs, Disk, Reaper, FolderMove, std.tasks.Tasks } {
+pub fn perform_move(move job: ChangeJob) -> Reply needs { std.sys.Clock, std.sys.Fs, Disk, Reaper, FolderMove, Programs, std.tasks.Tasks } {
     let report = std.sync.Mutex.new(MoveReport {})
     let result = checked_move(move job, report)
     let saved = std.sync.Mutex.into_inner(move report)
@@ -65,7 +65,7 @@ pub fn perform_move(move job: ChangeJob) -> Reply needs { std.sys.Clock, std.sys
 }
 
 pub fn checked_move(move job: ChangeJob, report: std.sync.Mutex<MoveReport>) -> MoveResult
-    needs { std.sys.Clock, std.sys.Fs, Disk, Reaper, FolderMove, std.tasks.Tasks } {
+    needs { std.sys.Clock, std.sys.Fs, Disk, Reaper, FolderMove, Programs, std.tasks.Tasks } {
     let f = job.folder
     if job.restore is .Some(dest) {
         let missing = trash_missing(dest, f.finding.id) catch {
@@ -106,7 +106,7 @@ pub fn checked_move(move job: ChangeJob, report: std.sync.Mutex<MoveReport>) -> 
 }
 
 pub fn change_worker(jobs: std.sync.Channel<ChangeJob>, done: std.sync.Sink<Reply>)
-    needs { ChangeWake, FolderMove, std.sys.Clock, std.sys.Fs, Disk, Reaper, std.tasks.Tasks } {
+    needs { ChangeWake, FolderMove, Programs, std.sys.Clock, std.sys.Fs, Disk, Reaper, std.tasks.Tasks } {
     loop {
         let job = jobs.recv() catch { std.sync.ChannelClosed => return }
         let answer = perform_move(move job)

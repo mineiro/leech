@@ -15,7 +15,7 @@ layer MemoryMove: FolderMove needs { Reaper, Disk } {
 }
 
 pub fn perform(move job: ChangeJob) -> Reply needs { std.sys.Clock, std.sys.Fs, Disk, Reaper, std.tasks.Tasks } {
-    provide { MemoryMove } { perform_move(move job) }
+    provide { MemoryMove, NoPrograms } { perform_move(move job) }
 }
 
 /// Deterministic event-loop turns for MemFs tests. Use the real worker
@@ -100,7 +100,7 @@ test "a project or offscreen preview needs a deliberate change even after a long
 }
 
 test "a direct release follows the next folder even when its project drops below another" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         let build = c.a.folders[0].clone()
         c.a.folders = []
@@ -165,7 +165,7 @@ test "what rebuilds and what downloads can be added one after the other, and und
 }
 
 test "Stop keeps the untouched tail while a later Trash press is still reversible" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         act(mut c, .Offer(1))
         release(mut c, s)
@@ -186,7 +186,7 @@ test "Stop keeps the untouched tail while a later Trash press is still reversibl
 }
 
 test "a blocked Put back cannot prevent Undo from cancelling an earlier permanent removal" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         act(mut c, .Offer(1))
         release(mut c, s)
@@ -203,7 +203,7 @@ test "a blocked Put back cannot prevent Undo from cancelling an earlier permanen
 }
 
 test "a fresh protection takes priority over Undo, and a changed size clears a tick on rescan" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         act(mut c, .Offer(1))
         release(mut c, s)
@@ -223,7 +223,7 @@ test "a fresh protection takes priority over Undo, and a changed size clears a t
 
 test "a rescan hides waiting folders, keeps ticks on unchanged findings, and handles Undo during the scan" {
     for during in [true, false] {
-        provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
             let (c, s) = trial_change()?
             act(mut c, .Offer(1))
             release(mut c, s)
@@ -244,7 +244,7 @@ test "a rescan hides waiting folders, keeps ticks on unchanged findings, and han
 }
 
 test "the protected list preserves comments and refuses changed files and unrepresentable names" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         c.guard_file = s.places.guards.file.clone()
         let file = c.guard_file.clone()
@@ -273,7 +273,7 @@ test "past receipts group log outcomes, ignoring starts and broken records witho
 }
 
 test "Trash moves now, a kill leaves no permanent job, and Undo puts the mixed batch back ticked" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         assert c.a.latched() == 0
         let key = row_key(c, 0)
@@ -306,7 +306,7 @@ test "Trash moves now, a kill leaves no permanent job, and Undo puts the mixed b
 }
 
 test "one clock, newest first, paused by Commands, and deliberate quit finishes the remaining press" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         act(mut c, .Offer(1))
         release(mut c, s)
@@ -331,7 +331,7 @@ test "one clock, newest first, paused by Commands, and deliberate quit finishes 
 
 test "the last check catches a release, replacement, protection, unreadable list or missing log during the wait" {
     for fault in 0..5u64 {
-        provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+        provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
             let (c, s) = trial_change()?
             act(mut c, .Offer(1))
             release(mut c, s)
@@ -354,7 +354,7 @@ test "the last check catches a release, replacement, protection, unreadable list
 }
 
 test "Undo never overwrites a replacement and Put back can be retried" {
-    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, Disk.Live, Reaper.Live, std.tasks.PoolTasks, std.sys.Clock.Fixed, NoPrograms } {
         let (c, s) = trial_change()?
         take_ticks(mut c, [0, 1], true)
         release(mut c, s)
