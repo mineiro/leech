@@ -1,6 +1,6 @@
 Package {
     name: "leech"
-    version: "0.1.19"
+    version: "0.2.0"
     entry: "leech.main"
     // Clock, environment and terminal I/O; the scheduler runs scans and the
     // file worker. Fs covers the engine, log, lock and protected list. No
